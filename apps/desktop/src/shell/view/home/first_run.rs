@@ -194,6 +194,8 @@ pub(crate) fn card(s: &App, p: &Pal) -> Option<El> {
     ];
     let mut box_el = col()
         .key("go-first-run")
+        .role("group")
+        .label_static(t!("onboarding.start.title"))
         .w_full()
         .mt(12.0)
         .gap(4.0)
@@ -224,6 +226,7 @@ mod scenes {
         let row = |id: &str, name: &str| Integration { id: id.into(), name: name.into(), ..Default::default() };
         s.seed_catalogs(vec![row("opencode-go", "OpenCode Go"), row("opencode", "OpenCode")], vec![]);
         crate::session::meta::flags::set_fixture(s, dir, "go_onboarding", true);
+        crate::session::meta::go_arm::set_fixture_arm(crate::connect::go_onboarding::GoArm::On);
         s.kernel.slots.get_mut(&GO_FIRST_RUN).state.set(Dismissal::Open);
     }
 

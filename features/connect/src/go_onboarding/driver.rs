@@ -130,7 +130,7 @@ pub(crate) fn apply_reply(host: &mut dyn ConnectHost, reply: GoReply, tx: &mut T
                 _ => {}
             }
         }
-        GoReply::ConsoleLoaded { session, sign_in_id, method_id } => {
+        GoReply::ConsoleLoaded { session, sign_in_id, method_id, has_arm_field } => {
             let loaded = {
                 let Some(go) = host.connect_mut().go_onboarding_mut() else { return };
                 if go.session != session || go.sign_in.as_ref().is_none_or(|s| s.id != sign_in_id) {
@@ -161,10 +161,11 @@ pub(crate) fn apply_reply(host: &mut dyn ConnectHost, reply: GoReply, tx: &mut T
             }
             let window_id = host.window_id().to_owned();
             let desktop_return = host.console_desktop_return();
+            let arm = has_arm_field.then(|| host.go_onboarding_arm(dir.as_deref())).flatten();
             spawn_go(
                 host,
                 Duration::ZERO,
-                GoRequest::StartConsoleOauth { session, sign_in_id, dir, method_id, window_id, desktop_return },
+                GoRequest::StartConsoleOauth { session, sign_in_id, dir, method_id, window_id, desktop_return, arm },
             );
         }
         GoReply::ConsoleOauthStarted { session, sign_in_id, result } => {
@@ -283,10 +284,15 @@ pub(super) fn dispatch(host: &mut dyn ConnectHost, first: GoEvent, tx: &mut Tx) 
     queue.push_back(first);
 
     while let Some(event) = queue.pop_front() {
+        let dir = host.connect().go_onboarding().and_then(|go| go.dir.clone());
+        let resolved_arm = host.go_onboarding_arm(dir.as_deref());
         let (changed, effects, cancelled_recheck) = {
             let Some(go) = host.connect_mut().go_onboarding_mut() else {
                 return;
             };
+            if let Some(arm) = resolved_arm {
+                go.ctx.arm = Some(arm);
+            }
             let prev = go.state.clone();
             let (next, effects) = machine::transition(prev.clone(), &go.ctx, event);
             let changed = next != prev;

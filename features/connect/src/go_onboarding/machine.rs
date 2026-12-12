@@ -28,12 +28,7 @@ pub const USAGE_ERROR_LIMIT: u32 = 3;
 /// A signed-out usage answer re-enters signing-in once; a second one ends the attempt instead of looping.
 pub const SIGN_IN_NULL_RETRIES: u32 = 1;
 
-/// The rollout arm the app sends with checkout, when it assigns one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GoArm {
-    On,
-    Off,
-}
+pub use super::arm::GoArm;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GoWorkspace {
@@ -203,10 +198,7 @@ pub fn go_url(workspace_id: &str, ctx: &GoContext) -> String {
     url.push_str(&encode_uri_component(&ctx.window_id));
     if let Some(arm) = ctx.arm {
         url.push_str("&arm=");
-        url.push_str(match arm {
-            GoArm::On => "on",
-            GoArm::Off => "off",
-        });
+        url.push_str(arm.as_str());
     }
     url
 }

@@ -3,6 +3,7 @@
 //! device sign-in, browser checkout, focus/deep-link usage polling, catalog refresh, automatic Go
 //! model selection, and one-shot late activation on app focus after a cancelled checkout.
 
+pub mod arm;
 mod driver;
 mod hero;
 pub mod machine;
@@ -18,9 +19,13 @@ use rune::{Key, KeyEvent, Tx};
 use crate::dialog::CONSOLE;
 use crate::{ConnectHost, ConnectJob, ConnectReply, ConnectRequest, Modal, ModalEvent};
 
+pub use arm::{
+    GO_INSTALL_ID_KEY, GO_ONBOARDING_EXPERIMENT, GoArm, fixture_install_id, go_arm_answer,
+    go_onboarding_arm, go_onboarding_arm_for, go_onboarding_enabled, has_arm_field,
+};
 pub(crate) use driver::{apply_reply, on_late_refresh_complete, on_refresh_complete};
 pub use machine::{
-    CheckoutState, GoArm, GoContext, GoDeepLink, GoEffect, GoEvent, GoModelSelection, GoRetryFrom,
+    CheckoutState, GoContext, GoDeepLink, GoEffect, GoEvent, GoModelSelection, GoRetryFrom,
     GoState, GoUsageInfo, GoWorkspace,
 };
 pub use view::{dialog, layer};
@@ -146,7 +151,7 @@ pub fn open_at(host: &mut dyn ConnectHost, dir: Option<String>, from_settings: b
     let scope = (!from_settings).then(|| host.picker_scope());
     let ctx = GoContext {
         window_id: host.window_id().to_owned(),
-        arm: None,
+        arm: host.go_onboarding_arm(dir.as_deref()),
         console_url: None,
     };
     let modal = GoOnboarding {
@@ -202,7 +207,7 @@ pub fn preview(
         server: host.server_key(),
         dir: None,
         scope: None,
-        ctx: GoContext { window_id: "preview".into(), arm: None, console_url: None },
+        ctx: GoContext { window_id: "preview".into(), arm: host.go_onboarding_arm(None), console_url: None },
         state,
         signed_in_info,
         synced: false,

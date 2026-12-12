@@ -11,6 +11,7 @@ use crate::dialog::CONSOLE;
 use crate::run::append_console_desktop_params;
 use crate::ConnectReply;
 
+use super::arm::{GoArm, has_arm_field};
 use super::machine::{GoUsageInfo, GoWorkspace};
 
 const USAGE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -57,6 +58,7 @@ pub enum GoRequest {
         method_id: String,
         window_id: String,
         desktop_return: bool,
+        arm: Option<GoArm>,
     },
     PollConsoleOauth {
         session: u64,
@@ -100,6 +102,7 @@ pub enum GoReply {
         session: u64,
         sign_in_id: u64,
         method_id: Option<String>,
+        has_arm_field: bool,
     },
     ConsoleOauthStarted {
         session: u64,
@@ -132,17 +135,18 @@ pub(crate) fn execute_request(srv: &Server, request: GoRequest) -> ConnectReply 
             GoReply::UsageReadLate { generation, dir, scope, outcome }
         }
         GoRequest::LoadConsole { session, sign_in_id, dir } => {
-            let method_id = srv.integration(CONSOLE, dir.as_deref()).ok().and_then(|i| {
-                i.connect_methods()
-                    .into_iter()
-                    .find(|m| m.kind == MethodKind::Oauth)
-                    .and_then(|m| m.id)
-            });
-            GoReply::ConsoleLoaded { session, sign_in_id, method_id }
+            let (method_id, has_arm_field) = srv
+                .integration(CONSOLE, dir.as_deref())
+                .ok()
+                .and_then(|i| i.connect_methods().into_iter().find(|m| m.kind == MethodKind::Oauth))
+                .map(|m| (m.id, has_arm_field(&m.form)))
+                .unwrap_or((None, false));
+            GoReply::ConsoleLoaded { session, sign_in_id, method_id, has_arm_field }
         }
-        GoRequest::StartConsoleOauth { session, sign_in_id, dir, method_id, window_id, desktop_return } => {
+        GoRequest::StartConsoleOauth { session, sign_in_id, dir, method_id, window_id, desktop_return, arm } => {
+            let answer = arm.map(|a| serde_json::json!({ "arm": a.as_str() }));
             let result = srv
-                .oauth_connect(CONSOLE, dir.as_deref(), &method_id, None)
+                .oauth_connect(CONSOLE, dir.as_deref(), &method_id, answer.as_ref())
                 .map(|mut auth| {
                     if desktop_return && !cfg!(target_arch = "wasm32") {
                         append_console_desktop_params(&mut auth.url, &window_id);

@@ -425,10 +425,16 @@ pub trait ConnectHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback + 
     fn open_usage(&mut self, _tx: &mut Tx) {}
     /// Opens the model picker filtered to OpenCode Go models.
     fn open_go_model_picker(&mut self, _tx: &mut Tx) {}
-    /// Whether the server enables the experimental `go_onboarding` flag at `dir` (or the server's
-    /// default location when `dir` is `None`, `packages/app/src/providers/connect/dialog.tsx`, `opencode#70458`).
-    fn go_onboarding_enabled(&self, _dir: Option<&str>) -> bool {
-        false
+    /// This install's Go onboarding A/B experiment arm at `dir` (or default location when `None`,
+    /// `useGoOnboardingArm`, `packages/app/src/onboarding/arm.ts`, `opencode#70459`): defined for
+    /// both arms on Desktop when `go_onboarding` is on so device sign-in reports control installs.
+    fn go_onboarding_arm(&self, _dir: Option<&str>) -> Option<go_onboarding::GoArm> {
+        None
+    }
+    /// Whether the new Go onboarding surfaces are enabled at `dir`: Desktop, `go_onboarding` on,
+    /// and this install in the treatment arm (`useGoOnboardingEnabled`, `opencode#70459`).
+    fn go_onboarding_enabled(&self, dir: Option<&str>) -> bool {
+        self.go_onboarding_arm(dir) == Some(go_onboarding::GoArm::On)
     }
 
     /// Models currently known to the composer's pickers.

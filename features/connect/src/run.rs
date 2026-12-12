@@ -486,6 +486,15 @@ fn run_sign_in(host: &mut dyn ConnectHost, session: u32, provider: String, effec
     match effect {
         SignIn::Load { attempt } => spawn_server(host, ConnectRequest::LoadIntegration { session, provider, dir, attempt }),
         SignIn::Start { attempt, method, answer } => {
+            let mut answer = answer;
+            if method.kind == MethodKind::Oauth
+                && let Some(arm_map) = crate::go_onboarding::arm::go_arm_answer(
+                    host.go_onboarding_arm(dir.as_deref()),
+                    &method.form,
+                )
+            {
+                answer.get_or_insert_with(serde_json::Map::new).extend(arm_map);
+            }
             let answer = answer.map(Value::Object);
             let method_id = method.id.unwrap_or_default();
             let kind = method.kind;

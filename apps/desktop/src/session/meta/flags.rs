@@ -439,7 +439,7 @@ pub(crate) fn poll(s: &mut App, tx: &mut rune::Tx) -> bool {
     let shows_sidebar = s.shows_sidebar();
     let settings_open = s.settings_open();
     let free_limit_active = crate::free_limit::is_active_untracked(s);
-    let connect_open = s.kernel.slots.try_untracked(&crate::connect::CONNECT).is_some_and(|c| c.is_open());
+    let connect_open = s.kernel.slots.try_untracked(&crate::connect::CONNECT).is_some_and(|c| c.is_open() || c.is_go_onboarding_open());
     let stamp = FlagsPollStamp {
         source: (rune::Tracked::id(&s.source), rune::Tracked::version(&s.source)),
         checkout: (rune::Tracked::id(s.checkout.tracked()), rune::Tracked::version(s.checkout.tracked())),
@@ -780,11 +780,11 @@ pub(crate) fn flag_for_dir(s: &App, dir: Option<&str>, name: &str) -> bool {
     store.entries.get(&key).and_then(FlagEntry::map).and_then(|m| m.get(name).copied()).unwrap_or(false)
 }
 
-/// The active server's experimental `go_onboarding` flag at the default location.
-pub(crate) fn go_onboarding(s: &App) -> bool { flag_for_dir(s, None, "go_onboarding") }
+/// Whether the Go onboarding treatment arm is enabled on Desktop at the default location.
+pub(crate) fn go_onboarding(s: &App) -> bool { super::go_arm::enabled_for_dir(s, None) }
 
-/// The active server's experimental `go_onboarding` flag at `dir` (or default location when `None`).
-pub(crate) fn go_onboarding_for_dir(s: &App, dir: Option<&str>) -> bool { flag_for_dir(s, dir, "go_onboarding") }
+/// Whether the Go onboarding treatment arm is enabled on Desktop at `dir` (or default location).
+pub(crate) fn go_onboarding_for_dir(s: &App, dir: Option<&str>) -> bool { super::go_arm::enabled_for_dir(s, dir) }
 
 /// The server's opt-in `env_secrets` flag at the active composer's workspace directory.
 pub(crate) fn env_secrets_for_composer(s: &App) -> bool {

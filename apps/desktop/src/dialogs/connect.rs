@@ -198,6 +198,10 @@ impl ConnectHost for App {
         self.open_model_picker_for_provider("opencode-go", tx);
     }
 
+    fn go_onboarding_arm(&self, dir: Option<&str>) -> Option<go_onboarding::GoArm> {
+        crate::session::meta::go_arm::arm_for_dir(self, dir)
+    }
+
     fn go_onboarding_enabled(&self, dir: Option<&str>) -> bool {
         crate::session::meta::flags::go_onboarding_for_dir(self, dir)
     }
@@ -496,6 +500,7 @@ mod scenes {
             use opencode_feature_connect::seed_catalogs;
             use opencode_kit::integration::Integration;
             crate::session::meta::flags::set_fixture(s, None, "go_onboarding", true);
+            crate::session::meta::go_arm::set_fixture_arm(super::go_onboarding::GoArm::On);
             let row = |id: &str, name: &str| Integration { id: id.into(), name: name.into(), methods: vec![api_key_method()], ..Default::default() };
             seed_catalogs(s, vec![row("opencode-go", "OpenCode Go"), row("opencode", "OpenCode"), row("openai", "OpenAI")], vec![]);
             super::open(s, None, true, &mut rune::Tx::default());
