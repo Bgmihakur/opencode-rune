@@ -395,7 +395,11 @@ impl RestoreHost for App {
     fn sidecar_launch_waiting(&self) -> bool { self.launch.phase(ServerKey::SIDECAR).is_some_and(crate::launch::Phase::waiting) }
     fn is_cold_transcript(&self, id: &str) -> bool { self.launch.cold_transcripts.contains_key(id) }
     fn is_session_busy(&self, id: &str) -> bool { self.session_busy(id) }
-    fn set_cold_transcript(&mut self, cold: ColdTranscript) { self.launch.cold_transcripts.insert(cold.id, cold.older); }
+    fn set_cold_transcript(&mut self, cold: ColdTranscript) {
+        let id = cold.id;
+        self.launch.cold_transcripts.insert(id.clone(), cold.older);
+        if rune::Tracked::untracked(&self.unsent).has_unresolved_for_session(&id) { self.show_outbox(); }
+    }
     fn more_above(&self, id: &str) -> bool { self.pages.more_above(id) || self.transcripts.get(id).is_some_and(Transcript::has_cold) }
     fn has_session(&self, id: &str) -> bool { self.sessions.iter().any(|s| s.id == id) }
     fn session_title(&self, id: &str) -> Option<&str> { self.sessions.iter().find(|s| s.id == id).map(|s| &*s.title) }
@@ -434,6 +438,7 @@ impl RestoreHost for App {
     fn on_copy_received(&mut self, id: &str) {
         self.pages.sync.preview(id);
         if let Some(o) = &mut *self.opening && o.id == id { o.step(crate::session_pages::OpenEvent::Received); }
+        if rune::Tracked::untracked(&self.unsent).has_unresolved_for_session(id) { self.show_outbox(); }
     }
 
     fn restore_side_json(&mut self, value: &Value) {

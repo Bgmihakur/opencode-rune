@@ -86,6 +86,26 @@ pub(crate) enum OutboxOp {
     Read { server: String, adopt: Vec<String>, done: OutboxRead },
 }
 
+/// Whether outbox server key `candidate` should be adopted into `target` under `adopt` rules:
+/// exact names, `!name` exclusions, and trailing `*` loopback port prefixes (such as
+/// `http://127.0.0.1:*` and `http://[::1]:*`).
+pub(crate) fn adopt_matches(candidate: &str, target: &str, adopt: &[String]) -> bool {
+    if candidate == target || adopt.iter().any(|rule| rule.strip_prefix('!') == Some(candidate)) {
+        return false;
+    }
+    adopt.iter().any(|rule| {
+        if rule.starts_with('!') {
+            false
+        } else if let Some(prefix) = rule.strip_suffix('*') {
+            candidate.strip_prefix(prefix).is_some_and(|rest| {
+                !prefix.ends_with(':') || (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+            })
+        } else {
+            candidate == rule
+        }
+    })
+}
+
 /// What memory-only storage answers: nothing it holds is durable.
 pub(crate) fn offline(op: OutboxOp, done: Option<Done>) {
     let error = || StorageError("storage is in memory: nothing is kept".into());

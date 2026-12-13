@@ -68,7 +68,9 @@ impl Log {
 pub fn open_outbox(host: &mut dyn SendFailedHost) {
     if !host.live_allow_send() { return; }
     let Some(server) = host.live_server() else { return };
-    let (base, waker, token) = (server.base, host.waker(), host.peer_token());
+    let live_base = server.base;
+    let Some(base) = host.outbox_server() else { return };
+    let (waker, token) = (host.waker(), host.peer_token());
     let has_waker = waker.is_some();
     if host.unsent_untracked().store.server() == Some(base.as_str()) {
         let wake_now = host.unsent_untracked().store.has_ready_read() || store::has_mail();
@@ -80,10 +82,10 @@ pub fn open_outbox(host: &mut dyn SendFailedHost) {
     if let Some(prev) = host.unsent_untracked().store.server() { opencode_storage::release_outbox_lease(prev); }
     *host.unsent_mut() = Log::default();
     if !host.persists() { return; }
-    let window = host.window_id().to_owned();
+    let (window, exclude) = (host.window_id().to_owned(), host.outbox_other_servers());
     store::listen(&base, waker);
     if has_waker { note_listened(host.unsent_untracked(), &base, token); }
-    let op = host.unsent_mut().store.start_read(base, &window);
+    let op = host.unsent_mut().store.start_read(base, Some(&live_base), &window, &exclude);
     host.with_storage(op);
 }
 
@@ -228,24 +230,22 @@ pub fn show_outbox(host: &mut dyn SendFailedHost) {
             }
             continue;
         }
-        let t = host
-            .transcripts_mut()
-            .entry(s.session.clone())
-            .or_insert_with(|| Transcript::new(s.session.clone(), vec![]));
-        if !t.messages.iter().any(|m| m.id() == s.id) {
-            let msg = Message::User { id: s.id.clone(), text: s.draft.text.clone().into() };
-            let later_pos = t
-                .messages
-                .iter()
-                .position(|m| pending.iter().any(|p| p.session == s.session && p.id == m.id() && p.seq > s.seq));
-            match later_pos {
-                Some(at) => t.messages.insert(at, msg),
-                None => t.messages.push(msg),
-            }
-            opencode_kit::model::set_user_files(&s.id, s.files.clone());
-            if let Some(p) = &s.prompt {
-                opencode_kit::model::set_user_comments(&s.id, p.comments.clone());
-            }
+        let has_t = host.transcripts().contains_key(&s.session);
+        let show_new = host.is_session_here(&s.session) && (s.creates() || host.is_session_starting(&s.session));
+        if (!has_t && !show_new) || host.transcripts().get(&s.session).is_some_and(|t| t.contains_id(&s.id)) {
+            continue;
+        }
+        let t = host.transcripts_mut().entry(s.session.clone()).or_insert_with(|| Transcript::new(s.session.clone(), vec![]));
+        let msg = Message::User { id: s.id.clone(), text: s.draft.text.clone().into() };
+        let later_pos = t.messages.iter().position(|m| pending.iter().any(|p| p.session == s.session && p.id == m.id() && p.seq > s.seq));
+        match later_pos {
+            Some(at) => t.messages.insert(at, msg),
+            None => t.messages.push(msg),
+        }
+        t.bump_structural_rev();
+        opencode_kit::model::set_user_files(&s.id, s.files.clone());
+        if let Some(p) = &s.prompt {
+            opencode_kit::model::set_user_comments(&s.id, p.comments.clone());
         }
     }
 }
@@ -744,9 +744,7 @@ pub(super) fn take_from_outbox(host: &mut dyn SendFailedHost, id: &str) -> Optio
     if let Some(op) = delete_op {
         host.with_storage(op);
     }
-    if let Some(t) = host.transcripts_mut().get_mut(&s.session) {
-        t.messages.retain(|m| m.id() != id);
-    }
+    host.remove_transcript_echo(&s.session, id);
     host.retain_echoes_without(id);
     Some(s)
 }

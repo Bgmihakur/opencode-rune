@@ -100,8 +100,8 @@ pub(crate) enum Store {
 }
 
 impl Store {
-    pub(super) fn start_read(&mut self, server: String, window: &str) -> StorageOp {
-        let (pending, op) = read_op(&server, window);
+    pub(super) fn start_read(&mut self, server: String, live_base: Option<&str>, window: &str, exclude: &[String]) -> StorageOp {
+        let (pending, op) = read_op(&server, live_base, window, exclude);
         let load = Box::new(Load { reads: vec![pending], cancelled: HashSet::new() });
         *self = Self::Reading { server, load };
         op
@@ -178,8 +178,27 @@ pub(super) fn cancel_loading(host: &mut dyn super::SendFailedHost, id: &str, del
     }
     if refresh {
         let window = host.window_id().to_owned();
-        let op = host.unsent_mut().store.start_read(server, &window);
+        let live_base = host.live_server().map(|s| s.base);
+        let exclude = host.outbox_other_servers();
+        let op = host.unsent_mut().store.start_read(server, live_base.as_deref(), &window, &exclude);
         host.with_storage(op);
+    }
+}
+
+/// Default fallback for [`super::SendFailedHost::remove_transcript_echo`]: drops message `id`
+/// from `session`'s transcript and removes the map entry if that leaves it empty with no cold chunks.
+pub(super) fn remove_transcript_echo<H: super::SendFailedHost + ?Sized>(host: &mut H, session: &str, id: &str) {
+    if !host.transcripts().get(session).is_some_and(|t| t.messages.iter().any(|m| m.id() == id)) {
+        return;
+    }
+    let mut drop_empty = false;
+    if let Some(t) = host.transcripts_mut().get_mut(session) {
+        t.messages.retain(|m| m.id() != id);
+        t.bump_structural_rev();
+        drop_empty = t.messages.is_empty() && !t.has_cold();
+    }
+    if drop_empty {
+        host.transcripts_mut().remove(session);
     }
 }
 
@@ -335,14 +354,36 @@ pub(super) fn take(server: &str) -> Vec<Mail> {
     mine.into_iter().map(|(_, mail)| mail).collect()
 }
 
-/// Builds a storage-thread read of server `base`'s prompts, taking in the rows an import left
+/// Builds a storage-thread read of server `server`'s prompts, taking in the rows an import left
 /// under the file hash of its journal (`outbox-<sha256>.json`: this server's, or an older build's
-/// per-window one, `window`'s).
-fn read_op(base: &str, window: &str) -> (PendingRead, StorageOp) {
-    let adopt = [format!("server\n{base}"), format!("{window}\n{base}")]
+/// per-window one, `window`'s), plus any legacy loopback `http://127.0.0.1:*` / `http://[::1]:*`
+/// rows when `server` is the managed local sidecar (`"sidecar"`).
+fn read_op(server: &str, live_base: Option<&str>, window: &str, exclude: &[String]) -> (PendingRead, StorageOp) {
+    let mut adopt: Vec<String> = [format!("server\n{server}"), format!("{window}\n{server}")]
         .map(|scope| format!("sha256:{}", opencode_storage::chunk::blob_id(scope.as_bytes())))
         .to_vec();
-    let server = base.to_owned();
+    if let Some(live) = live_base && live != server {
+        for scope in [format!("server\n{live}"), format!("{window}\n{live}")] {
+            adopt.push(format!("sha256:{}", opencode_storage::chunk::blob_id(scope.as_bytes())));
+        }
+    }
+    if server == opencode_kit::servers::ServerKey::SIDECAR {
+        let def = opencode_kit::client::DEFAULT_SERVER;
+        if live_base != Some(def) {
+            for scope in [format!("server\n{def}"), format!("{window}\n{def}")] {
+                adopt.push(format!("sha256:{}", opencode_storage::chunk::blob_id(scope.as_bytes())));
+            }
+        }
+        adopt.push("http://127.0.0.1:*".into());
+        adopt.push("http://[::1]:*".into());
+        for other in exclude {
+            let trimmed = other.trim_end_matches('/');
+            if !trimmed.is_empty() {
+                adopt.push(format!("!{trimmed}"));
+            }
+        }
+    }
+    let server = server.to_owned();
     let slot = Arc::new(ReadSlot { done: AtomicBool::new(false), result: Mutex::new(None) });
     let pending = PendingRead { slot: slot.clone() };
     let reply = ReadReply { server: server.clone(), slot, sent: false };

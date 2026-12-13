@@ -128,19 +128,50 @@ fn blob_stored(c: &Connection, id: &str) -> rusqlite::Result<bool> {
     c.prepare_cached("SELECT 1 FROM blob WHERE id = ?1")?.exists([id])
 }
 
-/// Whether rows wait under any of the `adopt` names.
-pub(crate) fn has_adoptees(c: &Connection, adopt: &[String]) -> rusqlite::Result<bool> {
-    for name in adopt {
-        if c.prepare_cached("SELECT 1 FROM outbox WHERE server = ?1")?.exists([name])? {
-            return Ok(true);
+fn prefix_upper_bound(prefix: &str) -> Option<String> {
+    let mut bytes = prefix.as_bytes().to_vec();
+    while let Some(last) = bytes.pop() {
+        if last < 0x7f {
+            bytes.push(last + 1);
+            return String::from_utf8(bytes).ok();
         }
     }
-    Ok(false)
+    None
 }
 
-/// Rows kept under the `adopt` names become `server`'s; one it holds already keeps its own.
-pub(crate) fn adopt(c: &Connection, server: &str, adopt: &[String], now_ms: i64) -> rusqlite::Result<()> {
-    for name in adopt {
+/// Concrete stored `server` keys waiting to be adopted into `server` under `adopt` rules.
+pub(crate) fn adoptees(c: &Connection, server: &str, adopt: &[String]) -> rusqlite::Result<Vec<String>> {
+    let mut found = Vec::new();
+    for rule in adopt {
+        if rule.starts_with('!') {
+            continue;
+        }
+        if let Some(prefix) = rule.strip_suffix('*') {
+            if let Some(upper) = prefix_upper_bound(prefix) {
+                let mut stmt = c.prepare_cached(
+                    "SELECT DISTINCT server FROM outbox WHERE server >= ?1 AND server < ?2",
+                )?;
+                let rows = stmt.query_map([prefix, upper.as_str()], |r| r.get::<_, String>(0))?;
+                for candidate in rows {
+                    let candidate = candidate?;
+                    if super::adopt_matches(&candidate, server, adopt) && !found.contains(&candidate) {
+                        found.push(candidate);
+                    }
+                }
+            }
+        } else if super::adopt_matches(rule, server, adopt)
+            && !found.contains(rule)
+            && c.prepare_cached("SELECT 1 FROM outbox WHERE server = ?1")?.exists([rule])?
+        {
+            found.push(rule.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// Rows kept under the concrete `names` become `server`'s; one it holds already keeps its own.
+pub(crate) fn adopt(c: &Connection, server: &str, names: &[String], now_ms: i64) -> rusqlite::Result<()> {
+    for name in names {
         let rows = sql::read_outbox_server(c, name)?;
         for mut row in rows {
             server.clone_into(&mut row.server);

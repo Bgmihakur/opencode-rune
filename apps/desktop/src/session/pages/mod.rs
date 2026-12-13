@@ -761,6 +761,7 @@ impl crate::App {
             if page.epoch == cur_epoch { crate::subagents::marks::note_transcript(self, id); }
         }
         self.settle_inbox(id, &delivered);
+        if rune::Tracked::untracked(&self.unsent).has_unresolved_for_session(id) { self.show_outbox(); }
         let active_srv = crate::servers::runtime::active(self).clone();
         crate::restore::clear_boot_preview(self, &active_srv, id);
         if cold { self.launch.cold_transcripts.remove(id); }

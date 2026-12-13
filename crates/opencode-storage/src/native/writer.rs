@@ -370,9 +370,11 @@ impl Writer {
                     answer(done, r.map(drop));
                 }
                 outbox::native::Prepared::Read { server, adopt, done } => {
-                    let adopted = match outbox::native::has_adoptees(&self.conn, &adopt) {
-                        Ok(true) => self.durable(false, |c, now| outbox::native::adopt(c, &server, &adopt, now)).map(|()| true),
-                        Ok(false) => Ok(false),
+                    let adopted = match outbox::native::adoptees(&self.conn, &server, &adopt) {
+                        Ok(names) if !names.is_empty() => {
+                            self.durable(false, |c, now| outbox::native::adopt(c, &server, &names, now)).map(|()| true)
+                        }
+                        Ok(_) => Ok(false),
                         Err(e) => Err(StorageError(e.to_string())),
                     };
                     if adopted == Ok(true) {

@@ -45,6 +45,26 @@ impl SendFailedHost for App {
         &mut self.transcripts
     }
 
+    fn remove_transcript_echo(&mut self, session: &str, id: &str) {
+        let Some(pos) = rune::Tracked::untracked(&self.transcripts)
+            .get(session)
+            .and_then(|t| t.messages.iter().position(|m| m.id() == id))
+        else {
+            return;
+        };
+        let now_empty = self.transcript_edits.edit(&mut self.transcripts, session, |t| {
+            t.messages.retain(|m| m.id() != id);
+            t.bump_structural_rev();
+            (Some(pos), t.messages.is_empty() && !t.has_cold())
+        });
+        if now_empty == Some(true) && !rune::Tracked::untracked(&self.pages).sync.live(session) {
+            self.transcript_edits.remove(&mut self.transcripts, session);
+            if rune::Tracked::untracked(&self.launch).cold_transcripts.contains_key(session) {
+                self.launch.cold_transcripts.remove(session);
+            }
+        }
+    }
+
     fn window_id(&self) -> &str {
         &self.window.id
     }
@@ -70,6 +90,23 @@ impl SendFailedHost for App {
             Source::Live { server, .. } => Some(server.clone()),
             Source::Fixture => None,
         }
+    }
+
+    fn outbox_server(&self) -> Option<String> {
+        let Source::Live { server, .. } = &*self.source else { return None };
+        let is_managed_sidecar = self.checkout.active_untracked().is_sidecar()
+            && crate::servers::has_local_server_slot()
+            && !crate::servers::local_server_disabled()
+            && server.is_local();
+        Some(if is_managed_sidecar {
+            opencode_kit::servers::ServerKey::SIDECAR.to_owned()
+        } else {
+            server.base.clone()
+        })
+    }
+
+    fn outbox_other_servers(&self) -> Vec<String> {
+        crate::servers::list().into_iter().map(|s| s.url).collect()
     }
 
     fn live_allow_send(&self) -> bool {

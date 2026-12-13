@@ -426,7 +426,7 @@ fn read(web: &Rc<RefCell<Web>>, server: String, adopt: Vec<String>, done: super:
                 .map(|r| r.id.clone())
                 .collect();
             for mut row in rows {
-                if row.server != target && adopt.contains(&row.server) {
+                if super::adopt_matches(&row.server, &target, &adopt) {
                     let old_key = key(&row.server, &row.id);
                     if mine.insert(row.id.clone()) {
                         row.server.clone_from(&target);
