@@ -451,9 +451,11 @@ pub fn trigger<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, d: Display, t
     let id = format!("tool-{}", c.id);
     let gap = if t.compact { 6.0 } else { 8.0 };
     // A row reads like a group's label (`timeline-next.css`, rows in an opened group): the tool
-    // muted, what it worked on bright, counts muted, all at one weight. Don't leave a fading
-    // subtitle behind when its command moves into the console.
+    // muted, what it worked on bright, counts muted, all at one weight.
     let mut words = row().key("words").gap(gap).center_y().shrink().min_w(0.0).child_exit(rune::Transition::none()).child(title(s, p, &t.title, UI, d));
+    if t.console_command {
+        words = words.child(el().key("command-slot").grow(1.0).min_w(0.0).h(TOOL_CODE.line_px()));
+    }
     // Match official `basic-tool.css:107-110, 152-155` (`white-space: nowrap; overflow: hidden`)
     // by collapsing line breaks before `truncate_fade`, so multi-line inputs (such as MCP/plugin
     // tool args) cannot expand vertically out of this fixed 28 pt row and paint over neighbours.
@@ -468,7 +470,6 @@ pub fn trigger<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, d: Display, t
         // Intentionally align the monospace command onto the sans label's baseline (`basic-tool.css:79`,
         // `shell-submessage.css:5`) rather than copying `timeline-next.css:713-717`'s `vertical-align: top`
         // CSS line-box workaround, which leaves OpenMono sitting 1-2 px above Inter.
-        let sub_el = if t.console_command { console::command_ink(s, cx.session, c.id, sub_el) } else { sub_el };
         words = words.child(if t.code { crate::style::align_baseline(sub_el, UI, font) } else { sub_el });
     }
     for (k, a) in t.args.into_iter().enumerate() {
