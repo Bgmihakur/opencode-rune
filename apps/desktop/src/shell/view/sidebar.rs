@@ -1,4 +1,4 @@
-use rune::Shadow;
+use rune::{AnimExt as _, Shadow};
 use rune_kit::headless::split_drag::{
     self, DragDirection, SplitDragConfig, SplitDragEffect, SplitDragEvent, SplitDragState,
 };
@@ -117,6 +117,16 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
         return aside.w(GAP_ROOM).clip_soft(0.0);
     }
     let dragging = matches!(*s.gestures.sidebar_drag, Resize::Dragging(_));
+    let flight_token = if switching || dragging { 0 } else { s.sidebar_flight_token() };
+    let aside = if flight_token != 0 {
+        aside
+            .frame_motion(SIDEBAR_SPRING.completion(flight_token))
+            .on_anim_complete(|s: &mut App, token, _finished, _| {
+                s.on_sidebar_flight_settled(token);
+            })
+    } else {
+        aside
+    };
     let (w, open, peek) = (effective_w(s), *s.sidebar_open, s.peek_state());
     let peek_shown = peek.shown();
     let reduced = *s.appearance_state.reduced_motion;

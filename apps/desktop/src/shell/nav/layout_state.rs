@@ -23,23 +23,25 @@ pub(crate) struct PeekInput {
     pointer: Cell<PeekPointer>,
     dwell: Cell<f64>,
     zoom_w: Cell<f32>,
+    flight_seq: Cell<u64>,
     pub(crate) queued: RefCell<Vec<PeekEvent>>,
 }
 
 pub(crate) static PEEK_INPUT: Slot<PeekInput> = Slot::new();
 
-/// Duration of a docked sidebar `SIDEBAR_SPRING` (`Spring::new(0.3, 0.0)`) flight before deferred
-/// close `.a11y_hidden()` and narrower-viewport transcript reflow commit (matching `SIDE_FLIGHT`).
-pub const SIDEBAR_FLIGHT_SECS: f64 = 0.6;
+/// Safety fallback timeout for a docked sidebar `SIDEBAR_SPRING` flight when `on_anim_complete`
+/// never fires (e.g. window hidden or element unmounted); normal settle runs immediately on the
+/// spring's completion callback.
+pub const SIDEBAR_FLIGHT_FALLBACK_SECS: f64 = 1.0;
 
-/// Defers `.a11y_hidden()` on `sidebar-inner` until a docked close flight settles while `.inert()`
+/// Defers `.a11y_hidden()` on `sidebar-inner` until a docked close spring settles while `.inert()`
 /// clears keyboard focus, Tab stops, and pointer hits immediately on Frame 0, keeping synchronous
 /// Windows UIA `StructureChanged` subtree teardown off the toggle-start frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum SidebarA11yDefer {
     #[default]
     Idle,
-    Deferring { until: f64 },
+    Deferring { token: u64, until: f64 },
 }
 
 impl SidebarA11yDefer {
@@ -51,7 +53,7 @@ impl SidebarA11yDefer {
     #[inline]
     pub fn due(self) -> Option<f64> {
         match self {
-            Self::Deferring { until } => Some(until),
+            Self::Deferring { until, .. } => Some(until),
             Self::Idle => None,
         }
     }
@@ -61,15 +63,16 @@ impl SidebarA11yDefer {
 /// `sidebar` wrapper subscribes when settling.
 pub static SIDEBAR_A11Y_DEFER: Slot<SidebarA11yDefer> = Slot::new();
 
-/// Latches the pre-toggle `"session"` frame width across a docked sidebar `SIDEBAR_SPRING` flight
-/// on narrower viewports where effective timeline column width actually changes, letting
-/// `main-content` / `panel` translate cleanly at pre-toggle width during the spring and committing
-/// one single transcript width reflow once the spring settles.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Latches the pre-toggle transcript width across a docked sidebar `SIDEBAR_SPRING` flight on
+/// narrower viewports where effective timeline column width actually changes, leaving header and
+/// composer at full live width and committing one transcript width reflow when the spring settles.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum SidebarWidthHold {
     #[default]
     Idle,
     Held {
+        session_id: String,
+        token: u64,
         width: f32,
         target: f32,
         zoom_w: f32,
@@ -82,9 +85,9 @@ pub enum SidebarWidthHold {
 
 impl SidebarWidthHold {
     #[inline]
-    pub fn due(self) -> Option<f64> {
+    pub fn due(&self) -> Option<f64> {
         match self {
-            Self::Held { until, .. } => Some(until),
+            Self::Held { until, .. } => Some(*until),
             Self::Idle => None,
         }
     }
@@ -418,10 +421,48 @@ impl App {
         self.kernel.slots.get(&SIDEBAR_A11Y_DEFER).is_deferring()
     }
 
-    /// Latched pre-toggle `"session"` frame width during a docked sidebar `SIDEBAR_SPRING` flight
-    /// on narrower viewports, or `None` at rest, on wide viewports (where effective column width
-    /// is invariant), or during interactive resizes.
-    pub fn sidebar_held_session_width(&self, with_header: bool) -> Option<f32> {
+    /// Non-zero `AnimExt::completion` token for the active docked-sidebar `SIDEBAR_SPRING` flight
+    /// when close `.a11y_hidden()` deferral or narrower-viewport transcript width hold awaits settle.
+    pub fn sidebar_flight_token(&self) -> u64 {
+        if rune::Tracked::untracked(&self.fixture_run.stage).is_some()
+            || *rune::Tracked::untracked(&self.appearance_state.reduced_motion)
+        {
+            return 0;
+        }
+        if let SidebarA11yDefer::Deferring { token, .. } = *self.kernel.slots.get(&SIDEBAR_A11Y_DEFER) {
+            return token;
+        }
+        if let SidebarWidthHold::Held { token, .. } = self.kernel.slots.get(&SIDEBAR_WIDTH_HOLD) {
+            return *token;
+        }
+        0
+    }
+
+    /// Releases docked-sidebar close `.a11y_hidden()` deferral and narrower-viewport transcript
+    /// width hold when the `SIDEBAR_SPRING` animation tagged with `token` settles.
+    pub fn on_sidebar_flight_settled(&mut self, token: u64) {
+        if token == 0 {
+            return;
+        }
+        if matches!(
+            *self.kernel.slots.untracked(&SIDEBAR_A11Y_DEFER),
+            SidebarA11yDefer::Deferring { token: cur, .. } if cur == token
+        ) {
+            *self.kernel.slots.get_mut(&SIDEBAR_A11Y_DEFER) = SidebarA11yDefer::Idle;
+        }
+        let clear_hold = matches!(
+            self.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD),
+            SidebarWidthHold::Held { token: cur, .. } if *cur == token
+        );
+        if clear_hold {
+            *self.kernel.slots.get_mut(&SIDEBAR_WIDTH_HOLD) = SidebarWidthHold::Idle;
+        }
+    }
+
+    /// Latched pre-toggle transcript width during a docked sidebar `SIDEBAR_SPRING` flight on
+    /// narrower viewports for `session_id`, or `None` at rest, on wide viewports (where effective
+    /// column width is invariant), on another session, or during interactive resizes.
+    pub fn sidebar_held_transcript_width(&self, with_header: bool, session_id: &str) -> Option<f32> {
         if !with_header
             || rune::Tracked::untracked(&self.fixture_run.stage).is_some()
             || self.narrow()
@@ -430,12 +471,21 @@ impl App {
         {
             return None;
         }
-        let SidebarWidthHold::Held { width, timeline_width, side_open, has_right_edge, .. } =
-            *self.kernel.slots.get(&SIDEBAR_WIDTH_HOLD)
+        let SidebarWidthHold::Held {
+            session_id: held_session,
+            width,
+            timeline_width,
+            side_open,
+            has_right_edge,
+            ..
+        } = self.kernel.slots.get(&SIDEBAR_WIDTH_HOLD)
         else {
             return None;
         };
-        if !width.is_finite()
+        let (width, timeline_width, side_open, has_right_edge) =
+            (*width, *timeline_width, *side_open, *has_right_edge);
+        if held_session.as_str() != session_id
+            || !width.is_finite()
             || width <= 0.0
             || self.settings.timeline_width.width() != timeline_width
             || self.side_open() != side_open
@@ -453,11 +503,50 @@ impl App {
 
     /// Clears any active docked-sidebar transcript width hold; returns `true` if a hold was active.
     pub fn clear_sidebar_width_hold(&mut self) -> bool {
-        if matches!(*self.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD), SidebarWidthHold::Idle) {
+        if matches!(self.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD), SidebarWidthHold::Idle) {
             return false;
         }
         *self.kernel.slots.get_mut(&SIDEBAR_WIDTH_HOLD) = SidebarWidthHold::Idle;
         true
+    }
+
+    /// Immediately clears `SIDEBAR_WIDTH_HOLD` whenever the active session, route, panel state,
+    /// timeline width preference, or resize-drag state no longer matches the latched hold so a
+    /// stale width can never be reapplied after a drag release or session return.
+    pub fn sync_sidebar_width_hold(&mut self) -> bool {
+        let should_clear = match self.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD) {
+            SidebarWidthHold::Idle => false,
+            SidebarWidthHold::Held {
+                session_id,
+                timeline_width,
+                side_open,
+                has_right_edge,
+                ..
+            } => {
+                let same_session = matches!(
+                    rune::Tracked::untracked(&self.route),
+                    crate::Route::Session { id, .. } if id == session_id
+                );
+                !same_session
+                    || self.settings_open()
+                    || self.narrow()
+                    || !self.shows_sidebar()
+                    || *rune::Tracked::untracked(&self.appearance_state.reduced_motion)
+                    || self.settings.timeline_width.width() != *timeline_width
+                    || self.side_open() != *side_open
+                    || crate::view::has_right_window_slot(self) != *has_right_edge
+                    || matches!(
+                        *rune::Tracked::untracked(&self.gestures.sidebar_drag),
+                        crate::view::sidebar::Resize::Dragging(_)
+                    )
+                    || self.kernel.slots.untracked(&crate::panels::SIDE).chat_resize.dragging()
+            }
+        };
+        if should_clear {
+            *self.kernel.slots.get_mut(&SIDEBAR_WIDTH_HOLD) = SidebarWidthHold::Idle;
+            return true;
+        }
+        false
     }
 
     /// Clears both docked-sidebar close-a11y deferral and transcript width hold.
@@ -469,24 +558,24 @@ impl App {
     }
 
     /// Records the latest zoomed window width and releases any active docked-sidebar transcript
-    /// width hold on the first pixel of an interactive window resize.
+    /// width hold on the first pixel of an interactive window resize or session/state change.
     pub fn observe_window_width_for_sidebar_hold(&mut self, zoom_w: f32) -> bool {
         if !zoom_w.is_finite() || zoom_w <= 0.0 {
             return false;
         }
         self.kernel.slots.untracked(&PEEK_INPUT).zoom_w.set(zoom_w);
-        if let SidebarWidthHold::Held { zoom_w: held_zoom_w, .. } =
-            *self.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD)
-            && (zoom_w - held_zoom_w).abs() > 0.5
-        {
-            *self.kernel.slots.get_mut(&SIDEBAR_WIDTH_HOLD) = SidebarWidthHold::Idle;
-            return true;
+        let resized = matches!(
+            self.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD),
+            SidebarWidthHold::Held { zoom_w: held_zoom_w, .. } if (zoom_w - *held_zoom_w).abs() > 0.5
+        );
+        if resized {
+            return self.clear_sidebar_width_hold();
         }
-        false
+        self.sync_sidebar_width_hold()
     }
 
     /// Arms or clears docked-sidebar flight settle state after `*self.sidebar_open` flips:
-    /// defers `.a11y_hidden()` across docked closes, and latches pre-toggle `"session"` width
+    /// defers `.a11y_hidden()` across docked closes, and latches pre-toggle transcript width
     /// across `SIDEBAR_SPRING` only when effective timeline column width actually changes.
     pub(crate) fn on_docked_sidebar_toggled(&mut self, tx: &mut Tx) {
         let now_open = *rune::Tracked::untracked(&self.sidebar_open);
@@ -505,94 +594,119 @@ impl App {
             return;
         }
         let now = *self.clock;
-        let until = now + SIDEBAR_FLIGHT_SECS;
-        let mut need_wake = false;
+        let until = now + SIDEBAR_FLIGHT_FALLBACK_SECS;
+        let next_token = |s: &App| -> u64 {
+            let cell = &s.kernel.slots.untracked(&PEEK_INPUT).flight_seq;
+            let t = cell.get().wrapping_add(1).max(1);
+            cell.set(t);
+            t
+        };
+        let mut token = 0u64;
 
         if now_open {
             if !matches!(*self.kernel.slots.untracked(&SIDEBAR_A11Y_DEFER), SidebarA11yDefer::Idle) {
                 *self.kernel.slots.get_mut(&SIDEBAR_A11Y_DEFER) = SidebarA11yDefer::Idle;
             }
         } else {
-            *self.kernel.slots.get_mut(&SIDEBAR_A11Y_DEFER) = SidebarA11yDefer::Deferring { until };
-            need_wake = true;
+            token = next_token(self);
+            *self.kernel.slots.get_mut(&SIDEBAR_A11Y_DEFER) =
+                SidebarA11yDefer::Deferring { token, until };
         }
 
-        let on_session = matches!(rune::Tracked::untracked(&self.route), crate::Route::Session { .. })
-            && !self.settings_open()
-            && !self.narrow();
-        if !on_session {
-            let _ = self.clear_sidebar_width_hold();
+        let active_session = if !self.settings_open() && !self.narrow() {
+            match rune::Tracked::untracked(&self.route) {
+                crate::Route::Session { id, .. } => Some(id.clone()),
+                _ => None,
+            }
         } else {
-            let prev_hold = *self.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD);
-            let nav_page_w = self
-                .kernel
-                .slots
-                .untracked(&crate::message_nav::MESSAGE_NAV)
-                .page
-                .get()
-                .map(|r| r[2])
-                .filter(|w| w.is_finite() && *w >= 200.0);
-            let side_open = self.side_open();
-            let laid_w = self.kernel.slots.untracked(&crate::panels::SIDE).laid_w.get();
-            let (held_w, target_w) = match prev_hold {
-                SidebarWidthHold::Held { width, target, side_open: prev_side, .. }
-                    if prev_side == side_open =>
-                {
-                    let next_target = if side_open && laid_w > 0.0 {
+            None
+        };
+        let Some(active_id) = active_session else {
+            let _ = self.clear_sidebar_width_hold();
+            if token != 0 {
+                tx.wake_after(Duration::from_secs_f64(SIDEBAR_FLIGHT_FALLBACK_SECS + 0.01));
+            }
+            return;
+        };
+
+        let side_open = self.side_open();
+        let laid_w = self.kernel.slots.untracked(&crate::panels::SIDE).laid_w.get();
+        let prev_match = match self.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD) {
+            SidebarWidthHold::Held { session_id, width, target, side_open: prev_side, .. }
+                if session_id.as_str() == active_id.as_str() && *prev_side == side_open =>
+            {
+                Some((*width, *target))
+            }
+            _ => None,
+        };
+        let nav_page_w = self
+            .kernel
+            .slots
+            .untracked(&crate::message_nav::MESSAGE_NAV)
+            .page
+            .get()
+            .map(|r| r[2])
+            .filter(|w| w.is_finite() && *w >= 200.0);
+        let (held_w, target_w) = match prev_match {
+            Some((width, target)) => {
+                let next_target = if side_open && laid_w > 0.0 {
+                    self.chat_width(laid_w)
+                } else if now_open {
+                    (target - sidebar_w).max(0.0)
+                } else {
+                    target + sidebar_w
+                };
+                (Some(width), Some(next_target))
+            }
+            None => {
+                let next_target = nav_page_w.map(|pw| {
+                    if side_open && laid_w > 0.0 {
                         self.chat_width(laid_w)
                     } else if now_open {
-                        (target - sidebar_w).max(0.0)
+                        (pw - sidebar_w).max(0.0)
                     } else {
-                        target + sidebar_w
-                    };
-                    (Some(width), Some(next_target))
+                        pw + sidebar_w
+                    }
+                });
+                (nav_page_w, next_target)
+            }
+        };
+        let timeline_width = self.settings.timeline_width.width();
+        let base_col = timeline_width.content();
+        let bleed =
+            opencode_ui::readability::table_width() != opencode_ui::readability::TableWidth::Column;
+        let eff_col = |pw: f32| -> f32 {
+            let inner = (pw - 48.0).max(0.0);
+            if bleed { inner } else { inner.min(base_col) }
+        };
+        match (held_w, target_w) {
+            (Some(hw), Some(tw))
+                if (hw - tw).abs() > 0.5 && (eff_col(hw) - eff_col(tw)).abs() > 0.5 =>
+            {
+                if token == 0 {
+                    token = next_token(self);
                 }
-                _ => {
-                    let next_target = nav_page_w.map(|pw| {
-                        if side_open && laid_w > 0.0 {
-                            self.chat_width(laid_w)
-                        } else if now_open {
-                            (pw - sidebar_w).max(0.0)
-                        } else {
-                            pw + sidebar_w
-                        }
-                    });
-                    (nav_page_w, next_target)
-                }
-            };
-            let timeline_width = self.settings.timeline_width.width();
-            let base_col = timeline_width.content();
-            let bleed =
-                opencode_ui::readability::table_width() != opencode_ui::readability::TableWidth::Column;
-            let eff_col = |pw: f32| -> f32 {
-                let inner = (pw - 48.0).max(0.0);
-                if bleed { inner } else { inner.min(base_col) }
-            };
-            match (held_w, target_w) {
-                (Some(hw), Some(tw))
-                    if (hw - tw).abs() > 0.5 && (eff_col(hw) - eff_col(tw)).abs() > 0.5 =>
-                {
-                    let zoom_w = self.kernel.slots.untracked(&PEEK_INPUT).zoom_w.get();
-                    let has_right_edge = crate::view::has_right_window_slot(self);
-                    *self.kernel.slots.get_mut(&SIDEBAR_WIDTH_HOLD) = SidebarWidthHold::Held {
-                        width: hw,
-                        target: tw,
-                        zoom_w,
-                        until,
-                        timeline_width,
-                        side_open,
-                        has_right_edge,
-                    };
-                    need_wake = true;
-                }
-                _ => {
-                    let _ = self.clear_sidebar_width_hold();
-                }
+                let zoom_w = self.kernel.slots.untracked(&PEEK_INPUT).zoom_w.get();
+                let has_right_edge = crate::view::has_right_window_slot(self);
+                *self.kernel.slots.get_mut(&SIDEBAR_WIDTH_HOLD) = SidebarWidthHold::Held {
+                    session_id: active_id,
+                    token,
+                    width: hw,
+                    target: tw,
+                    zoom_w,
+                    until,
+                    timeline_width,
+                    side_open,
+                    has_right_edge,
+                };
+            }
+            _ => {
+                let _ = self.clear_sidebar_width_hold();
             }
         }
 
-        if need_wake {
-            tx.wake_after(Duration::from_secs_f64(SIDEBAR_FLIGHT_SECS + 0.01));
+        if token != 0 {
+            tx.wake_after(Duration::from_secs_f64(SIDEBAR_FLIGHT_FALLBACK_SECS + 0.01));
         }
     }
 }
@@ -634,16 +748,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         prev_a11y
     };
 
-    let prev_hold = *s.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD);
-    let hold_changed = due(prev_hold.due());
-    let next_hold = if hold_changed {
-        *s.kernel.slots.get_mut(&SIDEBAR_WIDTH_HOLD) = SidebarWidthHold::Idle;
-        SidebarWidthHold::Idle
-    } else {
-        prev_hold
-    };
+    let hold_due = s.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD).due();
+    let hold_changed = (due(hold_due) && s.clear_sidebar_width_hold()) || s.sync_sidebar_width_hold();
+    let next_hold_due = s.kernel.slots.untracked(&SIDEBAR_WIDTH_HOLD).due();
 
-    if let Some(at) = [s.layout.motion.due(), next_peek.due(), next_a11y.due(), next_hold.due()]
+    if let Some(at) = [s.layout.motion.due(), next_peek.due(), next_a11y.due(), next_hold_due]
         .into_iter()
         .flatten()
         .reduce(f64::min)

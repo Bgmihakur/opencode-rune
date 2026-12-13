@@ -455,8 +455,11 @@ impl App {
         // The window works against the tab's server from here on (`servers::runtime`).
         crate::servers::runtime::switch(self, &tab.server);
         if !tab.is_draft() {
-            return self.open_mode(&tab.id, mode, tx);
+            self.open_mode(&tab.id, mode, tx);
+            let _ = self.sync_sidebar_width_hold();
+            return;
         }
+        let _ = self.clear_sidebar_width_hold();
         self.close_settings();
         self.close_picker(false);
         *self.opening = None;
