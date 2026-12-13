@@ -22,7 +22,13 @@ umask 0022
 
 RELEASE=${RELEASE%/}
 ORIGIN=${RELEASE%/release}
-TARGETS=${DELTA_TARGETS:-"macos-arm64 macos-x64 windows-x64 windows-arm64 linux-x64 linux-arm64"}
+if [ -n "${DELTA_TARGETS:-}" ]; then
+  TARGETS=$DELTA_TARGETS
+elif [ -n "${LINUX_DIR:-}" ]; then
+  TARGETS="macos-arm64 macos-x64 windows-x64 windows-arm64 linux-x64 linux-arm64"
+else
+  TARGETS="macos-arm64 macos-x64 windows-x64 windows-arm64"
+fi
 HISTORY_COUNT=${DELTA_HISTORY_COUNT:-4}
 MAX_SCAN=${DELTA_MAX_SCAN:-32}
 MAX_PERCENT=${DELTA_MAX_PERCENT:-75}

@@ -2834,35 +2834,70 @@ jobs:
           OK_LINUX_ARM64: ${{ steps.download-deltas-linux-arm64.outcome == 'success' && '1' || '' }}
         run: |
           command -v zstd >/dev/null || { echo "::error::zstd is not installed on this runner." >&2; exit 1; }
-          merge_args=()
-          [ "$OK_MACOS_ARM64" = "1" ] && merge_args+=(--merge-dir "macos-arm64=$RUNNER_TEMP/deltas-macos-arm64/deltas-opencode-rune-macos-arm64")
-          [ "$OK_MACOS_X64" = "1" ] && merge_args+=(--merge-dir "macos-x64=$RUNNER_TEMP/deltas-macos-x64/deltas-opencode-rune-macos-x64")
-          [ "$OK_WINDOWS_X64" = "1" ] && merge_args+=(--merge-dir "windows-x64=$RUNNER_TEMP/deltas-windows-x64/deltas-opencode-rune-windows-x64")
-          [ "$OK_WINDOWS_ARM64" = "1" ] && merge_args+=(--merge-dir "windows-arm64=$RUNNER_TEMP/deltas-windows-arm64/deltas-opencode-rune-windows-arm64")
-          [ "$OK_LINUX_X64" = "1" ] && merge_args+=(--merge-dir "linux-x64=$RUNNER_TEMP/deltas-linux-x64/deltas-opencode-rune-linux-x64")
-          [ "$OK_LINUX_ARM64" = "1" ] && merge_args+=(--merge-dir "linux-arm64=$RUNNER_TEMP/deltas-linux-arm64/deltas-opencode-rune-linux-arm64")
-          target_args=(
-            --target "macos-x64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.zip"
-            --target "macos-x64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.tar.zst"
-            --target "macos-arm64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.zip"
-            --target "macos-arm64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.tar.zst"
-            --target "windows-x64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.zip"
-            --target "windows-x64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.tar.zst"
-            --target "windows-arm64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.zip"
-            --target "windows-arm64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.tar.zst"
-          )
-          for arch in x64 arm64; do
-            linux_zst="$RUNNER_TEMP/linux/build-opencode-rune-linux-$arch/OpenCode-Rune-$VERSION-linux-$arch.tar.zst"
-            if [ -f "$linux_zst" ]; then
-              target_args+=(--target "linux-$arch-zst=$linux_zst")
-            fi
-          done
           rm -rf "$RUNNER_TEMP/deltas-merged"
-          python3 .github/release/opencode-rune-verify-deltas.py \
-            "${merge_args[@]}" \
-            --patches-manifest "$RUNNER_TEMP/deltas-merged/patches-manifest.json" \
-            --patches-dir "$RUNNER_TEMP/deltas-merged" \
-            "${target_args[@]}"
+          mkdir -p "$RUNNER_TEMP/deltas-merged"
+          printf '{}\n' > "$RUNNER_TEMP/deltas-merged/patches-manifest.json"
+          merge_verified_stage() {
+            local stage=$1 f
+            for f in "$stage"/*.ocpatch; do
+              [ -f "$f" ] || continue
+              ln "$f" "$RUNNER_TEMP/deltas-merged/$(basename "$f")" 2>/dev/null || cp "$f" "$RUNNER_TEMP/deltas-merged/$(basename "$f")"
+            done
+            jq -s '.[0] * .[1]' "$RUNNER_TEMP/deltas-merged/patches-manifest.json" "$stage/patches-manifest.json" \
+              > "$RUNNER_TEMP/deltas-merged/patches-manifest.tmp.json"
+            mv "$RUNNER_TEMP/deltas-merged/patches-manifest.tmp.json" "$RUNNER_TEMP/deltas-merged/patches-manifest.json"
+          }
+          verified_groups=0
+          mw_merge_args=()
+          [ "$OK_MACOS_ARM64" = "1" ] && mw_merge_args+=(--merge-dir "macos-arm64=$RUNNER_TEMP/deltas-macos-arm64/deltas-opencode-rune-macos-arm64")
+          [ "$OK_MACOS_X64" = "1" ] && mw_merge_args+=(--merge-dir "macos-x64=$RUNNER_TEMP/deltas-macos-x64/deltas-opencode-rune-macos-x64")
+          [ "$OK_WINDOWS_X64" = "1" ] && mw_merge_args+=(--merge-dir "windows-x64=$RUNNER_TEMP/deltas-windows-x64/deltas-opencode-rune-windows-x64")
+          [ "$OK_WINDOWS_ARM64" = "1" ] && mw_merge_args+=(--merge-dir "windows-arm64=$RUNNER_TEMP/deltas-windows-arm64/deltas-opencode-rune-windows-arm64")
+          if [ "${#mw_merge_args[@]}" -gt 0 ]; then
+            mw_stage="$RUNNER_TEMP/deltas-mw-verified"
+            rm -rf "$mw_stage"
+            if python3 .github/release/opencode-rune-verify-deltas.py \
+              "${mw_merge_args[@]}" \
+              --patches-manifest "$mw_stage/patches-manifest.json" \
+              --patches-dir "$mw_stage" \
+              --target "macos-x64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.zip" \
+              --target "macos-x64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.tar.zst" \
+              --target "macos-arm64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.zip" \
+              --target "macos-arm64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.tar.zst" \
+              --target "windows-x64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.zip" \
+              --target "windows-x64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.tar.zst" \
+              --target "windows-arm64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.zip" \
+              --target "windows-arm64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.tar.zst"; then
+              merge_verified_stage "$mw_stage"
+              verified_groups=$((verified_groups + 1))
+            else
+              echo "::warning::macOS/Windows delta verification failed; omitting macOS/Windows patches."
+            fi
+            rm -rf "$mw_stage"
+          fi
+          for arch in x64 arm64; do
+            ok_var="OK_LINUX_${arch^^}"
+            [ "${!ok_var}" = "1" ] || continue
+            linux_zst="$RUNNER_TEMP/linux/build-opencode-rune-linux-$arch/OpenCode-Rune-$VERSION-linux-$arch.tar.zst"
+            linux_target_args=()
+            if [ -f "$linux_zst" ]; then
+              linux_target_args=(--target "linux-$arch-zst=$linux_zst")
+            fi
+            linux_stage="$RUNNER_TEMP/deltas-linux-$arch-verified"
+            rm -rf "$linux_stage"
+            if python3 .github/release/opencode-rune-verify-deltas.py \
+              --merge-dir "linux-$arch=$RUNNER_TEMP/deltas-linux-$arch/deltas-opencode-rune-linux-$arch" \
+              --patches-manifest "$linux_stage/patches-manifest.json" \
+              --patches-dir "$linux_stage" \
+              "${linux_target_args[@]}"; then
+              merge_verified_stage "$linux_stage"
+              verified_groups=$((verified_groups + 1))
+            else
+              echo "::warning::Linux $arch delta verification failed; omitting linux-$arch-zst patches."
+            fi
+            rm -rf "$linux_stage"
+          done
+          [ "$verified_groups" -gt 0 ]
       - name: Publish OpenCode (Rune) desktop release
         env:
           # Opt-in repo variable gate: flip RELEASE_PUBLISH_PATCHES=true to attach verified patches[].
