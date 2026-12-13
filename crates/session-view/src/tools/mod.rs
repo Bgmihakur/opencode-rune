@@ -492,7 +492,16 @@ pub fn trigger<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, d: Display, t
     if let Some(badge) = codemode::repeat_badge(p, c.summary().repeat_count()) {
         words = words.child(badge);
     }
-    let mut button = row().key(id.clone()).h(28.0).gap(if t.compact { 6.0 } else { 0.0 }).center_y().shrink().min_w(0.0).frame_motion(INSTANT).child(words);
+    let mut button = row().key(id.clone()).h(28.0).gap(if t.compact { 6.0 } else { 0.0 }).center_y().shrink().min_w(0.0).frame_motion(INSTANT);
+    // packages/session-ui/src/timeline-next/tools/shell.tsx moves the command into
+    // the open console. Unlike basic-tool.css's content-sized trigger, keep its
+    // arrow at the trailing edge: the command returning under a fading chevron
+    // would otherwise move the chevron a command's width in one frame.
+    if t.console_command {
+        button = button.grow(1.0);
+        words = words.grow(1.0);
+    }
+    button = button.child(words);
     if let Press::Toggle(k) = press {
         let a = el().key("arrow").w(if t.compact { 16.0 } else { 24.0 }).h(24.0).center().frame_motion(INSTANT).child(arrow(p, d.open()));
         button = button
@@ -509,8 +518,6 @@ pub fn trigger<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, d: Display, t
     let code_act = source_execute_code_action(s, p, cx.session, c);
     let host = s.tool_row_action(p, cx.session, c);
     let actions: Vec<El> = action.into_iter().chain(code_act).chain(host).collect();
-    // Snap trigger layout when a shell or execute drops its inline command on open so the
-    // chevron lands beside "Shell" at once instead of gliding across the width of the row.
     action_line(row().key("line").w_full().h(28.0).gap(2.0).center_y(), button, actions)
 }
 
