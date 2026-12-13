@@ -433,7 +433,9 @@ pub fn head_start() {
     let (read, first) = std::sync::mpsc::channel();
     let work = move || {
         let default = Server::new(&opencode_kit::client::default_server());
-        let candidate = opencode_kit::local_service::registered(&default).filter(Server::reachable);
+        let candidate = opencode_kit::local_service::registered(&default)
+            .filter(|c| !crate::servers::sidecar::managed() || crate::servers::sidecar::head_start_matches(c))
+            .filter(Server::reachable);
         reached.send(candidate.as_ref().map(|c| c.base.clone())).ok();
         let Some(candidate) = candidate else { return };
         REACHED.store(true, Ordering::Relaxed);
@@ -491,6 +493,40 @@ fn probe(server: &Server, discover: bool, grace: Duration, mut registered_up: Op
     }
 }
 
+/// If a managed sidecar has already published a newer endpoint differing from `ready.server`,
+/// discards the stale `Ready` payload, updates `s.source`, `servers::runtime`, and the outbox
+/// to the published endpoint, and starts a fresh probe against it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn supersede_stale_sidecar(
+    s: &mut App,
+    ready: &Ready,
+    grace: Duration,
+    tx: &mut Tx,
+) -> Option<(Receiver<Ready>, Accepted)> {
+    if !crate::servers::runtime::active(s).is_sidecar()
+        || crate::servers::local_server_disabled()
+        || !crate::servers::sidecar::managed()
+    {
+        return None;
+    }
+    let published = crate::servers::sidecar::current()?;
+    let matches = ready
+        .server
+        .as_ref()
+        .is_some_and(|actual| actual.base == published.base && actual.auth_header() == published.auth_header());
+    if matches {
+        return None;
+    }
+    s.launch.early_page = None;
+    if let Source::Live { server, .. } = &mut *s.source {
+        *server = published.clone().with_scope(opencode_kit::servers::ServerKey::SIDECAR);
+    }
+    crate::servers::runtime::moved(s, &published);
+    s.open_outbox();
+    tx.instant();
+    Some(spawn_probe(s, false, false, grace, false))
+}
+
 /// The probe, Desktop Beta's tabs and the first reads, on a thread; the window wakes for them.
 pub(super) fn spawn_probe(s: &App, beta_tabs: bool, fallback_fixture: bool, grace: Duration, retry: bool) -> (Receiver<Ready>, Accepted) {
     spawn_probe_waking(s, beta_tabs, fallback_fixture, grace, retry, super::wake_for(s))
@@ -542,15 +578,22 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
         // fails them, or isn't there, is found the long way below, as every later probe is.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(head) = head && let Ok(reach) = head.reach.recv() {
-            registered_up = Some(reach.is_some());
-            let candidate = opencode_kit::local_service::registered(&server).filter(|c| reach.as_deref() == Some(c.base.as_str()));
+            let managed = crate::servers::sidecar::managed();
+            if !managed {
+                registered_up = Some(reach.is_some());
+            }
+            let candidate = opencode_kit::local_service::registered(&server)
+                .filter(|c| reach.as_deref() == Some(c.base.as_str()))
+                .filter(|c| !managed || crate::servers::sidecar::head_start_matches(c));
             if let Some(candidate) = candidate {
                 took.set(Instant::now()).ok();
                 notify();
                 // Beside the head start's reads, not after them: with a server 300 ms away the
                 // page was a second round (asked at 333 ms, in at 645 ms).
                 let early = ask_page(&candidate, page.clone());
-                if let Ok(first @ Ok(_)) = head.first.recv() {
+                if let Ok(first @ Ok(_)) = head.first.recv()
+                    && (!managed || crate::servers::sidecar::head_start_matches(&candidate))
+                {
                     let beta_tabs = beta_tabs.then(crate::tabs::from_beta).flatten();
                     out.send(Ready { server: Some(candidate), beta_tabs, first: Some(first), page: early }).ok();
                     notify();

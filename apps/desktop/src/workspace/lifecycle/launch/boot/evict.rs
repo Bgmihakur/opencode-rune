@@ -41,10 +41,31 @@ pub(super) fn on_live_connected(
     super::super::drive::connected(s, tx);
     // The session open at last quit (see `restore`) subscribes first so its inbox, children,
     // pending requests, and worktree land ahead of background tab metadata lookups.
-    if let Route::Session { id, server } = (*s.route).clone() && server == *active_srv {
+    let routed_id = match &*s.route {
+        Route::Session { id, server } if *server == *active_srv => Some(id.clone()),
+        _ => None,
+    };
+    if let Some(id) = &routed_id {
         rune::marks::mark("session.server.answered");
-        crate::telemetry::open_restored(&id, s.transcripts.get(&id).map_or(0, |t| t.messages.len()));
-        s.open(&id, tx);
+        crate::telemetry::open_restored(id, s.transcripts.get(id).map_or(0, |t| t.messages.len()));
+        s.open(id, tx);
+    }
+    // Refresh unrouted resident transcripts retained across a server replacement (`refit` +
+    // `keep_reading`) on the resident lane so background tabs reconcile missed messages and
+    // re-seed pagination cursors rather than staying stranded on pre-replacement snapshots.
+    let stale_residents: Vec<String> = {
+        let cold = &rune::Tracked::untracked(&s.launch).cold_transcripts;
+        rune::Tracked::untracked(&s.transcripts)
+            .keys()
+            .filter(|sid| {
+                routed_id.as_deref() != Some(sid.as_str())
+                    && (cold.contains_key(sid.as_str()) || s.transcript_edits.has_unhealed_gap(sid))
+            })
+            .cloned()
+            .collect()
+    };
+    for sid in stale_residents {
+        s.reload_session(&sid);
     }
     if let Source::Live { requests: Some(r), .. } = &*s.source {
         for id in missing_tabs.into_iter().chain(missing) {
