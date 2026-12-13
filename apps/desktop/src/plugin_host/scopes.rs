@@ -50,6 +50,7 @@ thread_local! {
     };
     static PAGE_SLOTS_EPOCH: Cell<u64> = const { Cell::new(0) };
     static WINDOW_SLOTS_EPOCH: Cell<u64> = const { Cell::new(0) };
+    static COMPOSER_PILL_CONTRIB_EPOCH: Cell<u64> = const { Cell::new(0) };
 }
 
 fn bump_mask(mask: u8) {
@@ -78,6 +79,7 @@ pub(crate) fn bump_scope(scope: SurfaceScope) {
 
 /// Bumps every scoped surface epoch alongside global `plugin_host::EPOCH` (for locale/theme/app-half changes).
 pub(crate) fn bump_all_scopes() {
+    COMPOSER_PILL_CONTRIB_EPOCH.set(COMPOSER_PILL_CONTRIB_EPOCH.get().wrapping_add(1));
     bump_mask(MASK_ALL);
 }
 
@@ -99,6 +101,9 @@ pub(crate) fn bump_for_plugin(app: &App, plugin_id: &str) {
 
 /// Bumps only the surface scopes affected by adding or withdrawing contribution `kind` (and optional `slot`).
 pub(crate) fn bump_contribution(kind: ContributionKind, slot: Option<SlotName>) {
+    if kind == ContributionKind::ComposerPill {
+        COMPOSER_PILL_CONTRIB_EPOCH.set(COMPOSER_PILL_CONTRIB_EPOCH.get().wrapping_add(1));
+    }
     let mask = match kind {
         ContributionKind::Panel | ContributionKind::FileViewer | ContributionKind::MenuItem => MASK_PANELS,
         ContributionKind::TitlebarItem => MASK_TITLEBAR | MASK_SIDEBAR,
@@ -471,6 +476,6 @@ pub(in crate::plugin_host) fn session_composer_pills_semantic_hash(
     if !any_shown {
         return 0;
     }
-    pill_tip_ver.hash(&mut h);
+    (COMPOSER_PILL_CONTRIB_EPOCH.get(), pill_tip_ver).hash(&mut h);
     h.finish().max(1)
 }

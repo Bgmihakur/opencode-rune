@@ -210,7 +210,12 @@ fn hash_dep_unprobed(app: &App, plugins: &crate::plugin_host::PluginHost, dep: &
         cx::Dep::AnyDialog => (plugins.dialog_open() || super::prompt_dialog::is_open(app) || crate::popup::modal_open_below_popup(app)).hash(h),
         cx::Dep::Server => {
             let active = app.checkout.active_untracked();
-            ((!active.is_sidecar()).then_some(active.as_str()), app.can_write()).hash(h);
+            let (is_live, is_local, allow_send) = match &*app.source {
+                crate::Source::Live { server, allow_send, .. } => (true, server.is_local(), *allow_send),
+                crate::Source::Fixture => (false, false, false),
+            };
+            let can_write = allow_send && app.fixture_run.stage.is_none();
+            ((!active.is_sidecar()).then_some(active.as_str()), is_live, is_local, can_write).hash(h);
         }
         cx::Dep::Servers => {
             (crate::plugin_host::server_sources::version(), crate::servers::runtime::servers_semantic_digest(), crate::servers::health::version(), plugins.shared.facts.health_version).hash(h);
