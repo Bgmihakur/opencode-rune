@@ -1,38 +1,28 @@
-//! The permission dock: Desktop's `session-permission-dock.tsx` in the composer's place. When the
-//! open page's session (or a subagent under it) waits on a permission, the composer's surface
-//! morphs into it the way it does for a question: a warning and "Permission required", what the
-//! tool does when Desktop names it (else the tool's own name, `shell` for a command), the
-//! request's message, the tool's arguments when it sends them, the patterns it asks for, then
-//! Deny, Allow always and Allow once. Several wait one at a time in FIFO order; once shown, a
-//! request stays pinned until resolved, cancelled, or switched away from (with a queue counter
-//! when more than one waits and an origin label when a subagent asks). With auto-accept on it
-//! never shows unless the request is marked `required`.
+//! The permission dock replaces the composer while a tool waits for approval.
+//! Requests appear in FIFO order and stay pinned until resolved, cancelled, or switched away
+//! from. Show a queue counter when more than one waits and an origin label when a subagent asks.
+//! With auto-accept on, only requests marked `required` appear.
 //!
 //! A press claims the request: its buttons go off until the server takes the reply, then the dock
 //! goes and the next queued request (or the composer with its draft) takes its place
 //! (`permission-machine.ts`).
 
+use opencode_i18n::t;
 use opencode_kit::model::Pending;
-use rune::{El, TextStyle, Tx, col, el, icon, row, spacer, text};
+use opencode_ui::focus::split_half;
+use rune::{Direction, El, TextStyle, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
 use super::{DockHost, DockPendingStamp, Variant, button, face_transition, morph};
 use crate::palette::{Elevate as _, Pal};
 
-/// `permission-header-title`: 13 px Inter optical 530/440 on the base line height.
-const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
 const HINT: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
 /// Queue position (`1 of 3`): muted tabular digits so width stays steady as the queue drains.
 const COUNTER: TextStyle = TextStyle::new(12.0, 440.0).lh(20.0).features("\"tnum\"");
-/// `permission-action`, `permission-input code` and `permission-patterns code`.
+/// Shell commands and automation scripts.
 const CODE: TextStyle = TextStyle::new(13.0, 440.0).mono().lh(20.0).tracking(-0.04);
-/// The icon's column; the title and everything under it start past it and the gap.
-const ICON_W: f32 = 20.0;
-const INDENT: f32 = ICON_W + 8.0;
 /// A long list of patterns scrolls inside the dock past this height (`message-part.css:1748`, `opencode#68043`).
 const PATTERNS_MAX_H: f32 = 240.0;
-/// The tool's arguments scroll past this (`permission-input`'s `max-height`).
-const INPUT_MAX_H: f32 = 160.0;
 
 /// Single-slot FIFO permission queue state.
 ///
@@ -87,7 +77,6 @@ pub fn step(state: &mut QueueState, event: QueueEvent<'_>) -> bool {
 }
 
 /// What the tool does, in Desktop's words (`settings.permissions.tool.<action>.description`).
-/// Desktop has none for `shell` (its key is still `bash`), so a command shows the tool's name.
 pub fn description(action: &str) -> Option<&'static str> {
     Some(match action {
         "read" => opencode_i18n::t!("settings.permissions.tool.read.description"),
@@ -95,7 +84,7 @@ pub fn description(action: &str) -> Option<&'static str> {
         "glob" => opencode_i18n::t!("settings.permissions.tool.glob.description"),
         "grep" => opencode_i18n::t!("settings.permissions.tool.grep.description"),
         "list" => opencode_i18n::t!("settings.permissions.tool.list.description"),
-        "bash" => opencode_i18n::t!("settings.permissions.tool.bash.description"),
+        "shell" | "bash" => opencode_i18n::t!("settings.permissions.tool.bash.description"),
         "task" => opencode_i18n::t!("settings.permissions.tool.task.description"),
         "skill" => opencode_i18n::t!("settings.permissions.tool.skill.description"),
         "lsp" => opencode_i18n::t!("settings.permissions.tool.lsp.description"),
@@ -353,109 +342,148 @@ pub fn decide<S: DockHost>(s: &mut S, id: &str, decision: &str, tx: &mut Tx) {
     morph(s, tx);
 }
 
-/// The permission's face of the composer surface: header and patterns, then the answers.
+/// A saved rule describes future requests, not necessarily the command or path in this card.
+/// Use the server's proposed patterns verbatim for both the button hint and the menu.
+pub fn rule_preview(action: &str, save: &[String]) -> String {
+    let mut label = t!("rune.permission.rule", action = action);
+    // The tooltip is plain text. Isolate each code line so RTL doesn't turn "bun test *" into "* bun test".
+    let rtl = opencode_i18n::direction() == opencode_i18n::Direction::Rtl;
+    for pattern in save {
+        for line in pattern.split('\n') {
+            label.push('\n');
+            if rtl { label.push('\u{2066}'); }
+            label.push_str(line);
+            if rtl { label.push('\u{2069}'); }
+        }
+    }
+    label
+}
+
+/// The approval covers future runs of the named automation rather than a single invocation.
+pub fn automation_question(action: &str) -> String {
+    match action {
+        "read" => t!("rune.permission.automationRead").to_owned(),
+        _ => t!("rune.permission.automation", action = action),
+    }
+}
+
+fn question(action: &str, count: usize) -> String {
+    match action {
+        "shell" | "bash" if count > 1 => t!("rune.permission.commands"),
+        "shell" | "bash" => t!("rune.permission.command"),
+        "read" if count > 1 => t!("rune.permission.reads"),
+        "read" => t!("rune.permission.read"),
+        "edit" if count > 1 => t!("rune.permission.edits"),
+        "edit" => t!("rune.permission.edit"),
+        "external_directory" => t!("rune.permission.directory"),
+        "webfetch" => t!("rune.permission.fetch"),
+        "websearch" => t!("rune.permission.search"),
+        "glob" => t!("rune.permission.glob"),
+        "grep" => t!("rune.permission.grep"),
+        "skill" => t!("rune.permission.skill"),
+        "question" => t!("rune.permission.question"),
+        "todowrite" => t!("rune.permission.todos"),
+        "request_secret" => t!("rune.permission.secret"),
+        "task" | "subagent" => t!("rune.permission.task"),
+        _ => return t!("rune.permission.tool", action = action),
+    }.to_owned()
+}
+
+/// Only shell commands and automation source are executable. Paths, URLs and tool
+/// arguments are ordinary rows, even when they share a scroll area with code.
+enum Detail {
+    Text,
+    Argument,
+    Target,
+    Code,
+}
+
+fn detail_row(p: &Pal, action: &str, index: usize, line: String, kind: Detail) -> El {
+    let key = format!("pattern-{index}");
+    let words = text(line).key(key).font(HINT).color(p.text).wrap_anywhere();
+    match kind {
+        Detail::Text => words.dir(Direction::Auto),
+        Detail::Argument => words.dir(Direction::Ltr),
+        Detail::Code => col().w_full().px(10.0).py(6.0).radius(6.0).fill(p.bg_base)
+            .box_shadow(Pal::ring_in(p.border))
+            .child(words.font(CODE).dir(Direction::Ltr)),
+        Detail::Target => {
+            let glyph = match action {
+                "read" | "edit" => &ic::FILE_DOCUMENT,
+                "external_directory" | "list" => &ic::FOLDER,
+                "webfetch" => &ic::GLOBE,
+                "websearch" | "glob" | "grep" => &ic::MAGNIFYING_GLASS,
+                _ => return words.dir(Direction::Auto),
+            };
+            let dir = if action == "websearch" { Direction::Auto } else { Direction::Ltr };
+            row().w_full().gap(8.0)
+                .child(el().size(20.0, 20.0).center().child(icon(glyph, 16.0).color(p.icon_muted)))
+                .child(words.shrink().min_w(0.0).dir(dir))
+        }
+    }
+}
+
+/// Keep the decisions and save eligibility of `packages/app/src/session/requests/session-permission-dock.tsx`.
+/// Rune groups the approvals into a split button under the scrolling details so a long script
+/// never pushes the controls away from the composer's bottom edge.
 pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
-    let (Pending::Permission { id, session, action, resources, message, input, can_save, .. }, total) = active(s)? else {
+    let (Pending::Permission { id, session, action, resources, message, input, save, automation, .. }, total) = active(s)? else {
         return None;
     };
-    let origin = origin(s, &session);
-    // Intentional UX addition over official Desktop's `session-permission-dock.tsx` (which hides
-    // queue depth and subagent origin): when multiple requests wait or a subagent asks, show a
-    // compact `1 of N` counter and subagent label so identical cards remain distinguishable.
-    let queue_counter = (total > 1).then(|| opencode_i18n::t!("rune.permission.queue", current = 1, total = total));
-    // What a reader hears on the card that takes focus when the request arrives (`speech.rs`):
-    // origin (if subagent), what the tool does, then on what.
-    let said = origin
-        .as_deref()
-        .into_iter()
-        .chain([description(&action).unwrap_or_else(|| crate::turns::tool_title(&action)), message.as_str()])
-        .chain(input.iter().map(String::as_str))
-        .chain(resources.iter().map(String::as_str))
-        .filter(|w| !w.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(". ");
-    let fade = || face_transition(s.knobs());
-    let mut header = row()
-        .key("permission-header")
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(el().key("permission-icon").size(ICON_W, 20.0).center().child(icon(&ic::WARNING, 16.0).color(p.warning)))
-        .child(text(opencode_i18n::t!("notification.permission.title")).key("permission-title").font(TITLE).color(p.text).shrink())
-        .children(origin.map(|who| {
-            row()
-                .key("permission-origin")
-                .gap(6.0)
-                .center_y()
-                .shrink()
-                .min_w(0.0)
-                .child(text("·").font(HINT).color(p.faint))
-                .child(text(who).key("permission-origin-label").font(HINT).color(p.muted).truncate_fade().shrink().min_w(0.0))
-        }));
-    if let Some(count) = queue_counter {
-        header = header
-            .child(spacer().min_w(0.0))
-            .child(text(count).key("permission-queue-count").font(COUNTER).color(p.muted));
+    let title = if automation.is_some() { automation_question(&action) } else { question(&action, resources.len()) };
+    let mut lines = Vec::new();
+    if let Some(who) = origin(s, &session) {
+        lines.push((who, Detail::Text));
     }
-    // What the tool does, else its name in code.
-    let what = match description(&action) {
-        Some(d) => text(d).key("permission-hint").font(HINT).color(p.muted).wrap(),
-        None => text(action.clone()).key("permission-action").font(CODE).color(p.text).wrap_anywhere(),
-    };
-    let message = (!message.is_empty()).then(|| text(message.clone()).key("permission-message").font(HINT).color(p.muted).wrap());
-    // The arguments scroll rather than truncate: all of what's approved must be reachable.
-    let input = (!input.is_empty()).then(|| {
-        // A plain `overflow-y: auto` box's bar (`message-part.css:1583-1586`).
-        let list = col().key("permission-input-list").w_full().gap(2.0).children(input.iter().enumerate().map(|(i, line)| {
-            text(line.clone()).key(format!("input-{i}")).font(CODE).color(p.muted).wrap_anywhere()
-        }));
-        crate::scroller::scroller("permission-input").build::<S>(p, col().w_full().max_h(INPUT_MAX_H).mt(8.0), list)
-    });
-    let patterns = (!resources.is_empty()).then(|| {
-        // The user approves every command in this list, so its scrollbar thumb stays visible without
-        // hover whenever the list overflows (`message-part.css:1747-1766`, `opencode#68250`).
-        let list = col().key("permission-pattern-list").w_full().gap(6.0).pt(1.0).pb(8.0).children(resources.iter().enumerate().map(|(i, r)| {
-            text(r.clone()).key(format!("pattern-{i}")).font(CODE).color(p.text).wrap_anywhere()
-        }));
-        crate::scroller::scroller("permission-patterns")
+    if !message.is_empty() {
+        lines.push((message, Detail::Text));
+    }
+    if let Some(job) = &automation {
+        // `packages/core/src/automation/code.ts` sends the agent's ask patterns, not paths the program read.
+        let schedule = job.trigger.as_ref().map(|trigger| s.dock_automation_schedule(trigger));
+        let name = match schedule {
+            Some(when) => format!("{} · {when}", job.name),
+            None => job.name.clone(),
+        };
+        lines.push((name, Detail::Text));
+        if !job.code.is_empty() {
+            lines.push((job.code.clone(), Detail::Code));
+        }
+    } else {
+        // Tool-wide requests (questions, todos, MCP calls) use "*" in place of a target.
+        // Keep actual patterns such as a glob of "*" visible.
+        let placeholder = resources == ["*"] && (!input.is_empty() || matches!(action.as_str(), "question" | "todowrite"));
+        lines.extend(input.into_iter().map(|arg| (arg, Detail::Argument)));
+        if !placeholder && !resources.is_empty() {
+            if matches!(action.as_str(), "shell" | "bash") {
+                lines.push((resources.join("\n"), Detail::Code));
+            } else {
+                lines.extend(resources.into_iter().map(|resource| (resource, Detail::Target)));
+            }
+        }
+    }
+    let said = lines.iter().map(|(line, _)| line.as_str()).collect::<Vec<_>>().join(". ");
+    let details = (!lines.is_empty()).then(|| {
+        let content = col().key("permission-pattern-list").w_full().gap(6.0)
+            .children(lines.into_iter().enumerate().map(|(i, (line, kind))| detail_row(p, &action, i, line, kind)));
+        let limit = s.dock_pane_h().map_or(PATTERNS_MAX_H, |h| (h * 0.4).min(PATTERNS_MAX_H));
+        let scroll = crate::scroller::scroller("permission-patterns")
             .always_visible()
-            .build::<S>(p, col().w_full().max_h(PATTERNS_MAX_H).scroll_edge_fade(16.0).mt(8.0).mb(12.0), list)
+            .build::<S>(p, col().w_full().max_h(limit).scroll_edge_fade(12.0), content);
+        col().key(format!("permission-{id}")).w_full().transition(face_transition(s.knobs())).child(scroll)
     });
-    let body = col()
-        .key("permission")
-        .w_full()
-        .px(16.0)
-        .pt(14.0)
-        .gap(12.0)
-        .child(header)
-        // Keyed by request: the next one's words fade in over the last's instead of swapping.
-        .child(col().key(format!("permission-{id}")).w_full().pl(INDENT).gap(4.0).transition(fade()).child(what).children(message).children(input).children(patterns));
-    let live = !s.dock_busy(&id);
-    let answer = |key: &str, label: &str, variant: Variant, decision: &'static str| {
-        let id = id.clone();
-        let b = button(p, key, label, variant, None, live);
-        if live { b.on_press(move |s: &mut S, tx: &mut Tx| decide(s, &id, decision, tx)) } else { b }
-    };
-    let footer = row()
-        .key("permission-footer")
-        .w_full()
-        .padding(8.0)
-        .center_y()
-        .child(spacer())
-        .child(
-            row()
-                .key("permission-actions")
-                .gap(8.0)
-                .child(answer("perm-deny", opencode_i18n::t!("ui.permission.deny"), Variant::Ghost, "reject"))
-                // `session-permission-dock.tsx:55` (`opencode#67687`): hide Allow always when `save` is empty.
-                .children(can_save.then(|| answer("perm-always", opencode_i18n::t!("ui.permission.allowAlways"), Variant::Neutral, "always")))
-                .child(answer("perm-once", opencode_i18n::t!("ui.permission.allowOnce"), Variant::Submit, "once")),
-        );
-    // Its own card (`dock-prompt[data-kind="permission"]`): mask the tray edge behind the card
-    // with an opaque `bg-base` 0.5 pt ring underneath `--v2-elevation-raised` (`composer/mod.rs:473`),
-    // keeping `raised[2]` translucent so dark's lit top edge (`raised[3]`, `alpha-light-6`) composites
-    // cleanly at the top border (`theme.css:220-224`).
-    // Out of the Tab order; its buttons follow it.
+
+    // Reserve a readable prompt before the actions wrap onto their own line.
+    let prompt = row().key("permission-prompt").center_y().gap(8.0).grow(1.0).min_w(156.0)
+        .child(el().key("permission-icon").size(20.0, 20.0).center().child(icon(&ic::WARNING, 16.0).color(p.warning)))
+        .child(text(title).key("permission-title").font(HINT).color(p.muted).shrink().min_w(0.0).wrap_anywhere())
+        .children((total > 1).then(|| {
+            text(t!("rune.permission.queue", current = 1, total = total)).key("permission-queue-count").font(COUNTER).color(p.muted)
+        }));
+    let actions = actions(s, p, &id, &action, &save, automation.is_some());
+    let footer = row().key("permission-footer").w_full().flex_wrap().justify_end().center_y().gap(8.0)
+        .child(prompt)
+        .child(actions);
     let card = col()
         .key(PERMISSION_FOCUS)
         .role("region")
@@ -464,12 +492,46 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
         .focusable(true)
         .tab_index(-1)
         .w_full()
+        .padding(12.0)
+        .gap(10.0)
         .radius(crate::composer::RADIUS)
         .fill(crate::composer::composer_fill(p))
         .box_shadow(Pal::ring_out(p.bg_base))
         .elevate(p.raised)
-        .transition(fade())
-        .child(body)
+        .transition(face_transition(s.knobs()))
+        .children(details)
         .child(footer);
     Some(vec![card])
+}
+
+fn actions<S: DockHost>(s: &S, p: &Pal, id: &str, action: &str, save: &[String], unattended: bool) -> El {
+    let live = !s.dock_busy(id);
+    let answer = |key: &str, label: &str, variant: Variant, decision: &'static str| {
+        let id = id.to_owned();
+        let b = button(p, key, label, variant, None, live);
+        if live { b.on_press(move |s: &mut S, tx: &mut Tx| decide(s, &id, decision, tx)) } else { b }
+    };
+    let approve = if save.is_empty() {
+        let label = if unattended { t!("rune.permission.allowAutomation") } else { t!("ui.permission.allowOnce") };
+        answer("perm-once", label, Variant::Submit, "once")
+    } else {
+        let preview = rule_preview(action, save);
+        let main = answer("perm-always", t!("ui.permission.allowAlways"), Variant::Submit, "always")
+            .description(preview.clone()).help(preview).help_above();
+        let arrow = el().size(28.0, 28.0).center().role("button").label_static(t!("rune.permission.options"))
+            .fill(p.q.submit)
+            .child(icon(&ic::CHEVRON_DOWN, 14.0).color(p.q.submit_text));
+        let arrow = if live {
+            s.dock_permission_menu(id, arrow.hover(p.v2.contrast_hover).press(p.v2.contrast_pressed))
+        } else {
+            arrow.disabled(true).focusable(false).opacity(0.4)
+        };
+        row().key("permission-split")
+            .child(split_half(main, p, 6.0, false))
+            .child(el().size(1.0, 28.0).fill(p.q.submit_text.alpha(0.22)))
+            .child(split_half(arrow, p, 6.0, true))
+    };
+    row().key("permission-actions").gap(8.0).flex_wrap().justify_end()
+        .child(answer("perm-deny", t!("ui.permission.deny"), Variant::Neutral, "reject"))
+        .child(approve)
 }

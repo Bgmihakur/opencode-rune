@@ -338,7 +338,8 @@ fn icon_tiles(s: &mut App, parent: &str) -> (Vec<Part>, Vec<NoticeKind>) {
         resources: vec!["cargo check --workspace".into()],
         message: "Allow running cargo check --workspace?".into(),
         input: Vec::new(),
-        can_save: true,
+        save: ["cargo check *".into()].into(),
+        automation: None,
         required: true,
     });
     s.kernel.slots.get_mut(&crate::subagents::SHELLS).push_running(opencode_feature_subagents::Shell {
@@ -444,7 +445,8 @@ fn running_stack(s: &mut App, parent: &str) -> (Vec<Part>, Vec<NoticeKind>) {
         resources: vec!["cargo check --workspace".into()],
         message: "Allow running cargo check --workspace?".into(),
         input: Vec::new(),
-        can_save: true,
+        save: ["cargo check *".into()].into(),
+        automation: None,
         required: true,
     });
     let sub = |k: usize, agent: &str, title: &str, status, metadata: Value| {
@@ -486,7 +488,8 @@ fn lifecycle_and_rhythm(s: &mut App, parent: &str) -> (Vec<Part>, Vec<NoticeKind
         resources: vec!["cargo check --workspace".into()],
         message: "Allow running cargo check --workspace?".into(),
         input: Vec::new(),
-        can_save: true,
+        save: ["cargo check *".into()].into(),
+        automation: None,
         required: true,
     });
     let sub = |k: usize, agent: &str, title: &str, status, metadata: Value| {
