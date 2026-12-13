@@ -45,7 +45,9 @@ mod sse;
 mod sse_reactor;
 #[cfg(not(target_arch = "wasm32"))]
 mod streams;
+mod transcription;
 mod upload;
+mod voice;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 mod wire;
@@ -60,6 +62,14 @@ pub use machine_files::{MachineFileTicket, machine_file_route};
 pub use plugins::{PluginEndpoint, is_plugin_endpoint_unsupported};
 #[cfg(not(target_arch = "wasm32"))]
 pub use streams::verify as verify_streams;
+pub use transcription::{
+    TranscriptionModel, TranscriptionRequest, TranscriptionResult, encode_wav_pcm16_mono,
+    parse_transcription_models, parse_transcription_result,
+};
+pub use voice::{
+    VoiceModelInfo, VoiceModels, VoiceSessionRequest, VoiceTransport, VoiceTransportInput,
+    VoiceTransportType, parse_voice_models, parse_voice_transport, voice_video_frame_event,
+};
 
 /// In a browser the page's own connection is the stream: nothing to verify.
 #[cfg(target_arch = "wasm32")]
