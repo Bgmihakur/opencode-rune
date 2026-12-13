@@ -24,7 +24,7 @@ pub(crate) enum DiffPrefetch { Deferred, AlreadyPrepared }
 pub(crate) enum PageLoad { Deferred, Done }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum SideEffectsTarget {
+pub(crate) enum SideEffectsTarget {
     Session { server: opencode_kit::servers::ServerKey, session: String, diff: DiffPrefetch, page: PageLoad },
     Draft { server: opencode_kit::servers::ServerKey, id: String },
 }
@@ -217,6 +217,17 @@ pub(crate) fn is_side_effects_armed(
     )
 }
 
+/// Whether boot-preview hydration and `open_page` are deferred for `(server, session)`.
+pub(crate) fn is_page_load_deferred(s: &App, server: &opencode_kit::servers::ServerKey, session: &str) -> bool {
+    matches!(
+        s.kernel.slots.untracked(&PENDING_SIDE_EFFECTS),
+        PendingRouteSideEffects::Armed {
+            target: SideEffectsTarget::Session { server: armed_srv, session: armed_sid, page: PageLoad::Deferred, .. },
+            ..
+        } if armed_srv == server && armed_sid == session
+    )
+}
+
 /// Whether background route side effects are currently deferred for the active route
 /// (covering both `Route::Session` and `Route::Draft` transitions).
 pub(crate) fn is_route_side_effects_armed(s: &App) -> bool {
@@ -279,7 +290,7 @@ pub(crate) fn on_cancel_open(s: &mut App, tx: &mut Tx) {
         _ => None,
     };
     if let Some(id) = restored {
-        s.run_route_side_effects(&id, DiffPrefetch::Deferred, PageLoad::Done, tx);
+        s.run_route_side_effects(&id, DiffPrefetch::Deferred, PageLoad::Deferred, tx);
     }
 }
 
@@ -340,10 +351,12 @@ impl App {
                 let _ = crate::restore::hydrate_boot_preview(self, id);
             }
         }
+        let on_target_route = *rune::Tracked::untracked(&self.route) == Route::here(id.to_owned());
         if self.opening.as_ref().is_some_and(|o| o.id == id) {
-            if self.opening.as_ref().is_some_and(|o| !o.received() && o.error().is_none())
-                && self.pages.has_pool()
-                && !self.pages.has_pending_or_ready(id)
+            if !on_target_route
+                || (self.opening.as_ref().is_some_and(|o| !o.received() && o.error().is_none())
+                    && self.pages.has_pool()
+                    && !self.pages.has_pending_or_ready(id))
             {
                 let page = if defer_page { PageLoad::Deferred } else { PageLoad::Done };
                 self.open_with_mode(id, OpenCommit::Settle, mode, page, left_settings, tx);
@@ -366,30 +379,35 @@ impl App {
         // `session/timeline/sync-machine.ts`, only the initial sync needs a loading state.
         let waiting_live = self.pages.has_pool() || (self.live() && crate::launch::waiting(self));
         let held = waiting_live && !self.transcripts.contains_key(id)
-            && self.route != Route::here(id.to_owned()) && !self.queue.starts.has(id);
-        if self.route != Route::here(id.to_owned()) { crate::telemetry::open_begin(id, held); }
+            && !on_target_route && !self.queue.starts.has(id);
+        if !on_target_route { crate::telemetry::open_begin(id, held); }
         if held && !defer_page {
             self.begin_open_mode(id, mode, tx);
-        } else {
-            if held {
-                let from = self
-                    .opening
-                    .as_ref()
-                    .filter(|o| !o.loading())
-                    .map_or_else(|| (*self.route).clone(), |o| o.from.clone());
+        } else if held {
+            let from = self.opening.as_ref().filter(|o| !o.loading()).map_or_else(|| (*self.route).clone(), |o| o.from.clone());
+            let has_outgoing_session = matches!(from, Route::Session { .. });
+            let has_ready_page = self.pages.has_loaded(id);
+            if has_outgoing_session && !has_ready_page {
                 *self.opening = Some(crate::session_pages::Opening::new(id, from, false, *self.clock));
+                self.open_with_mode(id, OpenCommit::Settle, mode, PageLoad::Deferred, left_settings, tx);
+            } else if has_ready_page {
+                *self.opening = None;
+                self.open_with_mode(id, OpenCommit::Settle, mode, PageLoad::Done, left_settings, tx);
+                self.open_page(id, tx);
+                self.land_place(id, tx);
             } else {
                 *self.opening = None;
+                self.open_with_mode(id, OpenCommit::Settle, mode, PageLoad::Deferred, left_settings, tx);
             }
+        } else {
+            *self.opening = None;
             let page = if defer_page { PageLoad::Deferred } else { PageLoad::Done };
             self.open_with_mode(id, OpenCommit::Settle, mode, page, left_settings, tx);
             if !defer_page {
                 self.open_page(id, tx);
             }
-            if !held {
-                // Its place comes back now if its row is here, else when a page brings it.
-                self.land_place(id, tx);
-            }
+            // Its place comes back now if its row is here, else when a page brings it.
+            self.land_place(id, tx);
         }
     }
 
@@ -568,18 +586,11 @@ impl App {
                 self.window_opened(id);
             }
             let server = crate::servers::runtime::active(self).clone();
-            let target = SideEffectsTarget::Session {
-                server,
-                session: id.to_owned(),
-                diff,
-                page,
-            };
+            let target = SideEffectsTarget::Session { server, session: id.to_owned(), diff, page };
             match mode {
                 OpenMode::Immediate if crate::tick::can_throttle(self) => {
                     let view_run = self.view_runs();
-                    let effect = self.kernel.slots.get_mut(&PENDING_SIDE_EFFECTS).step(
-                        SideEffectsEvent::ArmImmediate { target, now: tx.clock(), view_run },
-                    );
+                    let effect = self.kernel.slots.get_mut(&PENDING_SIDE_EFFECTS).step(SideEffectsEvent::ArmImmediate { target, now: tx.clock(), view_run });
                     let _ = apply_side_effects_effect(self, effect, tx);
                 }
                 OpenMode::Immediate => {
@@ -587,9 +598,7 @@ impl App {
                     self.run_route_side_effects(id, diff, page, tx);
                 }
                 OpenMode::RapidRepeat => {
-                    let effect = self.kernel.slots.get_mut(&PENDING_SIDE_EFFECTS).step(
-                        SideEffectsEvent::Arm { target, now: tx.clock() },
-                    );
+                    let effect = self.kernel.slots.get_mut(&PENDING_SIDE_EFFECTS).step(SideEffectsEvent::Arm { target, now: tx.clock() });
                     let _ = apply_side_effects_effect(self, effect, tx);
                 }
             }
@@ -622,10 +631,10 @@ impl App {
                     let _ = crate::restore::hydrate_boot_preview(self, id);
                 }
             }
-            if self.transcripts.contains_key(id)
-                && self.opening.as_ref().is_some_and(|o| o.id == id)
-            {
+            if self.transcripts.contains_key(id) && self.opening.as_ref().is_some_and(|o| o.id == id) {
                 *self.opening = None;
+            } else if !self.transcripts.contains_key(id) && self.opening.is_none() && self.pages.has_pool() && !self.queue.starts.has(id) {
+                *self.opening = Some(crate::session_pages::Opening::new(id, (*self.route).clone(), false, *self.clock));
             }
             self.open_page(id, tx);
             if self.opening.as_ref().is_some_and(|o| o.id == id) {

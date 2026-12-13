@@ -344,13 +344,17 @@ pub(super) fn reconcile_sessions(app: &mut App, now: Instant) -> bool {
     };
     let defer_route = prev_stamp.is_some_and(|prev| {
         let st = app.kernel.slots.untracked(&BROWSER_RPC);
-        if prev.is_deferring_text_route_reconcile(app, st, &cur_stamp) { return true; }
-        if !st.start_waiters.is_empty() || !crate::session::meta::open::is_route_side_effects_armed(app) { return false; }
-        match Tracked::untracked(&app.route) {
-            Route::Session { server: rk, id } => stamp::route_defer_eligible(app, st, rk, id),
-            Route::Draft(_) => !st.sessions.values().any(|att| matches!(att.attach.state, AttachState::Blocked { reason: BlockReason::Replaced })),
-            _ => false,
-        }
+        prev.is_deferring_text_route_reconcile(app, st, &cur_stamp)
+            || (matches!(Tracked::untracked(&app.route), Route::Draft(_))
+                && st.start_waiters.is_empty()
+                && prev.only_route_and_side_effects_changed(&cur_stamp)
+                && crate::session::meta::open::is_route_side_effects_armed(app)
+                && Tracked::untracked(&app.running).is_empty()
+                && Tracked::untracked(&app.pending).is_empty()
+                && Tracked::untracked(&app.requests).is_empty()
+                && !Tracked::untracked(&app.inboxes).values().any(comes_back::inbox_has_work)
+                && !app.checkout.has_parked_active_work()
+                && !st.sessions.values().any(|att| matches!(att.attach.state, AttachState::Blocked { reason: BlockReason::Replaced })))
     });
     if defer_route {
         app.clear_browser_rpc_on_screen_for_deferred_route();
