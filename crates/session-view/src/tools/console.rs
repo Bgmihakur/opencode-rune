@@ -72,12 +72,14 @@ pub fn shell<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     })
 }
 
-pub(super) fn command_ink<S: TimelineHost>(s: &S, el: El, shown: bool) -> El {
-    let ink = el.opacity(if shown { 1.0 } else { 0.0 });
-    if !crate::disclosure::springing(s) { return ink.opacity_motion(INSTANT); }
-    let spring = crate::disclosure::fold(s.knobs());
-    ink.animated_changes().opacity_motion(spring)
-        .transition(rune::Transition::opacity().springs(rune::SpringPair::new(spring, spring)))
+/// One run of ink travels between the trigger and the console. Lift it out of the
+/// console's clip until the fold exposes the destination, keeping the type at 1:1.
+pub(super) fn command_ink<S: TimelineHost>(s: &S, session: &str, id: &str, words: El) -> El {
+    let words = words.transition(rune::Transition::none());
+    if !crate::disclosure::springing(s) { return words; }
+    words.matched(format!("shell-command/{session}/{id}"))
+        .matched_crop()
+        .matched_motion(crate::disclosure::fold(s.knobs()))
 }
 
 /// How a command ended, where it did not succeed (`shellOutcome`): stopped, timed out, or the
@@ -424,7 +426,13 @@ pub fn console<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, command
         } else {
             text(cmd.to_owned()).font(TOOL_CODE).color(p.text).wrap_anywhere()
         };
-        let words = command_ink(s, words, open);
+        let words = if open {
+            command_ink(s, session, id, words)
+        } else {
+            // The closing body still needs the wrapped height. Retire the matched node
+            // so the trigger can take its ink without moving the output up beneath it.
+            words.key("measure").inert().a11y_hidden().opacity(0.0).transition(rune::Transition::none())
+        };
         let (sess, cid) = (session.to_owned(), id.to_owned());
         let copy = move |s: &mut S| with_call(s, &sess, &cid, |c| c.summary().command().unwrap_or("").to_owned());
         stack = stack.child(section(s, p, id, Part { name: "command", fill: p.bg_base, label: opencode_i18n::t!("ui.message.copy"), rule: false }, words, copy));
