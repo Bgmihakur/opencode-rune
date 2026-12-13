@@ -11,6 +11,7 @@ pub(super) fn picker_keys<S: PickerHost>(s: &mut S, ev: &KeyEvent, tx: &mut Tx) 
         if open == Kind::Model && s.picker_uses_presets() {
             return presets::keys::handle(s, ev, tx);
         }
+        if open == Kind::Effort && crate::pickers::slider::key(s, ev, tx) { return true; }
         if open == Kind::Model && workspace::header_menu_key(s, ev, tx) { return true; }
         if open == Kind::Model && flyout_key(s, ev, tx) { return true; }
         let is_space = matches!(&ev.key, Key::Text(t) if t == " ") && ev.mods == Default::default();

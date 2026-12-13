@@ -191,12 +191,13 @@ pub trait PickerHost: ComposerHost {
                 pk.catalog.agents.iter().map(|a| Item::new(a.clone(), capitalize(a))).collect(),
             ),
             Kind::Effort => {
-                let variants = pk.catalog.models.iter().find(|m| m.id() == selection.model.id && m.provider() == selection.model.provider);
-                PickerItems::from_vec(
-                    std::iter::once(Item::new("default", opencode_i18n::t!("common.default")))
-                        .chain(variants.into_iter().flat_map(|m| &m.variants).map(|v| Item::new(v.clone(), effort_label(v))))
-                        .collect(),
-                )
+                let mut items = vec![Item::new("default", opencode_i18n::t!("common.default"))];
+                if let Some(model) = pk.catalog.models.find_key(&selection.model.key()) {
+                    items.extend(model.variants.iter().filter(|v| !super::normalized_variant(v).is_empty())
+                        .map(|v| Item::new(v.clone(), effort_label(v))));
+                    super::slider::order(&mut items);
+                }
+                PickerItems::from_vec(items)
             }
             Kind::Speed => PickerItems::from_vec(
                 super::presets::ordered_speeds(&pk.speeds_for(&selection.model.key()))
@@ -331,7 +332,12 @@ pub trait PickerHost: ComposerHost {
             self.picker_agent_opening(tx);
         }
         let item_keys: Vec<String> = if menu::MenuKind::from_kind(kind).is_some() {
-            self.picker_items_for(kind).iter().map(|i| i.key.clone()).collect()
+            let items = self.picker_items_for(kind);
+            if kind == Kind::Effort && super::slider::available(&items) && self.picker_current(kind) == "persistent" {
+                vec!["persistent".into()]
+            } else {
+                items.iter().map(|i| i.key.clone()).collect()
+            }
         } else {
             Vec::new()
         };
@@ -413,7 +419,7 @@ pub trait PickerHost: ComposerHost {
     }
 
     fn hover_picker_option(&mut self, key: String, tx: &mut Tx) {
-        let eff = menu::step(&mut self.pickers_mut().menu, menu::Event::Hover(key));
+        let eff = menu::step(&mut self.pickers_mut().menu, menu::Event::Highlight { key, ring: false });
         self.apply_menu_effect(eff, tx);
     }
 
@@ -434,6 +440,10 @@ pub trait PickerHost: ComposerHost {
         if kind == Kind::Project {
             if key != ADD_PROJECT_KEY { self.close_picker_with(menu::CloseReason::Picked, tx); }
             self.picker_choose_project(key, tx);
+            return;
+        }
+        if kind == Kind::Effort && key == "persistent" && super::slider::available(&self.picker_items()) {
+            super::slider::toggle_persistent(self, tx);
             return;
         }
         if !self.apply_selection_for(kind, key) { return; }

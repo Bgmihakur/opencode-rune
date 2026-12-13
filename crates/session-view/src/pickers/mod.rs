@@ -29,6 +29,7 @@ pub mod presets;
 pub mod provider_box;
 pub use opencode_search::model_search as search;
 mod shared;
+mod slider;
 pub mod view;
 pub mod workspace;
 

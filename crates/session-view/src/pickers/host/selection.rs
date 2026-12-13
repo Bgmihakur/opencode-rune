@@ -82,10 +82,10 @@ pub(super) fn apply(host: &mut impl PickerHost, kind: Kind, key: &str) -> bool {
             selected.agent = key.into();
         }
         Kind::Effort => {
-            selected.model.variant = if key == "default" { String::new() } else { key.into() };
-            selected.effort = Effort::Chosen;
             let std_key = pk.standard_key(&selected.model.key());
-            pk.prefs.set_variant(&std_key, &selected.model.variant);
+            pk.prefs.choose_variant(&std_key, key, Some(&selected.model.variant));
+            selected.model.variant = crate::pickers::normalized_variant(key).to_owned();
+            selected.effort = Effort::Chosen;
         }
         Kind::Speed => {
             let sp = (key != "standard").then_some(key);

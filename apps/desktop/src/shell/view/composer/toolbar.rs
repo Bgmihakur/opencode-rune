@@ -28,7 +28,6 @@ struct ToolbarModelMeta {
 }
 
 struct ToolbarMeasured {
-    default_effort: bool,
     agent: Option<String>,
     model_name: String,
     provider: Option<String>,
@@ -131,7 +130,6 @@ impl ToolbarModelMeta {
         let _ = (&*s.composer_ext.pickers.catalog, &*s.diag.knobs);
         self.measured.get_or_init(|| {
             let model = &self.selected.model;
-            let default_effort = model.variant.is_empty() || model.variant == "default";
             let effort_w = self.has_effort.then(|| {
                 let effort: Cow<'static, str> = if model::is_default_effort(&model.variant) {
                     Cow::Borrowed(t!("common.default"))
@@ -160,7 +158,6 @@ impl ToolbarModelMeta {
                 4.0 + 8.0 + narrow::text_w(b, session_view::pickers::view::TRIGGER_BADGE)
             });
             ToolbarMeasured {
-                default_effort,
                 agent,
                 model_name,
                 provider,
@@ -297,12 +294,7 @@ fn items_inner(
     let has_mic = crate::dictation::toolbar(s, p).is_some();
     let dictating = crate::dictation::is_active(s);
     let shell_w = shell_exit_w(s);
-    let fold_with = |effort_w: Option<f32>| {
-        folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, m.speed, has_mic, dictating)
-    };
-    let fold = fold_with(m.effort_w.filter(|_| !m.default_effort));
-    let effort_shows =
-        meta.has_effort && fold.effort && (!m.default_effort || fold_with(m.effort_w) == fold);
+    let fold = folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, m.effort_w, m.speed, has_mic, dictating);
     let agent = m.agent.as_deref().and_then(|name| match fold.agent {
         Agent::Name => Some(picker_trigger(s, p, Kind::Agent, name, p.muted, fold.chevrons)),
         Agent::Icon => Some(agent_icon(s, p, name)),
@@ -327,8 +319,12 @@ fn items_inner(
             .shrink()
             .min_w(0.0),
         ));
-        if effort_shows {
-            out.push(hidden(session_view::pickers::view::effort_trigger(s, p, &model.variant, fold.chevrons)));
+        if meta.has_effort {
+            out.push(hidden(if fold.effort {
+                session_view::pickers::view::effort_trigger(s, p, &model.variant, fold.chevrons)
+            } else {
+                session_view::pickers::view::effort_icon(s, p, &model.variant)
+            }));
         }
         if let Some(sp) = session_view::pickers::view::speed_trigger(s, p) {
             out.push(hidden(sp));
@@ -371,8 +367,7 @@ fn trailing_inner(s: &App, p: &Pal, scope: &str, meta: &ToolbarModelMeta) -> Vec
 fn fold_for_mic(s: &App, scope: &str, dictating: bool, meta: &ToolbarModelMeta) -> narrow::Toolbar {
     let m = meta.measured(s);
     let shell_w = shell_exit_w(s);
-    let eff = m.effort_w.filter(|_| !m.default_effort);
-    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, m.speed, true, dictating)
+    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, m.effort_w, m.speed, true, dictating)
 }
 
 fn shell_exit_w(s: &App) -> Option<f32> {
@@ -425,8 +420,8 @@ fn folds(
         }
         let whole = chip(model_w[usize::from(picker_chev)], picker_chev);
         push(if t.model_whole { whole } else { whole.min(narrow::MODEL_FLOOR) });
-        if let Some(w) = effort_w.filter(|_| t.effort) {
-            push(chip(w, picker_chev));
+        if let Some(w) = effort_w {
+            push(if t.effort { chip(w, picker_chev) } else { 28.0 });
         }
         sum + 2.0 * (count - 1) as f32
     };
