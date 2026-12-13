@@ -403,9 +403,9 @@ fn ask_page(server: &Server, page: Option<String>) -> Option<session_pages::Earl
 /// What the head start finds, as it finds it.
 #[cfg(not(target_arch = "wasm32"))]
 struct Head {
-    /// The registered service's address once it took a connection: none when no service is
-    /// registered or nothing accepts connections there.
-    reach: Receiver<Option<String>>,
+    /// The registered service (endpoint + credentials) once it took a connection: none when no
+    /// service is registered, it failed the bundled-version check, or nothing accepts there.
+    reach: Receiver<Option<Server>>,
     /// Its first reads, when it took the connection.
     first: Receiver<Result<First, String>>,
 }
@@ -436,7 +436,7 @@ pub fn head_start() {
         let candidate = opencode_kit::local_service::registered(&default)
             .filter(|c| !crate::servers::sidecar::managed() || crate::servers::sidecar::head_start_matches(c))
             .filter(Server::reachable);
-        reached.send(candidate.as_ref().map(|c| c.base.clone())).ok();
+        reached.send(candidate.clone()).ok();
         let Some(candidate) = candidate else { return };
         REACHED.store(true, Ordering::Relaxed);
         rune::marks::mark("reads.head.asked");
@@ -493,28 +493,15 @@ fn probe(server: &Server, discover: bool, grace: Duration, mut registered_up: Op
     }
 }
 
-/// If a managed sidecar has already published a newer endpoint differing from `ready.server`,
-/// discards the stale `Ready` payload, updates `s.source`, `servers::runtime`, and the outbox
-/// to the published endpoint, and starts a fresh probe against it.
+/// Discards a stale `Ready` payload when the managed sidecar published a newer endpoint or
+/// credentials, rebinding `s.source`, `servers::runtime`, and the outbox to re-probe it.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn supersede_stale_sidecar(
-    s: &mut App,
-    ready: &Ready,
-    grace: Duration,
-    tx: &mut Tx,
-) -> Option<(Receiver<Ready>, Accepted)> {
-    if !crate::servers::runtime::active(s).is_sidecar()
-        || crate::servers::local_server_disabled()
-        || !crate::servers::sidecar::managed()
-    {
+pub(super) fn supersede_stale_sidecar(s: &mut App, ready: &Ready, grace: Duration, tx: &mut Tx) -> Option<(Receiver<Ready>, Accepted)> {
+    if !crate::servers::runtime::active(s).is_sidecar() || crate::servers::local_server_disabled() || !crate::servers::sidecar::managed() {
         return None;
     }
     let published = crate::servers::sidecar::current()?;
-    let matches = ready
-        .server
-        .as_ref()
-        .is_some_and(|actual| actual.base == published.base && actual.auth_header() == published.auth_header());
-    if matches {
+    if ready.server.as_ref().is_some_and(|a| a.base == published.base && a.auth_header() == published.auth_header()) {
         return None;
     }
     s.launch.early_page = None;
@@ -582,9 +569,11 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
             if !managed {
                 registered_up = Some(reach.is_some());
             }
-            let candidate = opencode_kit::local_service::registered(&server)
-                .filter(|c| reach.as_deref() == Some(c.base.as_str()))
-                .filter(|c| !managed || crate::servers::sidecar::head_start_matches(c));
+            let candidate = reach.and_then(|head_srv| {
+                opencode_kit::local_service::registered(&server)
+                    .filter(|c| c.base == head_srv.base && c.auth_header() == head_srv.auth_header())
+                    .filter(|c| !managed || crate::servers::sidecar::head_start_matches(c))
+            });
             if let Some(candidate) = candidate {
                 took.set(Instant::now()).ok();
                 notify();
@@ -615,11 +604,27 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
 
         let (actual, reached, start_err) = match sidecar_result {
             Some(Ok(actual)) => (actual, true, None),
+            #[cfg(not(target_arch = "wasm32"))]
             Some(Err(err)) => {
-                // Fall back to a single non-waiting check of `:4096` in case a plain server is up.
-                let (actual, reached) = probe(&server, discover_local, Duration::ZERO, registered_up);
-                (actual, reached, Some(err))
+                // Never fall back to unversioned `service.json` discovery when the managed sidecar
+                // fails (which could adopt a dying pre-update daemon). Only probe plain `:4096`
+                // without reading `service.json` when no bundled CLI version is required.
+                if crate::servers::sidecar::bundled_probe_version().is_none() {
+                    let mut plain = Server::anonymous(opencode_kit::client::DEFAULT_SERVER);
+                    if let Some(pw) = std::env::var_os("OPENCODE_SERVER_PASSWORD")
+                        .and_then(|v| v.into_string().ok())
+                        .filter(|p| !p.is_empty())
+                    {
+                        plain = plain.with_password(&pw);
+                    }
+                    let (actual, reached) = probe(&plain, false, Duration::ZERO, None);
+                    (actual, reached, Some(err))
+                } else {
+                    (server.clone(), false, Some(err))
+                }
             }
+            #[cfg(target_arch = "wasm32")]
+            Some(Err(err)) => (server.clone(), false, Some(err)),
             None if !discover_local => (server.clone(), true, None),
             None => {
                 let (actual, reached) = probe(&server, discover_local, grace, registered_up);
