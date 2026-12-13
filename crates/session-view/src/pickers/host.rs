@@ -202,8 +202,8 @@ pub trait PickerHost: ComposerHost {
                 super::presets::ordered_speeds(&pk.speeds_for(&selection.model.key()))
                     .into_iter()
                     .map(|sp| match sp {
-                        None => Item::new("standard", opencode_i18n::t!("composer.speed.standard")),
-                        Some(id) => Item::new(id.clone(), id),
+                        None => Item::new("standard", super::presets::speed_name(None)),
+                        Some(id) => Item::new(id.clone(), super::presets::speed_name(Some(&id))),
                     })
                     .collect(),
             ),
@@ -219,9 +219,10 @@ pub trait PickerHost: ComposerHost {
     /// when it has no efforts to choose.
     fn model_effort(&self, key: &str) -> Option<String> {
         let pk = self.pickers();
-        let m = pk.catalog.models.iter().find(|m| m.key.as_ref() == key).filter(|m| !m.variants.is_empty())?;
         let s = self.selection();
-        let current = s.model.id == m.id() && s.model.provider == m.provider();
+        let m = pk.model_for_pick(key, &s.model).filter(|m| !m.variants.is_empty())?;
+        let current = pk.standard_key(&s.model.key()) == pk.standard_key(&m.key)
+            && (s.model.variant.is_empty() || m.variants.iter().any(|id| id == &s.model.variant));
         let effort = pk.staged.get(key).cloned()
             .or_else(|| current.then(|| s.model.variant.clone()))
             // Any other model's is the one it would inherit (`select-dialog.tsx` `variant`).
@@ -234,7 +235,7 @@ pub trait PickerHost: ComposerHost {
     /// has none.
     fn step_effort(&mut self, key: &str, step: i64) -> bool {
         let Some(now) = self.model_effort(key) else { return false };
-        let Some(m) = self.pickers().catalog.models.iter().find(|m| m.key.as_ref() == key) else { return false };
+        let Some(m) = self.pickers().model_for_pick(key, &self.selection().model) else { return false };
         let options: Vec<String> = std::iter::once(String::new()).chain(m.variants.iter().cloned()).collect();
         let at = options.iter().position(|v| *v == now);
         let next = options[cycle(options.len(), at, step)].clone();

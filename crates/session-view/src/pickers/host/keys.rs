@@ -106,7 +106,7 @@ pub(super) fn picker_keys<S: PickerHost>(s: &mut S, ev: &KeyEvent, tx: &mut Tx) 
 fn flyout_key<S: PickerHost>(s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(index) = s.pickers().hover.option() else { return false };
     let Some(id) = s.pickers().hover.flyout_model().map(str::to_owned) else { return false };
-    let Some(model) = s.pickers().catalog.models.iter().find(|m| m.key.as_ref() == id) else { return false };
+    let Some(model) = s.pickers().model_for_pick(&id, &s.selection().model) else { return false };
     let count = model.variants.len() + 2;
     let backward = if opencode_i18n::direction() == opencode_i18n::Direction::Ltr { Key::Left } else { Key::Right };
     let option = match &ev.key {

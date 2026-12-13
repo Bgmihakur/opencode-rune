@@ -271,21 +271,46 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
         if s.has_effort() {
             out.push(effort_trigger(s, p, &model.variant, true));
         }
-        if let Some(sp) = speed_trigger(s, p, true) {
+        if let Some(sp) = speed_trigger(s, p) {
             out.push(sp);
         }
     }
     out
 }
 
-/// The speed's button when the preset menu is off and a non-standard speed is active
-/// (`packages/app/src/composer/editor/editor.tsx:613-625`, `opencode#69456`).
-pub fn speed_trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> Option<El> {
-    if !s.has_speeds() {
-        return None;
+/// One speed alternative is a toggle. With more, the same slot opens the speed menu.
+/// The slot stays put when the tier (and the actual model ID) changes.
+pub fn speed_trigger<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
+    use super::presets::{bolts_of, speed_name, view::speed_icon};
+    let model = s.selection().model;
+    let key = model.key();
+    let speeds = s.pickers().speeds_for(&key);
+    let first = speeds.first()?;
+    let current = s.pickers().speed_of(&key);
+    let on = current.is_some();
+    let bolts = current.map_or_else(|| u8::from(speeds.iter().any(|sp| sp.faster)), |id| bolts_of(id, &speeds));
+    let mark = speed_icon(p, bolts);
+    let button = el()
+        .key(Kind::Speed.key())
+        .role("button")
+        .size(28.0, 28.0)
+        .radius(6.0)
+        .center()
+        .hover_group()
+        .fill(if on { p.pressed } else { Color::TRANSPARENT })
+        .hover(p.hover)
+        .press(p.pressed)
+        .focus_inset(p)
+        .help_above()
+        .child(if on { mark } else { mark.group_opacity(0.55, 1.0) });
+    if speeds.len() == 1 {
+        let label = speed_name(Some(&first.id));
+        Some(button.label(label.clone()).help(label).checked(on)
+            .on_press(|s: &mut S, _tx: &mut Tx| s.toggle_fast_speed()))
+    } else {
+        let label = format!("{} · {}", Kind::Speed.choose_label(), speed_name(current));
+        Some(wrap(s, p, Kind::Speed, button).label(label.clone()).help(label))
     }
-    let speed = s.current_speed()?;
-    Some(trigger(s, p, Kind::Speed, &speed, p.muted, chevron))
 }
 
 /// The effort's button. "Default", the absence of a choice, shows only while the pointer is

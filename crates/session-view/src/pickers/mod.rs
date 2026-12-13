@@ -528,6 +528,16 @@ impl Pickers {
         self.prefs.speed(key).and_then(|sp| self.speed_model_key(key, Some(sp))).unwrap_or_else(|| key.to_owned())
     }
 
+    /// A folded row represents the active session's speed, even when another session
+    /// last used a different one. An explicitly searched tier always names its exact ID.
+    fn model_for_pick(&self, key: &str, current: &ModelRef) -> Option<&Model> {
+        let active = current.key();
+        if self.standard_key(&active) == key {
+            return self.catalog.models.find_key(&active);
+        }
+        self.catalog.models.find_key(&self.remembered_speed_key(key))
+    }
+
     /// Speed a favorite was originally starred at (for legacy speed-variant favorites).
     pub fn favorite_speed(&self, std_key: &str) -> Option<String> {
         self.prefs.favorites.iter().find(|k| self.standard_key(k) == std_key)

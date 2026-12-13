@@ -37,6 +37,7 @@ struct ToolbarMeasured {
     agent_w: Option<f32>,
     badge_w: f32,
     effort_w: Option<f32>,
+    speed: bool,
 }
 
 struct PendingToolbarMeta {
@@ -168,6 +169,7 @@ impl ToolbarModelMeta {
                 agent_w,
                 badge_w,
                 effort_w,
+                speed: !self.presets && s.has_speeds(),
             }
         })
     }
@@ -296,7 +298,7 @@ fn items_inner(
     let dictating = crate::dictation::is_active(s);
     let shell_w = shell_exit_w(s);
     let fold_with = |effort_w: Option<f32>| {
-        folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, has_mic, dictating)
+        folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, m.speed, has_mic, dictating)
     };
     let fold = fold_with(m.effort_w.filter(|_| !m.default_effort));
     let effort_shows =
@@ -328,7 +330,7 @@ fn items_inner(
         if effort_shows {
             out.push(hidden(session_view::pickers::view::effort_trigger(s, p, &model.variant, fold.chevrons)));
         }
-        if let Some(sp) = session_view::pickers::view::speed_trigger(s, p, fold.chevrons) {
+        if let Some(sp) = session_view::pickers::view::speed_trigger(s, p) {
             out.push(hidden(sp));
         }
     }
@@ -370,7 +372,7 @@ fn fold_for_mic(s: &App, scope: &str, dictating: bool, meta: &ToolbarModelMeta) 
     let m = meta.measured(s);
     let shell_w = shell_exit_w(s);
     let eff = m.effort_w.filter(|_| !m.default_effort);
-    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, true, dictating)
+    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, m.speed, true, dictating)
 }
 
 fn shell_exit_w(s: &App) -> Option<f32> {
@@ -391,6 +393,7 @@ fn folds(
     model_w: [f32; 2],
     badge_w: f32,
     effort_w: Option<f32>,
+    speed: bool,
     mic: bool,
     dictating: bool,
 ) -> narrow::Toolbar {
@@ -406,6 +409,9 @@ fn folds(
             sum += w;
             count += 1;
         };
+        if speed {
+            push(28.0);
+        }
         if let Some(w) = shell_w {
             push(w);
         }
