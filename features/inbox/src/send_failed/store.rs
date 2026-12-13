@@ -100,8 +100,8 @@ pub(crate) enum Store {
 }
 
 impl Store {
-    pub(super) fn start_read(&mut self, server: String, live_base: Option<&str>, window: &str, exclude: &[String]) -> StorageOp {
-        let (pending, op) = read_op(&server, live_base, window, exclude);
+    pub(super) fn start_read(&mut self, server: String, adopt_urls: &[String], adopt_default_hash: bool, window: &str) -> StorageOp {
+        let (pending, op) = read_op(&server, adopt_urls, adopt_default_hash, window);
         let load = Box::new(Load { reads: vec![pending], cancelled: HashSet::new() });
         *self = Self::Reading { server, load };
         op
@@ -178,9 +178,9 @@ pub(super) fn cancel_loading(host: &mut dyn super::SendFailedHost, id: &str, del
     }
     if refresh {
         let window = host.window_id().to_owned();
-        let live_base = host.live_server().map(|s| s.base);
-        let exclude = host.outbox_other_servers();
-        let op = host.unsent_mut().store.start_read(server, live_base.as_deref(), &window, &exclude);
+        let is_sidecar = server == opencode_kit::servers::ServerKey::SIDECAR;
+        let (adopt_urls, adopt_default_hash) = if is_sidecar { host.outbox_sidecar_adopt() } else { (Vec::new(), false) };
+        let op = host.unsent_mut().store.start_read(server, &adopt_urls, adopt_default_hash, &window);
         host.with_storage(op);
     }
 }
@@ -356,32 +356,30 @@ pub(super) fn take(server: &str) -> Vec<Mail> {
 
 /// Builds a storage-thread read of server `server`'s prompts, taking in the rows an import left
 /// under the file hash of its journal (`outbox-<sha256>.json`: this server's, or an older build's
-/// per-window one, `window`'s), plus any legacy loopback `http://127.0.0.1:*` / `http://[::1]:*`
-/// rows when `server` is the managed local sidecar (`"sidecar"`).
-fn read_op(server: &str, live_base: Option<&str>, window: &str, exclude: &[String]) -> (PendingRead, StorageOp) {
-    let mut adopt: Vec<String> = [format!("server\n{server}"), format!("{window}\n{server}")]
-        .map(|scope| format!("sha256:{}", opencode_storage::chunk::blob_id(scope.as_bytes())))
-        .to_vec();
-    if let Some(live) = live_base && live != server {
-        for scope in [format!("server\n{live}"), format!("{window}\n{live}")] {
-            adopt.push(format!("sha256:{}", opencode_storage::chunk::blob_id(scope.as_bytes())));
+/// per-window one, `window`'s), plus exact positively-owned managed sidecar URLs (`adopt_urls`).
+fn read_op(server: &str, adopt_urls: &[String], adopt_default_hash: bool, window: &str) -> (PendingRead, StorageOp) {
+    let mut adopt: Vec<String> = Vec::new();
+    let mut push_unique = |key: String| {
+        if key != server && !adopt.contains(&key) {
+            adopt.push(key);
         }
+    };
+    let push_hashes = |push: &mut dyn FnMut(String), scope_base: &str| {
+        for scope in [format!("server\n{scope_base}"), format!("{window}\n{scope_base}")] {
+            push(format!("sha256:{}", opencode_storage::chunk::blob_id(scope.as_bytes())));
+        }
+    };
+    push_hashes(&mut push_unique, server);
+    for raw in adopt_urls {
+        let url = raw.trim_end_matches('/');
+        if url.is_empty() || url == server {
+            continue;
+        }
+        push_unique(url.to_owned());
+        push_hashes(&mut push_unique, url);
     }
-    if server == opencode_kit::servers::ServerKey::SIDECAR {
-        let def = opencode_kit::client::DEFAULT_SERVER;
-        if live_base != Some(def) {
-            for scope in [format!("server\n{def}"), format!("{window}\n{def}")] {
-                adopt.push(format!("sha256:{}", opencode_storage::chunk::blob_id(scope.as_bytes())));
-            }
-        }
-        adopt.push("http://127.0.0.1:*".into());
-        adopt.push("http://[::1]:*".into());
-        for other in exclude {
-            let trimmed = other.trim_end_matches('/');
-            if !trimmed.is_empty() {
-                adopt.push(format!("!{trimmed}"));
-            }
-        }
+    if server == opencode_kit::servers::ServerKey::SIDECAR && adopt_default_hash {
+        push_hashes(&mut push_unique, opencode_kit::client::DEFAULT_SERVER);
     }
     let server = server.to_owned();
     let slot = Arc::new(ReadSlot { done: AtomicBool::new(false), result: Mutex::new(None) });

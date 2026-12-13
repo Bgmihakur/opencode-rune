@@ -72,7 +72,9 @@ pub fn open_outbox(host: &mut dyn SendFailedHost) {
     let Some(base) = host.outbox_server() else { return };
     let (waker, token) = (host.waker(), host.peer_token());
     let has_waker = waker.is_some();
+    let is_sidecar = base == opencode_kit::servers::ServerKey::SIDECAR;
     if host.unsent_untracked().store.server() == Some(base.as_str()) {
+        if is_sidecar { host.note_outbox_sidecar_url(&live_base); }
         let wake_now = host.unsent_untracked().store.has_ready_read() || store::has_mail();
         store::listen(&base, waker.clone());
         if has_waker { note_listened(host.unsent_untracked(), &base, token); }
@@ -82,10 +84,12 @@ pub fn open_outbox(host: &mut dyn SendFailedHost) {
     if let Some(prev) = host.unsent_untracked().store.server() { opencode_storage::release_outbox_lease(prev); }
     *host.unsent_mut() = Log::default();
     if !host.persists() { return; }
-    let (window, exclude) = (host.window_id().to_owned(), host.outbox_other_servers());
+    let window = host.window_id().to_owned();
+    let (adopt_urls, adopt_default_hash) = if is_sidecar { host.outbox_sidecar_adopt() } else { (Vec::new(), false) };
     store::listen(&base, waker);
     if has_waker { note_listened(host.unsent_untracked(), &base, token); }
-    let op = host.unsent_mut().store.start_read(base, Some(&live_base), &window, &exclude);
+    let op = host.unsent_mut().store.start_read(base, &adopt_urls, adopt_default_hash, &window);
+    if is_sidecar { host.note_outbox_sidecar_url(&live_base); }
     host.with_storage(op);
 }
 
@@ -200,37 +204,39 @@ pub fn show_outbox(host: &mut dyn SendFailedHost) {
         .cloned()
         .collect();
     for s in &pending {
-        let already_in_inbox = host.inboxes().get(&s.session).is_some_and(|i| i.items.iter().any(|i| i.id == s.id));
-        if already_in_inbox {
-            continue;
-        }
-        let delivery = s.prompt.as_ref().and_then(|p| p.delivery).unwrap_or(Delivery::Steer);
-        let has_steering = host.inboxes().get(&s.session).is_some_and(|i| i.steering().next().is_some());
-        if s.inbox && (delivery == Delivery::Queue || has_steering || host.is_session_busy(&s.session)) {
-            let item = InboxItem { id: s.id.clone(), text: s.draft.text.clone(), files: s.files.clone(), delivery };
-            let later_pos = (delivery == Delivery::Queue)
-                .then(|| {
-                    host.inboxes().get(&s.session).and_then(|inbox| {
-                        inbox.items.iter().position(|other| {
-                            other.delivery == Delivery::Queue
-                                && pending.iter().any(|p| p.session == s.session && p.id == other.id && p.seq > s.seq)
+        if !matches!(s.phase, Phase::Failed { .. }) {
+            let already_in_inbox = host.inboxes().get(&s.session).is_some_and(|i| i.items.iter().any(|i| i.id == s.id));
+            if already_in_inbox {
+                continue;
+            }
+            let delivery = s.prompt.as_ref().and_then(|p| p.delivery).unwrap_or(Delivery::Steer);
+            let has_steering = host.inboxes().get(&s.session).is_some_and(|i| i.steering().next().is_some());
+            if s.inbox && (delivery == Delivery::Queue || has_steering || host.is_session_busy(&s.session)) {
+                let item = InboxItem { id: s.id.clone(), text: s.draft.text.clone(), files: s.files.clone(), delivery };
+                let later_pos = (delivery == Delivery::Queue)
+                    .then(|| {
+                        host.inboxes().get(&s.session).and_then(|inbox| {
+                            inbox.items.iter().position(|other| {
+                                other.delivery == Delivery::Queue
+                                    && pending.iter().any(|p| p.session == s.session && p.id == other.id && p.seq > s.seq)
+                            })
                         })
                     })
-                })
-                .flatten();
-            let inbox = host.inboxes_mut().entry(s.session.clone()).or_default();
-            match later_pos {
-                Some(at) => inbox.insert_at(at, item),
-                None => inbox.upsert(item),
+                    .flatten();
+                let inbox = host.inboxes_mut().entry(s.session.clone()).or_default();
+                match later_pos {
+                    Some(at) => inbox.insert_at(at, item),
+                    None => inbox.upsert(item),
+                }
+                opencode_kit::model::set_user_files(&s.id, s.files.clone());
+                opencode_kit::mention::set_user_path_attachments(&s.id, s.paths.clone());
+                if let Some(p) = &s.prompt {
+                    opencode_kit::model::set_user_comments(&s.id, p.comments.clone());
+                }
+                continue;
             }
-            opencode_kit::model::set_user_files(&s.id, s.files.clone());
-            opencode_kit::mention::set_user_path_attachments(&s.id, s.paths.clone());
-            if let Some(p) = &s.prompt {
-                opencode_kit::model::set_user_comments(&s.id, p.comments.clone());
-            }
-            continue;
         }
-        let has_t = host.transcripts().contains_key(&s.session);
+        let has_t = host.transcripts().contains_key(&s.session) && !host.is_transcript_cold(&s.session);
         let show_new = host.is_session_here(&s.session) && (s.creates() || host.is_session_starting(&s.session));
         if (!has_t && !show_new) || host.transcripts().get(&s.session).is_some_and(|t| t.contains_id(&s.id)) {
             continue;

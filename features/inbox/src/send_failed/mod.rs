@@ -80,8 +80,12 @@ pub trait SendFailedHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback
     fn live_server(&self) -> Option<Server>;
     /// Stable outbox storage key (`"sidecar"` for the managed local sidecar, else `server.base`).
     fn outbox_server(&self) -> Option<String> { self.live_server().map(|s| s.base) }
-    /// Non-sidecar configured server URLs excluded from managed sidecar loopback migration.
-    fn outbox_other_servers(&self) -> Vec<String> { Vec::new() }
+    /// Positively-owned legacy managed-sidecar URLs and whether `DEFAULT_SERVER` hashes may adopt.
+    fn outbox_sidecar_adopt(&self) -> (Vec<String>, bool) { (Vec::new(), false) }
+    /// Records the live managed sidecar URL for exact adoption after a future port change.
+    fn note_outbox_sidecar_url(&mut self, _url: &str) {}
+    /// Whether `session`'s resident transcript is still an un-synced cold boot preview.
+    fn is_transcript_cold(&self, _session: &str) -> bool { false }
     /// Whether the live server connection permits sending prompts (`allow_send`).
     fn live_allow_send(&self) -> bool { false }
     /// Live server write channel sender, if connected and writable.
@@ -756,7 +760,7 @@ pub fn accept_send(host: &mut dyn SendFailedHost, id: &str) -> bool {
 fn fail_send(host: &mut dyn SendFailedHost, id: &str) {
     let Some(sent) = host.unsent().get(id).cloned() else { return };
     if let Some(i) = host.inboxes_mut().get_mut(&sent.session) { i.remove(id); }
-    let has_t = host.transcripts().contains_key(&sent.session);
+    let has_t = host.transcripts().contains_key(&sent.session) && !host.is_transcript_cold(&sent.session);
     let show_new = host.is_session_here(&sent.session) && (sent.creates() || host.is_session_starting(&sent.session));
     if (has_t || show_new) && !host.transcripts().get(&sent.session).is_some_and(|t| t.contains_id(id)) {
         let t = host.transcripts_mut().entry(sent.session.clone()).or_insert_with(|| Transcript::new(sent.session.clone(), vec![]));
