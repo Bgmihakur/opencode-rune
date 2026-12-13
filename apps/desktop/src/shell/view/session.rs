@@ -390,6 +390,11 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         .child(timeline_stack)
     });
     let composer_hash = composer_dock_hash(s, p, composer_surfaces_ver, pill_tip_ver, Some((id, session_chrome_id)));
+    // Latch pre-toggle `"session"` frame width during a docked sidebar `SIDEBAR_SPRING` flight on
+    // narrower viewports so `panel` translates cleanly without Frame-0 transcript reflow, committing
+    // one width reflow once settled. Read outside `session-body` / `session-content` / `timeline-fade`
+    // so wide viewports (where effective column width is invariant) incur zero tracked invalidations.
+    let held_w = s.sidebar_held_session_width(with_header);
     // Unconditional `.shrink().min_h(0.0)` keeps the flex spine above `scroll-{id}` definite under
     // Flexbox §4.5 so Rune's bounded `CommitKind::Remount` validates 100% of timeline scrollports.
     let page = col()
@@ -397,8 +402,12 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         .transition(rune::Transition::none())
         .grow(1.0)
         .shrink()
-        .min_h(0.0)
-        .w_full()
+        .min_h(0.0);
+    let page = match held_w {
+        Some(w) => page.w(w),
+        None => page.w_full(),
+    };
+    let page = page
         .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
             let nav = s.kernel.slots.untracked(&crate::message_nav::MESSAGE_NAV);
             if nav.page.get() != Some(r) {
