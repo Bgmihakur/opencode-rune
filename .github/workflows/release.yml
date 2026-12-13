@@ -258,7 +258,7 @@ jobs:
       - name: Install native build and packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake pkg-config nasm libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev libssl-dev rpm squashfs-tools
+          sudo apt-get install -y --no-install-recommends clang cmake pkg-config nasm libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev libssl-dev rpm squashfs-tools zstd
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: linux-${{ matrix.arch }}
@@ -2512,12 +2512,12 @@ jobs:
             --source-rs features/office/src/engine/source.rs
 
   # ---- Binary delta patches: unprivileged job; no release environment --------
-  # Builds `update-delta` once in parallel with the app builds, then computes signed-to-signed
-  # ocpatch-v1 deltas against the last K=4 published releases for macOS and Windows in parallel
-  # per-platform jobs (attaching patches to both *-zst and legacy .zip targets via a single
-  # bidiff run + fast reheader). Starts right after each platform's signing job so delta
-  # generation overlaps with Windows packaging/verification. Runs without secrets or id-token;
-  # publish-desktop merges and verifies every patch header against the signed archives.
+  # Builds `update-delta` once in parallel with the app builds, then computes ocpatch-v1 deltas
+  # against the last K=4 published releases for macOS, Windows, and Linux in parallel per-platform
+  # jobs (attaching patches to *-zst on all three platforms, plus legacy .zip targets on macOS and
+  # Windows via a single bidiff run + fast reheader). Starts right after each platform's signing or
+  # build job so delta generation overlaps with verification. Runs without secrets or id-token;
+  # publish-desktop merges and verifies every patch header against the release archives.
 
   build-update-delta:
     needs: [plan]
@@ -2660,12 +2660,68 @@ jobs:
           path: ${{ runner.temp }}/deltas
       - *report-digest
 
+  generate-deltas-linux:
+    needs: [plan, build-update-delta, build-linux]
+    continue-on-error: true
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.channel == 'dev'
+      && needs.plan.result == 'success'
+      && needs.build-update-delta.outputs.digest != ''
+      && needs.build-linux.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 20
+    outputs: *arch-digests
+    env:
+      RELEASE: ${{ needs.plan.outputs.service }}
+      VERSION: ${{ needs.plan.outputs.release-version }}
+      CHANNEL: ${{ needs.plan.outputs.release-channel }}
+    steps:
+      - *checkout-release
+      - uses: ./.github/release/download
+        with:
+          pattern: update-delta-linux-x64
+          digests: update-delta-linux-x64=${{ needs.build-update-delta.outputs.digest }}
+          folder: bin
+      - uses: ./.github/release/download
+        with:
+          pattern: build-opencode-rune-linux-${{ matrix.arch }}
+          digests: build-opencode-rune-linux-${{ matrix.arch }}=${{ needs.build-linux.outputs[format('digest-{0}', matrix.arch)] }}
+          folder: linux
+      - name: Generate and self-verify ocpatch-v1 delta patches
+        env:
+          UPDATE_DELTA_BIN: ${{ runner.temp }}/bin/update-delta-linux-x64/update-delta
+          LINUX_DIR: ${{ runner.temp }}/linux
+          OUT_DIR: ${{ runner.temp }}/deltas
+          DELTA_TARGETS: linux-${{ matrix.arch }}
+          DELTA_ZSTD_LEVEL: "19"
+          DELTA_PARTITIONS: "1"
+          DELTA_JOBS: "4"
+          DELTA_ZSTD_THREADS: "2"
+          DELTA_RAYON_THREADS: "2"
+          DELTA_DEADLINE_SECS: "720"
+        run: |
+          chmod +x "$UPDATE_DELTA_BIN"
+          command -v zstd >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
+          timeout --signal=TERM --kill-after=30 15m bash .github/release/opencode-rune-generate-deltas.sh
+      - id: upload
+        if: ${{ !cancelled() && success() }}
+        uses: ./.github/release/upload
+        with:
+          name: deltas-opencode-rune-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/deltas
+      - *report-digest
+
   # ---- Publish desktop: release environment; OIDC only -----------------------
   # A channel has one current release, and publishing replaces it whole (targets included), so
   # all six builds go out in one request after the package, signing, and engine checks pass.
 
   publish-desktop:
-    needs: [plan, build-linux, sign-macos, verify-macos, verify-windows, sign-windows-setup, verify-engine-published, verify-office-published, generate-deltas-macos, generate-deltas-windows]
+    needs: [plan, build-linux, sign-macos, verify-macos, verify-windows, sign-windows-setup, verify-engine-published, verify-office-published, generate-deltas-macos, generate-deltas-windows, generate-deltas-linux]
     # Explicit results: when an engine is already published, its publish job is skipped, and
     # delta jobs are strictly non-blocking (even on timeout/cancellation) so a delta outage never
     # blocks publishing full archives.
@@ -2743,19 +2799,39 @@ jobs:
           pattern: deltas-opencode-rune-windows-arm64
           digests: deltas-opencode-rune-windows-arm64=${{ needs.generate-deltas-windows.outputs.digest-arm64 }}
           folder: deltas-windows-arm64
+      - id: download-deltas-linux-x64
+        continue-on-error: true
+        if: needs.generate-deltas-linux.outputs.digest-x64 != ''
+        uses: ./.github/release/download
+        with:
+          pattern: deltas-opencode-rune-linux-x64
+          digests: deltas-opencode-rune-linux-x64=${{ needs.generate-deltas-linux.outputs.digest-x64 }}
+          folder: deltas-linux-x64
+      - id: download-deltas-linux-arm64
+        continue-on-error: true
+        if: needs.generate-deltas-linux.outputs.digest-arm64 != ''
+        uses: ./.github/release/download
+        with:
+          pattern: deltas-opencode-rune-linux-arm64
+          digests: deltas-opencode-rune-linux-arm64=${{ needs.generate-deltas-linux.outputs.digest-arm64 }}
+          folder: deltas-linux-arm64
       - id: verify-deltas
-        name: Merge and verify delta headers against signed archives
+        name: Merge and verify delta headers against release archives
         continue-on-error: true
         if: >-
           ${{ steps.download-deltas-macos-arm64.outcome == 'success'
           || steps.download-deltas-macos-x64.outcome == 'success'
           || steps.download-deltas-windows-x64.outcome == 'success'
-          || steps.download-deltas-windows-arm64.outcome == 'success' }}
+          || steps.download-deltas-windows-arm64.outcome == 'success'
+          || steps.download-deltas-linux-x64.outcome == 'success'
+          || steps.download-deltas-linux-arm64.outcome == 'success' }}
         env:
           OK_MACOS_ARM64: ${{ steps.download-deltas-macos-arm64.outcome == 'success' && '1' || '' }}
           OK_MACOS_X64: ${{ steps.download-deltas-macos-x64.outcome == 'success' && '1' || '' }}
           OK_WINDOWS_X64: ${{ steps.download-deltas-windows-x64.outcome == 'success' && '1' || '' }}
           OK_WINDOWS_ARM64: ${{ steps.download-deltas-windows-arm64.outcome == 'success' && '1' || '' }}
+          OK_LINUX_X64: ${{ steps.download-deltas-linux-x64.outcome == 'success' && '1' || '' }}
+          OK_LINUX_ARM64: ${{ steps.download-deltas-linux-arm64.outcome == 'success' && '1' || '' }}
         run: |
           command -v zstd >/dev/null || { echo "::error::zstd is not installed on this runner." >&2; exit 1; }
           merge_args=()
@@ -2763,19 +2839,30 @@ jobs:
           [ "$OK_MACOS_X64" = "1" ] && merge_args+=(--merge-dir "macos-x64=$RUNNER_TEMP/deltas-macos-x64/deltas-opencode-rune-macos-x64")
           [ "$OK_WINDOWS_X64" = "1" ] && merge_args+=(--merge-dir "windows-x64=$RUNNER_TEMP/deltas-windows-x64/deltas-opencode-rune-windows-x64")
           [ "$OK_WINDOWS_ARM64" = "1" ] && merge_args+=(--merge-dir "windows-arm64=$RUNNER_TEMP/deltas-windows-arm64/deltas-opencode-rune-windows-arm64")
+          [ "$OK_LINUX_X64" = "1" ] && merge_args+=(--merge-dir "linux-x64=$RUNNER_TEMP/deltas-linux-x64/deltas-opencode-rune-linux-x64")
+          [ "$OK_LINUX_ARM64" = "1" ] && merge_args+=(--merge-dir "linux-arm64=$RUNNER_TEMP/deltas-linux-arm64/deltas-opencode-rune-linux-arm64")
+          target_args=(
+            --target "macos-x64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.zip"
+            --target "macos-x64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.tar.zst"
+            --target "macos-arm64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.zip"
+            --target "macos-arm64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.tar.zst"
+            --target "windows-x64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.zip"
+            --target "windows-x64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.tar.zst"
+            --target "windows-arm64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.zip"
+            --target "windows-arm64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.tar.zst"
+          )
+          for arch in x64 arm64; do
+            linux_zst="$RUNNER_TEMP/linux/build-opencode-rune-linux-$arch/OpenCode-Rune-$VERSION-linux-$arch.tar.zst"
+            if [ -f "$linux_zst" ]; then
+              target_args+=(--target "linux-$arch-zst=$linux_zst")
+            fi
+          done
           rm -rf "$RUNNER_TEMP/deltas-merged"
           python3 .github/release/opencode-rune-verify-deltas.py \
             "${merge_args[@]}" \
             --patches-manifest "$RUNNER_TEMP/deltas-merged/patches-manifest.json" \
             --patches-dir "$RUNNER_TEMP/deltas-merged" \
-            --target "macos-x64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.zip" \
-            --target "macos-x64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.tar.zst" \
-            --target "macos-arm64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.zip" \
-            --target "macos-arm64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.tar.zst" \
-            --target "windows-x64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.zip" \
-            --target "windows-x64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.tar.zst" \
-            --target "windows-arm64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.zip" \
-            --target "windows-arm64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.tar.zst"
+            "${target_args[@]}"
       - name: Publish OpenCode (Rune) desktop release
         env:
           # Opt-in repo variable gate: flip RELEASE_PUBLISH_PATCHES=true to attach verified patches[].
@@ -2791,6 +2878,9 @@ jobs:
             for ext in AppImage deb rpm; do
               targets+=(--target "linux-$arch-${ext,,}=$linux.$ext")
             done
+            if [ -f "$linux.tar.zst" ]; then
+              targets+=(--target "linux-$arch-zst=$linux.tar.zst")
+            fi
           done
           patch_args=()
           if [ "$PUBLISH_PATCHES" = "1" ] && [ -s "$RUNNER_TEMP/deltas-merged/patches-manifest.json" ] && [ "$(jq '[.[] | length] | add // 0' "$RUNNER_TEMP/deltas-merged/patches-manifest.json")" -gt 0 ]; then

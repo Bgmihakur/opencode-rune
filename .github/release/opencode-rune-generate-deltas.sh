@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Generates signed-to-signed binary delta patches (ocpatch-v1) from up to the last K=4 distinct
-# published releases to the newly signed desktop bundles for macOS (arm64, x64) and Windows
+# Generates binary delta patches (ocpatch-v1) from up to the last K=4 distinct published releases
+# to the newly built desktop bundles for macOS (arm64, x64), Windows (x64, arm64), and Linux
 # (x64, arm64).
 #
 # Runs bidiff + Zstd ONCE per (platform, prior release) pair (processing prior releases in
-# parallel waves), self-verifies the reconstructed tree byte-for-byte, and attaches ocpatch-v1
-# entries to BOTH the primary `<target>-zst` (`.tar.zst`) target and the legacy `<target>`
-# (`.zip`) target via fast `update-delta reheader` (rewriting only the JSON header without
-# recompressing).
+# parallel waves), self-verifies the reconstructed tree byte-for-byte (including Unix executable
+# bits), and attaches ocpatch-v1 entries to the primary `<target>-zst` (`.tar.zst`) target (and
+# on macOS/Windows also to the legacy `<target>` `.zip` target via fast `update-delta reheader`,
+# rewriting only the JSON header without recompressing).
 #
 # Runs in an unprivileged job (no release environment, secrets, or id-token). Individual history
 # fetch or diff failures are logged and skipped so transient history issues never block a release.
 set -euo pipefail
+umask 0022
 
 : "${RELEASE:?RELEASE base URL required}"
 : "${CHANNEL:?CHANNEL required}"
@@ -21,7 +22,7 @@ set -euo pipefail
 
 RELEASE=${RELEASE%/}
 ORIGIN=${RELEASE%/release}
-TARGETS=${DELTA_TARGETS:-"macos-arm64 macos-x64 windows-x64 windows-arm64"}
+TARGETS=${DELTA_TARGETS:-"macos-arm64 macos-x64 windows-x64 windows-arm64 linux-x64 linux-arm64"}
 HISTORY_COUNT=${DELTA_HISTORY_COUNT:-4}
 MAX_SCAN=${DELTA_MAX_SCAN:-32}
 MAX_PERCENT=${DELTA_MAX_PERCENT:-75}
@@ -57,6 +58,7 @@ fi
 
 need_macos=0
 need_windows=0
+need_linux=0
 seen_targets=" "
 read -r -a target_list <<< "$TARGETS"
 if [ "${#target_list[@]}" -eq 0 ]; then
@@ -71,6 +73,7 @@ for t in "${target_list[@]}"; do
   case "$t" in
     macos-arm64|macos-x64) need_macos=1 ;;
     windows-x64|windows-arm64) need_windows=1 ;;
+    linux-x64|linux-arm64) need_linux=1 ;;
     *) log "unsupported target '$t' in DELTA_TARGETS"; exit 1 ;;
   esac
 done
@@ -79,6 +82,9 @@ if [ "$need_macos" = 1 ]; then
 fi
 if [ "$need_windows" = 1 ]; then
   : "${WINDOWS_DIR:?path to downloaded signed windows artifacts required}"
+fi
+if [ "$need_linux" = 1 ]; then
+  : "${LINUX_DIR:?path to downloaded linux artifacts required}"
 fi
 
 if command -v sha256sum > /dev/null; then
@@ -234,6 +240,29 @@ unpack_bundle_root() {
       fi
       printf '%s\n' "$dest"
       ;;
+    linux-*)
+      local found_bin=0 entry
+      for entry in "$dest"/bin/*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        if [ -L "$entry" ] || [ ! -f "$entry" ] || [ ! -x "$entry" ]; then
+          log "$base_target: unpacked archive $archive_path has non-executable or non-regular $entry"
+          return 1
+        fi
+        found_bin=1
+      done
+      if [ "$found_bin" -eq 0 ]; then
+        log "$base_target: unpacked archive $archive_path lacks executable under bin/"
+        return 1
+      fi
+      for entry in "$dest"/share/*/opencode-cli; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        if [ -L "$entry" ] || [ ! -f "$entry" ] || [ ! -x "$entry" ]; then
+          log "$base_target: unpacked archive $archive_path has non-executable or non-regular $entry"
+          return 1
+        fi
+      done
+      printf '%s\n' "$dest"
+      ;;
     *)
       return 1
       ;;
@@ -266,8 +295,8 @@ def snapshot(root):
                 with open(full, "rb") as f:
                     for chunk in iter(lambda: f.read(65536), b""):
                         h.update(chunk)
-                exec_bit = bool(st.st_mode & 0o111)
-                out[rel] = ("file", st.st_size, h.hexdigest(), exec_bit)
+                exec_bits = st.st_mode & 0o111
+                out[rel] = ("file", st.st_size, h.hexdigest(), exec_bits)
     return out
 
 exp = snapshot(sys.argv[1])
@@ -461,11 +490,18 @@ for base_target in "${target_list[@]}"; do
         stem="$WINDOWS_DIR/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-$arch"
       fi
       ;;
+    linux-*)
+      arch=${base_target#linux-}
+      stem="$LINUX_DIR/build-opencode-rune-linux-$arch/OpenCode-Rune-$VERSION-linux-$arch"
+      ;;
   esac
-  new_zip="$stem.zip"
   new_zst="$stem.tar.zst"
-  if [ ! -f "$new_zst" ] && [ ! -f "$new_zip" ]; then
-    log "$base_target: missing signed archives ($new_zst / $new_zip); skipping"
+  new_zip=""
+  if [[ "$base_target" != linux-* ]]; then
+    new_zip="$stem.zip"
+  fi
+  if [ ! -f "$new_zst" ] && { [ -z "$new_zip" ] || [ ! -f "$new_zip" ]; }; then
+    log "$base_target: missing release archives ($new_zst${new_zip:+ / $new_zip}); skipping"
     continue
   fi
 
@@ -481,7 +517,7 @@ for base_target in "${target_list[@]}"; do
   has_new_zip=0
   new_zip_sha=""
   new_zip_size=0
-  if [ -f "$new_zip" ]; then
+  if [ -n "$new_zip" ] && [ -f "$new_zip" ]; then
     if [[ "$base_target" == macos-* ]] && zip_has_appledouble "$new_zip" "$work/new-$base_target.ziplist"; then
       log "$base_target: $new_zip contains __MACOSX AppleDouble entries; skipping zip-target patches"
     else
@@ -507,7 +543,10 @@ for base_target in "${target_list[@]}"; do
     hv=$(jq -r '.release.version // empty' "$hist" 2>/dev/null) || continue
     [[ "$hv" =~ $SEMVER_RE ]] && [ "${#hv}" -le 128 ] || continue
     hz=$(jq -r --arg t "$zst_target" '.release.targets[$t].sha256 // empty' "$hist" 2>/dev/null) || hz=""
-    hp=$(jq -r --arg t "$base_target" '.release.targets[$t].sha256 // empty' "$hist" 2>/dev/null) || hp=""
+    hp=""
+    if [[ "$base_target" != linux-* ]]; then
+      hp=$(jq -r --arg t "$base_target" '.release.targets[$t].sha256 // empty' "$hist" 2>/dev/null) || hp=""
+    fi
     if [[ "$hz" =~ ^[0-9a-f]{64}$ ]]; then
       if [ -n "${ver_zst_sha[$hv]:-}" ] && [ "${ver_zst_sha[$hv]}" != "$hz" ]; then
         ambiguous_ver["$hv"]=1
@@ -561,8 +600,12 @@ for base_target in "${target_list[@]}"; do
 
       old_zst_sha=$(jq -r --arg t "$zst_target" '.release.targets[$t].sha256 // empty' "$hist" 2>/dev/null) || old_zst_sha=""
       old_zst_url=$(jq -r --arg t "$zst_target" '.release.targets[$t].url // empty' "$hist" 2>/dev/null) || old_zst_url=""
-      old_zip_sha=$(jq -r --arg t "$base_target" '.release.targets[$t].sha256 // empty' "$hist" 2>/dev/null) || old_zip_sha=""
-      old_zip_url=$(jq -r --arg t "$base_target" '.release.targets[$t].url // empty' "$hist" 2>/dev/null) || old_zip_url=""
+      old_zip_sha=""
+      old_zip_url=""
+      if [[ "$base_target" != linux-* ]]; then
+        old_zip_sha=$(jq -r --arg t "$base_target" '.release.targets[$t].sha256 // empty' "$hist" 2>/dev/null) || old_zip_sha=""
+        old_zip_url=$(jq -r --arg t "$base_target" '.release.targets[$t].url // empty' "$hist" 2>/dev/null) || old_zip_url=""
+      fi
       [[ "$old_zst_sha" =~ ^[0-9a-f]{64}$ ]] || { old_zst_sha=""; old_zst_url=""; }
       [[ "$old_zip_sha" =~ ^[0-9a-f]{64}$ ]] || { old_zip_sha=""; old_zip_url=""; }
 

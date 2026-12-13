@@ -3,9 +3,10 @@
 
 Reads patches-manifest.json and each .ocpatch binary header from the unprivileged
 generate-deltas artifact, and proves that every entry's path, size, SHA-256,
-directory set, macOS executable bit, and symlink target matches the corresponding
-signed release archive (.tar.zst or .zip) 1-to-1, and that to_sha256 equals the
-signed archive's SHA-256.
+directory set, Unix executable permission bits (including explicit 0o111 checks on
+Linux bin/* and share/*/opencode-cli), and symlink target matches the corresponding
+release archive (.tar.zst or .zip) 1-to-1, and that to_sha256 equals the archive's
+SHA-256.
 """
 
 from __future__ import annotations
@@ -28,14 +29,31 @@ FORMAT_NAME = "ocpatch-v1"
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_PATCHES_PER_TARGET = 16
 ALLOWED_ENTRY_KEYS = frozenset({"from_sha256", "from_version", "format", "file", "size", "sha256"})
-PLATFORM_RE = re.compile(r"^(macos-(arm64|x64)|windows-(x64|arm64))\Z")
+PLATFORM_RE = re.compile(r"^(macos-(arm64|x64)|windows-(x64|arm64)|linux-(x64|arm64))\Z")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 SEMVER_RE = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(((0|[1-9][0-9]*)|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.((0|[1-9][0-9]*)|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?\Z"
 )
 PATCH_NAME_RE = re.compile(
-    r"^OpenCode-Rune-[0-9A-Za-z.+-]+-(macos-(arm64|x64)|windows-(x64|arm64))(-zst)?\.ocpatch\Z"
+    r"^OpenCode-Rune-[0-9A-Za-z.+-]+-((macos-(arm64|x64)|windows-(x64|arm64))(-zst)?|linux-(x64|arm64)-zst)\.ocpatch\Z"
 )
+
+
+def is_linux_executable_path(rel: str) -> bool:
+    parts = rel.split("/")
+    if len(parts) == 2 and parts[0] == "bin" and parts[1]:
+        return True
+    if len(parts) == 3 and parts[0] == "share" and parts[1] and parts[2] == "opencode-cli":
+        return True
+    return False
+
+
+def exec_mask_for_target(target: str, mode: int) -> int:
+    if target.startswith("linux-"):
+        return mode & 0o111
+    if target.startswith("macos-"):
+        return 1 if (mode & 0o111) else 0
+    return 0
 
 
 def fail(msg: str) -> None:
@@ -65,12 +83,11 @@ def record_ancestors(rel: str, signed_dirs: set[str]) -> None:
 
 def inspect_signed_zip(
     target: str, zip_path: str
-) -> tuple[str, dict[str, tuple[str, int, str, bool]], set[str]]:
+) -> tuple[str, dict[str, tuple[str, int, str, int]], set[str]]:
     _, zip_sha = sha256_file(zip_path)
-    tree: dict[str, tuple[str, int, str, bool]] = {}
+    tree: dict[str, tuple[str, int, str, int]] = {}
     app_prefix: str | None = None
     signed_dirs: set[str] = set()
-    check_exec = target.startswith("macos-")
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         infos = zf.infolist()
@@ -112,7 +129,7 @@ def inspect_signed_zip(
                     link_target = target_bytes.decode("utf-8")
                 except UnicodeDecodeError:
                     fail(f"{target}: non-UTF-8 symlink target for {rel}")
-                tree[rel] = ("symlink", 0, link_target, False)
+                tree[rel] = ("symlink", 0, link_target, 0)
             else:
                 h = hashlib.sha256()
                 size = 0
@@ -123,19 +140,19 @@ def inspect_signed_zip(
                             break
                         h.update(chunk)
                         size += len(chunk)
-                is_exec = bool(raw_mode & 0o111) if check_exec else False
-                tree[rel] = ("file", size, h.hexdigest(), is_exec)
+                tree[rel] = ("file", size, h.hexdigest(), exec_mask_for_target(target, raw_mode))
 
     return zip_sha, tree, signed_dirs
 
 
 def inspect_signed_tar_zst(
     target: str, tar_zst_path: str
-) -> tuple[str, dict[str, tuple[str, int, str, bool]], set[str]]:
+) -> tuple[str, dict[str, tuple[str, int, str, int]], set[str]]:
     _, archive_sha = sha256_file(tar_zst_path)
-    tree: dict[str, tuple[str, int, str, bool]] = {}
+    tree: dict[str, tuple[str, int, str, int]] = {}
     signed_dirs: set[str] = set()
-    check_exec = target.startswith("macos-")
+    is_linux = target.startswith("linux-")
+    linux_bin_count = 0
     app_prefix: str | None = None
 
     proc = subprocess.Popen(
@@ -170,12 +187,24 @@ def inspect_signed_tar_zst(
                 if not rel:
                     continue
                 if member.isdir():
+                    if is_linux and is_linux_executable_path(rel):
+                        fail(f"{target}: {rel} in {tar_zst_path} must be a regular executable file, not a directory")
                     signed_dirs.add(rel)
                     record_ancestors(rel, signed_dirs)
                 elif member.issym():
+                    if is_linux and is_linux_executable_path(rel):
+                        fail(f"{target}: {rel} in {tar_zst_path} must be a regular executable file, not a symlink")
                     record_ancestors(rel, signed_dirs)
-                    tree[rel] = ("symlink", 0, member.linkname, False)
+                    tree[rel] = ("symlink", 0, member.linkname, 0)
                 elif member.isfile():
+                    if is_linux and is_linux_executable_path(rel):
+                        if (member.mode & 0o111) != 0o111:
+                            fail(
+                                f"{target}: {rel} in {tar_zst_path} lacks 0o111 executable bits "
+                                f"(mode={oct(member.mode)})"
+                            )
+                        if rel.startswith("bin/"):
+                            linux_bin_count += 1
                     record_ancestors(rel, signed_dirs)
                     extracted = tf.extractfile(member)
                     if extracted is None:
@@ -188,8 +217,7 @@ def inspect_signed_tar_zst(
                             break
                         h.update(chunk)
                         size += len(chunk)
-                    is_exec = bool(member.mode & 0o111) if check_exec else False
-                    tree[rel] = ("file", size, h.hexdigest(), is_exec)
+                    tree[rel] = ("file", size, h.hexdigest(), exec_mask_for_target(target, member.mode))
                 else:
                     fail(f"{target}: disallowed tar entry type for {rel} in {tar_zst_path}")
         # Drain trailing tar EOF record padding so zstd -dc exits 0 instead of SIGPIPE.
@@ -209,16 +237,20 @@ def inspect_signed_tar_zst(
 
     if target.startswith("macos-") and app_prefix is None:
         fail(f"{target}: no .app bundle found in {tar_zst_path}")
+    if is_linux and linux_bin_count == 0:
+        fail(f"{target}: no bin/* executable found in {tar_zst_path}")
 
     return archive_sha, tree, signed_dirs
 
 
 def inspect_signed_archive(
     target: str, archive_path: str
-) -> tuple[str, dict[str, tuple[str, int, str, bool]], set[str]]:
+) -> tuple[str, dict[str, tuple[str, int, str, int]], set[str]]:
     if archive_path.endswith(".tar.zst"):
         return inspect_signed_tar_zst(target, archive_path)
     if archive_path.endswith(".zip"):
+        if target.startswith("linux-"):
+            fail(f"{target}: Linux targets must use .tar.zst archives, got {archive_path}")
         return inspect_signed_zip(target, archive_path)
     fail(f"{target}: unsupported signed archive format {archive_path}")
 
@@ -251,7 +283,7 @@ def verify_patch_against_tree(
     patch_path: str,
     entry: dict,
     expected_to_sha: str,
-    signed_tree: dict[str, tuple[str, int, str, bool]],
+    signed_tree: dict[str, tuple[str, int, str, int]],
     signed_dirs: set[str],
 ) -> None:
     header = read_ocpatch_header(patch_path)
@@ -280,8 +312,9 @@ def verify_patch_against_tree(
     if not isinstance(entries, list):
         fail(f"{target}: {patch_path}: header missing entries array")
 
-    check_exec = target.startswith("macos-")
-    header_tree: dict[str, tuple[str, int, str, bool]] = {}
+    is_linux = target.startswith("linux-")
+    linux_bin_count = 0
+    header_tree: dict[str, tuple[str, int, str, int]] = {}
     for item in entries:
         if not isinstance(item, dict):
             fail(f"{target}: {patch_path}: non-object entry")
@@ -301,15 +334,29 @@ def verify_patch_against_tree(
             mode = item.get("mode", 0o644)
             if isinstance(mode, bool) or not isinstance(mode, int) or mode < 0:
                 fail(f"{target}: {patch_path}: invalid mode for {path}")
-            is_exec = bool(mode & 0o111) if check_exec else False
-            header_tree[path] = ("file", size, sha, is_exec)
+            if is_linux and is_linux_executable_path(path):
+                if "mode" not in item:
+                    fail(f"{target}: {patch_path}: {path} is missing explicit mode in patch header")
+                if (mode & 0o111) != 0o111:
+                    fail(
+                        f"{target}: {patch_path}: {path} lacks 0o111 executable bits in patch header "
+                        f"(mode={oct(mode)})"
+                    )
+                if path.startswith("bin/"):
+                    linux_bin_count += 1
+            header_tree[path] = ("file", size, sha, exec_mask_for_target(target, mode))
         elif op == "symlink":
+            if is_linux and is_linux_executable_path(path):
+                fail(f"{target}: {patch_path}: {path} must be a regular executable file, not a symlink")
             link_target = item.get("target")
             if not isinstance(link_target, str) or not link_target:
                 fail(f"{target}: {patch_path}: invalid symlink target for {path}")
-            header_tree[path] = ("symlink", 0, link_target, False)
+            header_tree[path] = ("symlink", 0, link_target, 0)
         else:
             fail(f"{target}: {patch_path}: unknown op {op!r}")
+
+    if is_linux and linux_bin_count == 0:
+        fail(f"{target}: {patch_path}: patch header contains no bin/* executable")
 
     if header_tree != signed_tree:
         missing = sorted(set(signed_tree) - set(header_tree))
@@ -378,7 +425,7 @@ def merge_delta_dirs(
         if plat in seen_platforms:
             fail(f"duplicate platform {plat!r} in --merge-dir arguments")
         seen_platforms.add(plat)
-        allowed_targets = {plat, f"{plat}-zst"}
+        allowed_targets = {f"{plat}-zst"} if plat.startswith("linux-") else {plat, f"{plat}-zst"}
 
         if os.path.islink(src_dir) or not os.path.isdir(src_dir):
             fail(f"merge source dir missing or not a real directory: {src_dir}")
