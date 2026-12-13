@@ -115,7 +115,7 @@ impl CommandFold {
         Self { dx, dy, width: slot.map(|(_, w)| w), motion, display }
     }
 
-    fn words<S: TimelineHost>(self, p: &Pal, cmd: &str) -> El {
+    fn words<S: TimelineHost>(self, p: &Pal, id: &str, cmd: &str) -> El {
         let wrapped = || {
             if exceeds_inline_console(cmd) {
                 log::visible::<S>(p, cmd, TOOL_CODE, p.text, false, TOOL_CODE.line_px())
@@ -123,7 +123,14 @@ impl CommandFold {
                 text(cmd.to_owned()).font(TOOL_CODE).color(p.text).wrap_anywhere()
             }
         };
-        let mut area = col().key("command-area").w_full();
+        // The section owns the wrapping width. A tag or action narrows only the
+        // trigger's clip; the same first line stays under it, including hard breaks.
+        let area_key = format!("command-area-{id}");
+        let mut ink = wrapped().key("ink").w_full().shrink_by(0.0).transition(rune::Transition::none());
+        if !self.display.open() && let Some(w) = rune::memo::layout_with(&area_key, |r| r[2]) {
+            ink = ink.w(w);
+        }
+        let mut area = col().key(area_key).w_full();
         // Reflow the clip, not the text. Its first baseline stays put as the lower
         // lines are exposed. The height probe keeps the result still on the way back.
         let mut clip = col().key("command-clip").clip_soft(0.0).reflow_motion(self.motion);
@@ -141,13 +148,7 @@ impl CommandFold {
         } else {
             clip = clip.w_full();
         }
-        let ink = if self.display.mounted() {
-            wrapped()
-        } else {
-            text(one_line(cmd)).font(TOOL_CODE).color(p.text).truncate_fade()
-        };
-        let ink = readable(p, ink.key("ink").w_full().shrink_by(0.0).transition(rune::Transition::none()));
-        area.child(self.shift(clip, self.dx, self.dy).child(ink))
+        area.child(self.shift(clip, self.dx, self.dy).child(readable(p, ink)))
     }
 
     fn shift(self, node: El, dx: f32, dy: f32) -> El {
@@ -497,7 +498,7 @@ pub fn console<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, command
     let mut stack = col().key("bash-body").w_full();
     let fold = command.map(|(_, d)| CommandFold::new(s, id, d));
     if let (Some((cmd, _)), Some(f)) = (command, fold) {
-        let words = f.words::<S>(p, cmd);
+        let words = f.words::<S>(p, id, cmd);
         let section = if f.display.mounted() {
             let (sess, cid) = (session.to_owned(), id.to_owned());
             let copy = move |s: &mut S| with_call(s, &sess, &cid, |c| c.summary().command().unwrap_or("").to_owned());
