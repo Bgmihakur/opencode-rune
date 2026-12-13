@@ -222,11 +222,17 @@ fn console_shell(p: &Pal, mut stack: El, fold: Option<CommandFold>) -> El {
     // no scroll bar (`message-part.css:727-730,815-824`, `tool-renderer.tsx:1988`, `opencode#65785`):
     // click-focusable for keyboard scrolling (`tab_index(-1)`), not a Tab stop, and draws no ring.
     let mut viewport = col().key("scroll").w_full().max_h(MAX_H).shrink().min_h(0.0);
+    let mut shell = col().key("console").dir(rune::Direction::Ltr).w_full();
     if let Some(f) = fold {
-        viewport = f.shift(viewport, 0.0, f.dy);
+        // Fold the viewport and its border to the padded first line while the
+        // output is still mounted. Releasing it at rest must change neither height.
+        if !f.display.open() {
+            viewport = viewport.h(TOOL_CODE.line_px() + 2.0 * PAD_Y);
+        }
+        viewport = f.shift(viewport.reflow_motion(f.motion), 0.0, f.dy);
+        shell = shell.reflow_motion(f.motion);
         stack = f.shift(stack, 0.0, -f.dy);
     }
-    let shell = col().key("console").dir(rune::Direction::Ltr).w_full();
     if fold.is_some_and(|f| !f.display.mounted()) {
         return shell.padding(ring).inert().child(viewport.child(stack));
     }
