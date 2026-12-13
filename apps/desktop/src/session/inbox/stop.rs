@@ -164,7 +164,7 @@ impl Stops {
         self.step(sid, Event::Forgotten);
     }
 
-    /// One active-window deadline, even when several sessions are stopping.
+    /// Seconds left until this server's earliest unconfirmed Stop.
     pub(crate) fn next_timeout(&self, now_ms: i64) -> Option<f64> {
         self.by.values().filter_map(|stop| match *stop {
             Stop::Asked { at, .. } => Some(at),

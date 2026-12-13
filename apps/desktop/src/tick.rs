@@ -229,6 +229,16 @@ pub(crate) fn should_poll_bg_servers(
     step_bg_cadence(ensure_tick_frame(s), event, tx)
 }
 
+/// ReadyNow masked future deadlines even on halves that didn't drain.
+/// Read all parked stops after restoring the active server: a successful
+/// interrupt reply can leave us waiting for an execution end that never comes.
+pub(crate) fn rearm_parked_stops(s: &App, tx: &mut Tx) {
+    if let Some(wait) = s.checkout.parked_stop_timeout(*s.now_ms) {
+        let event = BgServerEvent::AfterDrain { due: tx.clock() + wait };
+        step_bg_cadence(s.kernel.slots.untracked(&TICK_FRAME), event, tx);
+    }
+}
+
 pub(crate) fn cancel_bg_servers_wake(s: &mut App, tx: &mut Tx) {
     if let Some(tf) = s.kernel.slots.try_untracked(&TICK_FRAME) {
         step_bg_cadence(tf, BgServerEvent::Empty, tx);
@@ -571,7 +581,7 @@ pub(crate) fn poll_stream(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // playback thread's wake arrives, which may be a frame later), as a timer asks.
     if let Some(&(at, _, _)) = s.fixture_run.playback.front() { tx.wake_at(at); }
     changed |= stop::poll(s);
-    // Parked servers report their own deadlines through parked_readiness.
+    // Parked servers use parked_readiness and rearm_parked_stops after a drain.
     // Only the active server owns this key. Release it on confirmation,
     // failure or resume instead of waking once more five seconds after Esc.
     const STOP_WAKE_KEY: rune::WakeKey = rune::WakeKey::new(0x5354_4f50_504f_4c4c);
