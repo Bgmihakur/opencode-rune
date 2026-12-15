@@ -1,10 +1,10 @@
-//! Athelia's new-session homepage presentation.
+//! Athelia's new-session homepage presentation (ATH-ELIA-DESIGN-01).
 //!
 //! This is the product-level landing surface shown on `Route::Draft`: a restrained typographic
 //! identity, the real composer with compact project/workspace context, an execution-strategy
 //! control backed by real model reasoning variants, contextual starters that prefill the
-//! composer, and the most recent sessions for resuming work. The surrounding OpenCode engine,
-//! session timeline, pickers and composer behaviour stay intact.
+//! composer, and up to three genuine recent sessions for resuming work. The surrounding OpenCode
+//! engine, session timeline, pickers and composer behaviour stay intact.
 
 use super::*;
 use crate::pickers::menu::{CloseReason, EntryFocus, Gesture};
@@ -14,16 +14,19 @@ use opencode_i18n::t;
 /// Width shared by the composer, context row, starters and recent-session list.
 pub(super) const CONTENT_W: f32 = 860.0;
 
-const BRAND: rune::TextStyle = rune::TextStyle::new(11.0, 620.0).lh(16.0).tracking(0.36);
-const HEADLINE: rune::TextStyle = rune::TextStyle::new(44.0, 600.0).lh(52.0).tracking(-1.6);
-const HEADLINE_NARROW: rune::TextStyle = rune::TextStyle::new(32.0, 600.0).lh(38.0).tracking(-1.1);
-const SUBLINE: rune::TextStyle = rune::TextStyle::new(16.0, 440.0).lh(24.0).tracking(-0.1);
-const SECTION: rune::TextStyle = rune::TextStyle::new(12.0, 600.0).lh(16.0).tracking(0.06);
-const CARD_TITLE: rune::TextStyle = rune::TextStyle::new(14.0, 560.0).lh(18.0).tracking(-0.08);
-const CARD_DESC: rune::TextStyle = rune::TextStyle::new(12.0, 440.0).lh(17.0).tracking(-0.02);
+const BRAND: rune::TextStyle = rune::TextStyle::new(11.0, 560.0).lh(16.0).tracking(0.36);
+const HEADLINE: rune::TextStyle = rune::TextStyle::new(36.0, 500.0).lh(44.0).tracking(-0.8);
+const HEADLINE_NARROW: rune::TextStyle = rune::TextStyle::new(28.0, 500.0).lh(34.0).tracking(-0.5);
+const SUBLINE: rune::TextStyle = rune::TextStyle::new(15.0, 440.0).lh(22.0).tracking(-0.05);
+const SECTION: rune::TextStyle = rune::TextStyle::new(11.0, 560.0).lh(16.0).tracking(0.08);
+const CARD_TITLE: rune::TextStyle = rune::TextStyle::new(13.5, 530.0).lh(18.0).tracking(-0.05);
+const CARD_DESC: rune::TextStyle = rune::TextStyle::new(12.0, 440.0).lh(16.0).tracking(-0.01);
 const SMALL: rune::TextStyle = rune::TextStyle::new(12.0, 440.0).lh(16.0);
-const SMALL_MED: rune::TextStyle = rune::TextStyle::new(12.0, 540.0).lh(16.0);
+const SMALL_MED: rune::TextStyle = rune::TextStyle::new(12.0, 530.0).lh(16.0);
 const STRATEGY: rune::TextStyle = rune::TextStyle::new(12.0, 520.0).lh(16.0).tracking(-0.02);
+
+const FAST_VARIANTS: [&str; 3] = ["minimal", "low", "fast"];
+const DEEP_VARIANTS: [&str; 4] = ["high", "xhigh", "max", "deep"];
 
 /// The typographic hero: small tracked wordmark, a single clear question and its promise.
 pub(super) fn hero(width: f32, p: &Pal) -> El {
@@ -33,7 +36,7 @@ pub(super) fn hero(width: f32, p: &Pal) -> El {
         .key("athelia-hero")
         .w_full()
         .items_center()
-        .gap(8.0)
+        .gap(6.0)
         .child(
             row()
                 .key("athelia-brand")
@@ -64,23 +67,16 @@ pub(super) fn hero(width: f32, p: &Pal) -> El {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Strategy {
     Fast,
-    Adaptive,
+    Default,
     Deep,
     Custom,
 }
 
 impl Strategy {
-    const ALL: [Strategy; 4] = [
-        Strategy::Fast,
-        Strategy::Adaptive,
-        Strategy::Deep,
-        Strategy::Custom,
-    ];
-
     fn key(self) -> &'static str {
         match self {
             Strategy::Fast => "fast",
-            Strategy::Adaptive => "adaptive",
+            Strategy::Default => "default",
             Strategy::Deep => "deep",
             Strategy::Custom => "custom",
         }
@@ -89,7 +85,7 @@ impl Strategy {
     fn label(self) -> String {
         match self {
             Strategy::Fast => t!("rune.athelia.strategy.fast").to_owned(),
-            Strategy::Adaptive => t!("rune.athelia.strategy.adaptive").to_owned(),
+            Strategy::Default => t!("rune.athelia.strategy.default").to_owned(),
             Strategy::Deep => t!("rune.athelia.strategy.deep").to_owned(),
             Strategy::Custom => t!("rune.athelia.strategy.custom").to_owned(),
         }
@@ -98,27 +94,28 @@ impl Strategy {
     fn description(self) -> String {
         match self {
             Strategy::Fast => t!("rune.athelia.strategy.fast.desc").to_owned(),
-            Strategy::Adaptive => t!("rune.athelia.strategy.adaptive.desc").to_owned(),
+            Strategy::Default => t!("rune.athelia.strategy.default.desc").to_owned(),
             Strategy::Deep => t!("rune.athelia.strategy.deep.desc").to_owned(),
             Strategy::Custom => t!("rune.athelia.strategy.custom.desc").to_owned(),
         }
     }
 }
 
-/// Maps the real selected reasoning variant to a product-level strategy. No routing is
-/// pretended: Adaptive is the model's default/inherited effort, Fast the lowest named effort,
-/// Deep the highest, and anything else (or an open effort menu) is Custom.
+/// Maps the real selected reasoning variant to a product-level label. No routing is pretended:
+/// Default is the provider's inherited setting, Fast the lowest supported effort, Deep the
+/// highest, and anything else (or an open effort menu) is Custom. "Adaptive" is reserved for
+/// when IEF genuinely makes adaptive decisions.
 fn current_strategy(s: &App) -> Strategy {
     if !s.has_effort() {
-        return Strategy::Adaptive;
+        return Strategy::Default;
     }
     if s.pickers().open() == Some(Kind::Effort) {
         return Strategy::Custom;
     }
     match s.selection().model.variant.as_str() {
-        "" | "default" | "medium" => Strategy::Adaptive,
-        "minimal" | "low" => Strategy::Fast,
-        "high" | "xhigh" | "max" => Strategy::Deep,
+        "" | "default" => Strategy::Default,
+        variant if FAST_VARIANTS.contains(&variant) => Strategy::Fast,
+        variant if DEEP_VARIANTS.contains(&variant) => Strategy::Deep,
         _ => Strategy::Custom,
     }
 }
@@ -135,6 +132,10 @@ fn variants_of(s: &App) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn has_any(variants: &[String], names: &[&str]) -> bool {
+    names.iter().any(|name| variants.iter().any(|v| v == *name))
+}
+
 fn target_variant(s: &App, strategy: Strategy) -> Option<String> {
     let variants = variants_of(s);
     let pick = |names: &[&str]| {
@@ -144,9 +145,9 @@ fn target_variant(s: &App, strategy: Strategy) -> Option<String> {
             .map(|name| (*name).to_owned())
     };
     match strategy {
-        Strategy::Fast => pick(&["minimal", "low", "fast"]),
-        Strategy::Adaptive => Some("default".to_owned()),
-        Strategy::Deep => pick(&["high", "xhigh", "max", "deep"]),
+        Strategy::Fast => pick(&FAST_VARIANTS),
+        Strategy::Default => Some("default".to_owned()),
+        Strategy::Deep => pick(&DEEP_VARIANTS),
         Strategy::Custom => None,
     }
 }
@@ -166,7 +167,7 @@ fn apply_strategy(s: &mut App, strategy: Strategy, tx: &mut Tx) {
     }
 }
 
-fn strategy_button(s: &App, p: &Pal, strategy: Strategy, active: bool, enabled: bool) -> El {
+fn strategy_button(p: &Pal, strategy: Strategy, active: bool) -> El {
     let label = strategy.label();
     let description = strategy.description();
     let mut button = row()
@@ -174,8 +175,8 @@ fn strategy_button(s: &App, p: &Pal, strategy: Strategy, active: bool, enabled: 
         .role("button")
         .label(label.clone())
         .focusable(true)
-        .h(30.0)
-        .px(12.0)
+        .h(28.0)
+        .px(11.0)
         .gap(6.0)
         .center_y()
         .radius(8.0)
@@ -197,33 +198,36 @@ fn strategy_button(s: &App, p: &Pal, strategy: Strategy, active: bool, enabled: 
             .hover(p.layer1)
             .press(p.pressed);
     }
-    if enabled {
-        button.on_press(move |s: &mut App, tx: &mut Tx| apply_strategy(s, strategy, tx))
-    } else {
-        button.disabled(true).opacity(0.62)
-    }
+    button.on_press(move |s: &mut App, tx: &mut Tx| apply_strategy(s, strategy, tx))
 }
 
-/// The execution-strategy control under the composer. When the selected model has no effort
-/// variants it truthfully shows a static Adaptive chip instead of offering non-functional
-/// options.
+/// The execution-strategy control under the composer. Only strategies supported by the selected
+/// model's real variants are shown; a model with no effort variants truthfully shows a static
+/// Default chip instead of offering non-functional options.
 pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
     let has_effort = s.has_effort();
     let current = current_strategy(s);
-    let mut segments = row()
-        .key("athelia-strategy-segments")
-        .center_y()
-        .gap(4.0);
+    let mut segments = row().key("athelia-strategy-segments").center_y().gap(4.0);
     if has_effort {
-        for value in Strategy::ALL {
-            segments = segments.child(strategy_button(s, p, value, value == current, true));
+        let variants = variants_of(s);
+        let mut supported = Vec::with_capacity(4);
+        if has_any(&variants, &FAST_VARIANTS) {
+            supported.push(Strategy::Fast);
+        }
+        supported.push(Strategy::Default);
+        if has_any(&variants, &DEEP_VARIANTS) {
+            supported.push(Strategy::Deep);
+        }
+        supported.push(Strategy::Custom);
+        for value in supported {
+            segments = segments.child(strategy_button(p, value, value == current));
         }
     } else {
         segments = segments.child(
             row()
-                .key("athelia-strategy-model-decided")
-                .h(30.0)
-                .px(12.0)
+                .key("athelia-strategy-default")
+                .h(28.0)
+                .px(11.0)
                 .gap(6.0)
                 .center_y()
                 .radius(8.0)
@@ -231,7 +235,7 @@ pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
                 .border(1.0, p.accent.alpha(0.45))
                 .child(el().size(4.0, 4.0).radius(2.0).fill(p.accent))
                 .child(
-                    text(t!("rune.athelia.strategy.adaptive"))
+                    text(t!("rune.athelia.strategy.default"))
                         .font(SMALL_MED)
                         .color(p.text),
                 ),
@@ -240,13 +244,13 @@ pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
     let description = if has_effort {
         current.description()
     } else {
-        t!("rune.athelia.strategy.auto.desc").to_owned()
+        t!("rune.athelia.strategy.default.desc").to_owned()
     };
     let mut control = col()
         .key("athelia-strategy")
         .w_full()
         .items_center()
-        .gap(8.0)
+        .gap(6.0)
         .child(
             row()
                 .key("athelia-strategy-row")
@@ -296,36 +300,28 @@ fn action_card(
         .label(label)
         .focusable(true)
         .w(width)
-        .h(86.0)
-        .padding(12.0)
-        .gap(10.0)
+        .h(56.0)
+        .px(12.0)
+        .gap(9.0)
         .center_y()
-        .radius(12.0)
-        .fill(p.layer1)
+        .radius(9.0)
+        .fill(p.layer1.alpha(0.72))
         .border(1.0, p.border_muted)
         .hover(p.layer2)
         .press(p.pressed)
         .focus_inset(p)
         .help(title.clone())
         .on_press(move |s: &mut App, tx: &mut Tx| prefill(s, tx, prompt))
-        .child(
-            el().key("glyph-box")
-                .size(30.0, 30.0)
-                .shrink()
-                .radius(8.0)
-                .fill(p.accent.alpha(0.12))
-                .center()
-                .child(icon(glyph, 16.0).color(p.accent)),
-        )
+        .child(icon(glyph, 16.0).color(p.accent).shrink())
         .child(
             col()
                 .key("copy")
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
-                .gap(3.0)
+                .gap(1.0)
                 .child(text(title).font(CARD_TITLE).color(p.text).truncate())
-                .child(text(description).font(CARD_DESC).color(p.muted).wrap()),
+                .child(text(description).font(CARD_DESC).color(p.muted).truncate()),
         )
 }
 
@@ -334,13 +330,13 @@ fn action_row(
     width: f32,
     items: &[(&'static str, String, String, &'static Icon, &'static str)],
 ) -> El {
-    let gap = 10.0;
+    let gap = 8.0;
     let card_w = ((width - gap * (items.len().saturating_sub(1) as f32))
         / items.len().max(1) as f32)
         .max(120.0);
-    let mut row = row().key("athelia-actions-row").w_full().gap(gap);
+    let mut line = row().key("athelia-actions-row").w_full().gap(gap);
     for (key, title, description, glyph, prompt) in items {
-        row = row.child(action_card(
+        line = line.child(action_card(
             p,
             *key,
             title.clone(),
@@ -350,11 +346,11 @@ fn action_row(
             card_w,
         ));
     }
-    row
+    line
 }
 
-/// Four contextual starters. They prefill the real composer (never auto-send) and adapt their
-/// grid to the available width.
+/// Four lightweight contextual starters in a two-column grid. They prefill the real composer
+/// (never auto-send) and adapt to narrow widths.
 pub(super) fn actions(p: &Pal, width: f32) -> El {
     let items: [(&'static str, String, String, &'static Icon, &'static str); 4] = [
         (
@@ -386,18 +382,12 @@ pub(super) fn actions(p: &Pal, width: f32) -> El {
             t!("rune.athelia.actions.research.prompt"),
         ),
     ];
-    let cols = if width >= 820.0 {
-        4
-    } else if width >= 520.0 {
-        2
-    } else {
-        1
-    };
+    let cols = if width >= 560.0 { 2 } else { 1 };
     let mut grid = col()
         .key("athelia-actions")
         .w_full()
         .max_w(CONTENT_W)
-        .gap(10.0);
+        .gap(8.0);
     for chunk in items.chunks(cols) {
         grid = grid.child(action_row(p, width.min(CONTENT_W), chunk));
     }
@@ -422,12 +412,12 @@ fn recent_row(s: &App, p: &Pal, ses: &SessionInfo) -> El {
         .label(label)
         .focusable(true)
         .w_full()
-        .h(46.0)
+        .h(40.0)
         .px(12.0)
-        .gap(10.0)
+        .gap(9.0)
         .center_y()
-        .radius(10.0)
-        .fill(p.layer1)
+        .radius(9.0)
+        .fill(p.layer1.alpha(0.72))
         .border(1.0, p.border_muted)
         .hover(p.layer2)
         .press(p.pressed)
@@ -440,7 +430,7 @@ fn recent_row(s: &App, p: &Pal, ses: &SessionInfo) -> El {
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
-                .gap(1.0)
+                .gap(0.0)
                 .child(
                     text(title)
                         .font(UI_MED)
@@ -459,21 +449,24 @@ fn recent_row(s: &App, p: &Pal, ses: &SessionInfo) -> El {
         .child(text(when).font(SMALL).color(p.faint).shrink())
 }
 
-/// "Continue working": resume one of the three most recent real sessions, or jump to the
-/// searchable session home.
-pub(super) fn recent(s: &App, p: &Pal) -> El {
+/// "Continue working": resume one of the three most recent genuine sessions, or jump to the
+/// searchable session home. Hidden entirely when there is no history (never fabricated rows).
+pub(super) fn recent(s: &App, p: &Pal) -> Option<El> {
     let rows: Vec<&SessionInfo> = s
         .home_roots(None)
         .filter(|ses| !is_automation(&ses.title))
         .take(3)
         .collect();
+    if rows.is_empty() {
+        return None;
+    }
     let all = row()
         .key("athelia-all-sessions")
         .role("button")
         .label_static(t!("rune.athelia.allSessions"))
         .focusable(true)
-        .h(24.0)
-        .px(8.0)
+        .h(22.0)
+        .px(7.0)
         .gap(4.0)
         .center_y()
         .radius(6.0)
@@ -491,7 +484,7 @@ pub(super) fn recent(s: &App, p: &Pal) -> El {
         .key("athelia-recent")
         .w_full()
         .max_w(CONTENT_W)
-        .gap(10.0)
+        .gap(6.0)
         .child(
             row()
                 .key("athelia-recent-head")
@@ -505,26 +498,8 @@ pub(super) fn recent(s: &App, p: &Pal) -> El {
                 )
                 .child(all),
         );
-    if rows.is_empty() {
-        section = section.child(
-            col()
-                .key("athelia-recent-empty")
-                .w_full()
-                .h(52.0)
-                .justify_center()
-                .px(16.0)
-                .radius(10.0)
-                .border(1.0, p.border_muted)
-                .child(
-                    text(t!("rune.athelia.noSessions"))
-                        .font(SMALL)
-                        .color(p.faint),
-                ),
-        );
-    } else {
-        for ses in rows {
-            section = section.child(recent_row(s, p, ses));
-        }
+    for ses in rows {
+        section = section.child(recent_row(s, p, ses));
     }
-    section
+    Some(section)
 }

@@ -98,8 +98,8 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
                 .max_w(athelia_home::CONTENT_W)
                 .items_center()
                 .child(composer(s, p).max_w(athelia_home::CONTENT_W))
-                .child(super::draft_location::location(s, p, show_status).mt(6.0))
-                .child(athelia_home::strategy(s, p, show_hints).mt(12.0))
+                .child(super::draft_location::location(s, p, show_status).mt(4.0))
+                .child(athelia_home::strategy(s, p, show_hints).mt(8.0))
                 .children((!after.is_empty()).then(|| {
                     col()
                         .key("plugin-draft-composer-after")
@@ -116,19 +116,19 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         .max_w(athelia_home::CONTENT_W)
         .items_center()
         .child(athelia_home::hero(width, p))
-        .child(composer_block.mt(24.0))
-        .child(athelia_home::actions(p, content_w).mt(24.0))
-        .child(athelia_home::recent(s, p).mt(24.0));
+        .child(composer_block.mt(20.0))
+        .child(athelia_home::actions(p, content_w).mt(18.0))
+        .children(athelia_home::recent(s, p).map(|recent| recent.mt(18.0)));
     if let Some(tip) = super::home::tip::new_session(s, p) {
-        inner = inner.child(tip.mt(16.0));
+        inner = inner.child(tip.mt(12.0));
     }
     let body = col()
         .key("athelia-home-scroll-content")
         .w_full()
         .items_center()
         .px(24.0)
-        .pt(22.0)
-        .pb(30.0)
+        .pt(20.0)
+        .pb(22.0)
         .child(inner);
     let viewport = col().w_full().grow(1.0).shrink().min_h(0.0);
     let page =

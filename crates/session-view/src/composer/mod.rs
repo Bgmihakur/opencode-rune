@@ -259,6 +259,8 @@ pub trait ComposerHost: TimelineHost {
     /// prompt names as its active descendant while focus stays in it.
     fn composer_active_option(&self) -> Option<String> { None }
     fn composer_placeholder(&self) -> String { opencode_i18n::t!("ui.promptInput.placeholder.normal", slash = "/", at = "@") }
+    /// Prompt editor typography; hosts may enlarge it on a roomy draft/homepage composer.
+    fn composer_prompt_style(&self) -> TextStyle { PROMPT }
     /// Optional inline plugin ghost text `(text, kind)` (`"suggestion" | "hint" | "status"`),
     /// hidden while IME composing and rendered without shifting composer layout height.
     fn composer_ghost_text(&self) -> Option<(&str, &str)> { None }

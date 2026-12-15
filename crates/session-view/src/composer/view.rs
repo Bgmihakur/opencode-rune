@@ -4,7 +4,7 @@ use rune::{El, TextStyle, col, el, icon, row};
 use rune_theme_opencode::icons as ic;
 
 use super::{
-    COMPOSER_MAX_H, ComposerHost, PROMPT, RADIUS, SHELL_PROMPT, attachments, composer_fill,
+    COMPOSER_MAX_H, ComposerHost, RADIUS, SHELL_PROMPT, attachments, composer_fill,
     field_menu, ready, record_send_click, stop_from_click, stop_glyph_swap, stopping,
     submit_button, submit_ink,
 };
@@ -256,7 +256,7 @@ pub fn composer_in<S: ComposerHost>(s: &S, p: &Pal, scope: &str) -> El {
                                                 prompt_dir(
                                                     crate::style::field(
                                                         s.composer_edit(),
-                                                        if s.composer_shell_mode() { SHELL_PROMPT } else { PROMPT },
+                                                        if s.composer_shell_mode() { SHELL_PROMPT } else { s.composer_prompt_style() },
                                                     ),
                                                     s.composer_shell_mode(),
                                                 )

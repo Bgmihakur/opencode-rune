@@ -362,6 +362,13 @@ impl ComposerHost for App {
             t!("ui.promptInput.placeholder.normal", slash = "/", at = "@")
         }
     }
+    fn composer_prompt_style(&self) -> rune::TextStyle {
+        if matches!(*rune::Tracked::untracked(&self.route), Route::Draft(_)) && !self.composer_shell_mode() {
+            rune::TextStyle::new(15.0, 440.0).lh(22.0).tracking(-0.08)
+        } else {
+            session_view::composer::PROMPT
+        }
+    }
     fn composer_ghost_text(&self) -> Option<(&str, &str)> {
         crate::plugin_host::services::composer_state::active_ghost_text(self)
     }
