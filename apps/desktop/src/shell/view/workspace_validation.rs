@@ -259,6 +259,15 @@ fn git_changes(root: &str) -> GitChange {
         .stderr(Stdio::null());
     if cfg!(windows) {
         cmd.env("GIT_CONFIG_GLOBAL", "NUL");
+        // A GUI process spawning a console-subsystem tool without CREATE_NO_WINDOW makes
+        // Windows allocate a console (conhost) first, which can add seconds of latency and
+        // blew the timeout in offline validation. CREATE_NO_WINDOW starts git directly.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
     } else {
         cmd.env("GIT_CONFIG_GLOBAL", "/dev/null");
     }
@@ -266,29 +275,54 @@ fn git_changes(root: &str) -> GitChange {
         Ok(child) => child,
         Err(_) => return GitChange::Unavailable,
     };
+    let Some(mut pipe) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return GitChange::Unavailable;
+    };
+    // Drain stdout concurrently so a large status listing can never fill the pipe and
+    // deadlock the child while we wait for exit, and so a timeout can still kill the child.
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if buf.len() < 256 * 1024 {
+                        let take = n.min(256 * 1024 - buf.len());
+                        buf.extend_from_slice(&chunk[..take]);
+                    }
+                }
+            }
+        }
+        buf
+    });
     let started = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if started.elapsed() > GIT_TIMEOUT {
                     let _ = child.kill();
                     let _ = child.wait();
                     return GitChange::Timeout;
                 }
-                std::thread::sleep(Duration::from_millis(15));
+                std::thread::sleep(Duration::from_millis(10));
             }
-            Err(_) => return GitChange::Unavailable,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return GitChange::Unavailable;
+            }
         }
-    }
-    let output = match child.wait_with_output() {
-        Ok(output) => output,
-        Err(_) => return GitChange::Unavailable,
     };
-    if !output.status.success() {
+    if !status.success() {
         return GitChange::Unavailable;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    let stdout = reader.join().unwrap_or_default();
+    let text = String::from_utf8_lossy(&stdout);
     let mut changed: u32 = 0;
     let mut untracked: u32 = 0;
     for line in text.lines() {
@@ -521,6 +555,11 @@ pub(crate) fn location_summary(s: &App, dir: &str, p: &Pal) -> (String, rune::Co
                     t!("rune.athelia.workspace_check.preview").to_owned(),
                     p.muted,
                 )
+            } else if r.status == WsStatus::NonGit {
+                (
+                    t!("rune.athelia.workspace_check.ready_non_git").to_owned(),
+                    p.accent,
+                )
             } else {
                 (
                     t!("rune.athelia.workspace_check.workspace_ready").to_owned(),
@@ -672,8 +711,8 @@ pub(crate) fn card(s: &App, p: &Pal) -> El {
                 )
             } else if report.status == WsStatus::NonGit {
                 (
-                    t!("rune.athelia.workspace_check.ready_non_git").to_owned(),
-                    p.accent,
+                    t!("rune.athelia.workspace_check.non_git").to_owned(),
+                    p.muted,
                 )
             } else {
                 (
@@ -859,15 +898,24 @@ pub(crate) fn card(s: &App, p: &Pal) -> El {
                 ),
         )
         .child({
-            let hint = if report.read_only {
-                t!("rune.athelia.workspace_check.readonly_help").to_owned()
-            } else if report.tests.is_empty() {
+            let tests = if report.tests.is_empty() {
                 t!("rune.athelia.workspace_check.no_tests").to_owned()
             } else {
                 t!(
                     "rune.athelia.workspace_check.test_candidate",
                     command = report.tests.join(" · ")
                 )
+            };
+            let hint = if report.read_only {
+                t!("rune.athelia.workspace_check.readonly_help").to_owned()
+            } else if report.status == WsStatus::NonGit {
+                format!(
+                    "{} · {}",
+                    t!("rune.athelia.workspace_check.non_git_help"),
+                    tests
+                )
+            } else {
+                tests
             };
             row()
                 .key("ws-hint-row")
