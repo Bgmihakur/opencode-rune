@@ -224,7 +224,7 @@ fn tool_operation(tool: &opencode_kit::model::ToolPart) -> String {
     }
 }
 
-fn turn_transcript(s: &App, session: &str) -> Option<&Transcript> {
+fn turn_transcript<'a>(s: &'a App, session: &str) -> Option<&'a Transcript> {
     // Tracked read: the execution strip region subscribes to transcript updates so tool status
     // transitions (Pending -> Running -> Completed/Error) repaint immediately.
     s.transcripts.get(session)
@@ -274,6 +274,7 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
         for part in a.parts.iter() {
             let Part::Tool(tool) = part else { continue };
             let op_start = tool
+                .payload
                 .summary()
                 .ran()
                 .or((a.created > 0).then_some(a.created));
@@ -473,17 +474,17 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
                 .shrink(),
         );
     }
-    for (pos, (idx, op)) in shown_ops.iter().enumerate() {
+    for (pos, &(idx, op)) in shown_ops.iter().enumerate() {
         if earlier > 0 || pos > 0 {
             chips = chips.child(icon(&ic::CHEVRON_RIGHT, 11.0).color(p.icon_faint).shrink());
         }
-        let highlight = *idx == last_idx
+        let highlight = idx == last_idx
             && (active_status
                 || matches!(
                     op.status,
                     ToolStatus::Running | ToolStatus::Pending | ToolStatus::Error
                 ));
-        chips = chips.child(op_chip(p, op, *idx, highlight));
+        chips = chips.child(op_chip(p, op, idx, highlight));
     }
     let accessible = view
         .ops
