@@ -125,6 +125,9 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         )
     });
     let header_target = displayed.unwrap_or(id);
+    // Observable Intelligence: reserve room for the live execution strip when the shown turn has
+    // real tool operations. The strip itself mounts in its own region below.
+    let execution_reserve = with_header && !loading && !opening_inert && super::execution::reserves(s, header_target);
     let header_ctx = with_header.then(|| {
         let t = rune::Tracked::untracked(&s.transcripts).get(header_target).filter(|_| !loading);
         super::header::plugins::context_snapshot(s, header_target, t)
@@ -198,7 +201,7 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         locale_id,
         chrome_now,
         (content_w.to_bits(), session_view::style::dock_w().to_bits(), device_scale),
-        (hover_none, settled_software, speech_listening, session_view::timeline::projection_wanted(), web_gen, location_missing),
+        (hover_none, settled_software, speech_listening, session_view::timeline::projection_wanted(), web_gen, location_missing, execution_reserve),
         (session_surfaces_ver, session_tip_ver),
         (s.own_transcript_version(id), shown_stamp, shown_fx, shown_extras, capsule_seen, capsule_stamp, (sessions_lineage, children_stamp, id_children_stamp)),
         (session_chrome_id, crate::keymap::overrides::version(), s.narrow(), s.layout.narrow.sm()),
@@ -260,6 +263,7 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
                         chrome_now,
                         content_w.to_bits(),
                         with_header,
+                        execution_reserve,
                         hover_none,
                         settled_software,
                         session_surfaces_ver,
@@ -278,7 +282,12 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
                         ),
                     );
                     let lane = session_view::jump::lane(has_pills);
-                    let top = if with_header { session_view::style::HEADER_H } else { 0.0 };
+                    let top = if with_header {
+                        session_view::style::HEADER_H
+                            + if execution_reserve { super::execution::INSET } else { 0.0 }
+                    } else {
+                        0.0
+                    };
                     let (mut fade_key_buf, mut fade_key_owned) = ([0u8; 160], String::new());
                     let fade_key = stack_region_key(&mut fade_key_buf, &mut fade_key_owned, "timeline-fade-", shown);
                     let scroll_fade = rune::region_with(fade_key, (shown, fade_inputs), || {
@@ -366,6 +375,20 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         }
         wrap
     });
+    // The Observable Intelligence execution strip: its own region so live operation state and
+    // the 1 Hz elapsed clock rebuild only this overlay, never the transcript.
+    let execution_overlay = (with_header && execution_reserve).then(|| {
+        let key = format!("execution-panel-{header_target}");
+        let inputs = (
+            (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
+            locale_id,
+            header_target,
+            content_w.to_bits(),
+            loading,
+            opening_inert,
+        );
+        rune::region_with(key, inputs, || super::execution::overlay(s, p, header_target))
+    });
     let timeline_stack = col()
         .key("timeline-stack")
         .grow(1.0)
@@ -373,6 +396,7 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         .min_h(0.0)
         .w_full()
         .children(header_overlay)
+        .children(execution_overlay)
         .child(timeline);
     // In the narrow layout the wide sticky header (which hosts `find-bar`) is hidden, so mount
     // the Find bar as a full-width strip directly above the timeline (#2792).
