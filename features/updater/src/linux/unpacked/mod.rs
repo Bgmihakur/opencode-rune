@@ -127,14 +127,14 @@ fn is_forbidden_prefix(prefix: &Path) -> bool {
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
         && (prefix == home
             || prefix == home.join(".local/share/opencode")
-            || prefix == home.join(".local/share/rune-opencode"))
+            || prefix == home.join(".local/share/athelia"))
     {
         return true;
     }
     if let Some(data_home) = xdg_data_home()
         && (prefix == data_home
             || prefix == data_home.join("opencode")
-            || prefix == data_home.join("rune-opencode"))
+            || prefix == data_home.join("athelia"))
     {
         return true;
     }

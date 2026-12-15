@@ -1,14 +1,14 @@
 //! The new-session page's Easter egg, as Desktop's (`new-session/wordmark*`, `pin-board*`,
-//! `brick-breaker*`, `pin-sound.ts`): something lives in the top counter of the wordmark's final
-//! "e". Its eyes peek out when the pointer comes near; pulling it out pops every letter into a 3D
-//! board of 800 pins that lean toward the pointer and fly when knocked; dropping the lodger on the
-//! composer plays Brick Breaker with the pins as bricks; carrying it back into the "e" packs the
+//! `brick-breaker*`, `pin-sound.ts`): something lives in the arch of the Athelia wordmark's final
+//! "a". Its eyes peek out when the pointer comes near; pulling it out pops every letter into a 3D
+//! board of pins that lean toward the pointer and fly when knocked; dropping the lodger on the
+//! composer plays Brick Breaker with the pins as bricks; carrying it back into the "a" packs the
 //! board away.
 //!
-//! Nothing of it runs, allocates or draws until the pointer comes near the "e": the page's
-//! wordmark is the plain one (`view::logo_at`), and `Egg::live` is `None`. While it moves, the
-//! frames step here (`poll`) and draw in the compositor (`gpu.rs`) without rebuilding the view; at
-//! rest it asks for no frame, and once the lodger is back in the "e" with its eyes closed,
+//! Nothing of it runs, allocates or draws until the pointer comes near the final letter: the
+//! page's wordmark is the plain one (`view::logo_at`), and `Egg::live` is `None`. While it moves,
+//! the frames step here (`poll`) and draw in the compositor (`gpu.rs`) without rebuilding the view;
+//! at rest it asks for no frame, and once the lodger is back in the "a" with its eyes closed,
 //! everything is let go.
 
 pub mod brick;
@@ -22,6 +22,17 @@ pub mod rng;
 pub mod sound;
 pub mod view;
 pub mod wordmark;
+
+/// Letters in the Athelia wordmark (`a t h e l i a`), each on a 24x42 cell.
+pub const LETTERS: usize = 7;
+/// Distance from the logo's left edge to the first letter cell, and between letter cells.
+pub const LETTER_OFFSET_X: f64 = 6.0;
+pub const LETTER_PITCH: f64 = 33.0;
+
+/// Which letter cell a logo-unit x coordinate belongs to.
+pub fn letter_of_x(x: f64) -> usize {
+    (((x - LETTER_OFFSET_X + 6.0) / LETTER_PITCH).floor() as isize).clamp(0, LETTERS as isize - 1) as usize
+}
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -420,7 +431,7 @@ fn trace(live: &Live, now: f64) {
         let [cx, cy] = d.critter.apply(0.0, 0.0);
         let mut line = format!(
             "{{\"t\":{now:.6},\"state\":\"{:?}\",\"x\":{cx},\"y\":{cy},\"cx\":{},\"cy\":{},\"body\":{},\"eyes\":{},\"pin\":{},\"neck\":{},\"notch\":{},\"letter0\":{},\"letter7\":{},\"flat\":\"{:?}\"",
-            live.state, c.x, c.y, d.body, d.eyes, d.pin, d.neck, d.notch, d.letters[0].0, d.letters[7].0, live.page.flat
+            live.state, c.x, c.y, d.body, d.eyes, d.pin, d.neck, d.notch, d.letters[0].0, d.letters[LETTERS - 1].0, live.page.flat
         );
         let [poll_us, prepare_us] = COST.with(Cell::get);
         let (heap, footprint) = memory_stats();

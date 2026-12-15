@@ -1,4 +1,4 @@
-//! The new-session wordmark and the lodger that lives in its final "e", Desktop's
+//! The new-session wordmark and the lodger that lives in its final letter ("a"), Desktop's
 //! `new-session/wordmark-machine.ts` state for state. `Board` is the static pin board (Desktop's
 //! Storybook `pins` start; never shown in the app) with no lodger. Pulling the lodger out (`Drag`)
 //! either snaps it back (`Snap`) or pops the pin board out (`Show`); from its perch (`Idle`) it can

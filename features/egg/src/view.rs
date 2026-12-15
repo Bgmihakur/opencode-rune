@@ -1,7 +1,7 @@
 //! The egg's elements on the new-session page (`apps/desktop/src/shell/view/draft.rs`): the wordmark with the lodger's
 //! grip, the slots the egg draws in, the panel's pointer surface, the game's surface and HUD, and
 //! what the egg does to the composer. At rest it's the plain wordmark and two invisible hit areas
-//! in the "e"; the rest exists only while the egg is out.
+//! in the final "a"; the rest exists only while the egg is out.
 
 use rune::{Anim, Curve, Cursor, El, Easing, PointerEvent, Transition, Tx, el, row, text};
 use opencode_ui::palette::Pal;
@@ -61,7 +61,7 @@ fn wordmark_parts(s: &dyn EggHost, p: &Pal, width: f32, top: Option<f32>, dark: 
     });
     let grip = wordmark::grip(state);
     let grip = (grip != Grip::None).then(|| {
-        let (gx, gy, gw, gh) = if grip == Grip::Hidden { (213.0, 8.0, 18.0, 14.0) } else { (234.0, 18.0, 24.0, 24.0) };
+        let (gx, gy, gw, gh) = if grip == Grip::Hidden { (204.0, 8.0, 18.0, 14.0) } else { (228.0, 18.0, 24.0, 24.0) };
         let el = el()
             .key("egg-grip")
             .absolute(at[0] + gx as f32 * k, at[1] + gy as f32 * k)
@@ -131,19 +131,22 @@ pub fn wordmark<H: EggHost + 'static>(s: &H, p: &Pal, width: f32, top: Option<f3
     wordmark_row(boxed, lifted)
 }
 
-/// The logo's blocks at `k` points a unit (234 x 42 units): letters in `stem`, the counters'
-/// lower halves in `weak`.
+/// The logo's blocks at `k` points a unit (234 x 42 units): letters in `stem`, weak counter and
+/// corner shading in `weak`. Athelia wordmark: seven 24x42 lowercase letters on a 33-unit pitch
+/// starting at x = 6 (a t h e l i a), centred in the upstream 234x42 box.
 pub fn logo_at(k: f32, stem: rune::Color, weak: rune::Color) -> El {
-    // x, y, w, h in the logo's 234x42 units; `true` for a counter's lower half.
-    const RECTS: [(f32, f32, f32, f32, bool); 40] = [
-        (0., 6., 24., 6., false), (0., 12., 6., 24., false), (18., 12., 6., 24., false), (6., 30., 12., 6., false), (6., 18., 12., 12., true),
-        (30., 6., 24., 6., false), (30., 12., 6., 30., false), (48., 12., 6., 24., false), (36., 30., 12., 6., false), (36., 18., 12., 12., true),
-        (60., 6., 24., 6., false), (60., 12., 6., 24., false), (78., 12., 6., 12., false), (66., 18., 12., 6., false), (66., 30., 18., 6., false), (66., 24., 18., 6., true),
-        (90., 6., 18., 6., false), (90., 12., 6., 24., false), (108., 12., 6., 24., false), (96., 18., 12., 18., true),
-        (120., 6., 24., 6., false), (120., 12., 6., 18., false), (120., 30., 24., 6., false), (126., 18., 18., 12., true),
-        (150., 6., 24., 6., false), (150., 12., 6., 24., false), (168., 12., 6., 24., false), (156., 30., 12., 6., false), (156., 18., 12., 12., true),
-        (180., 6., 18., 6., false), (198., 0., 6., 36., false), (180., 12., 6., 24., false), (186., 30., 12., 6., false), (186., 18., 12., 12., true),
-        (210., 6., 24., 6., false), (210., 12., 6., 24., false), (228., 12., 6., 12., false), (216., 18., 12., 6., false), (216., 30., 18., 6., false), (216., 24., 18., 6., true),
+    // x, y, w, h in the logo's 234x42 units; `true` for weak shading.
+    const RECTS: [(f32, f32, f32, f32, bool); 37] = [
+        (6., 6., 6., 6., true), (6., 12., 18., 6., true), (6., 18., 24., 6., false), (6., 24., 6., 6., false), (6., 30., 24., 6., false),
+        (12., 6., 18., 6., false), (12., 24., 12., 6., true), (24., 12., 6., 6., false), (24., 24., 6., 6., false),
+        (39., 6., 18., 6., false), (45., 0., 6., 6., false), (45., 12., 6., 18., false), (45., 30., 12., 6., false),
+        (72., 0., 6., 6., false), (72., 6., 18., 6., false), (72., 12., 6., 24., false), (78., 18., 12., 18., true), (90., 12., 6., 24., false),
+        (105., 6., 24., 6., false), (105., 12., 6., 6., false), (105., 18., 24., 6., false), (105., 24., 6., 6., false), (105., 30., 24., 6., false),
+        (111., 24., 18., 6., true), (123., 12., 6., 6., false),
+        (150., 0., 6., 36., false),
+        (177., 0., 6., 6., false), (177., 12., 6., 24., false),
+        (204., 6., 6., 6., true), (204., 12., 18., 6., true), (204., 18., 24., 6., false), (204., 24., 6., 6., false), (204., 30., 24., 6., false),
+        (210., 6., 18., 6., false), (210., 24., 12., 6., true), (222., 12., 6., 6., false), (222., 24., 6., 6., false),
     ];
     // A picture, as Desktop's SVG and canvas are: right to left doesn't mirror it.
     let mut logo = el().size(78.0 * 3.0 * k, 14.0 * 3.0 * k).dir(rune::Direction::Ltr);

@@ -6,7 +6,7 @@ use opencode_ui::palette::Pal;
 
 use super::gpu::{BACK, FRONT, MID, Shape};
 use super::lodger::render::Affine;
-use super::{Live, SHIMMER, Shimmer};
+use super::{Live, LETTERS, SHIMMER, Shimmer, letter_of_x};
 
 /// A pin layer's region in panel points, its texture's pixels and scale, and where it lands.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,17 +25,19 @@ const SHIMMER_KIND: f32 = 4.0;
 const SHADOW: f32 = 5.0;
 const RING: f32 = 6.0;
 
-/// The logo's blocks (`ui/logo.tsx`), in its 234x42 units: x, y, w, h, and whether it's a
-/// counter's lower half (`--icon-weak-base`).
-const RECTS: [(f64, f64, f64, f64, bool); 40] = [
-    (0., 6., 24., 6., false), (0., 12., 6., 24., false), (18., 12., 6., 24., false), (6., 30., 12., 6., false), (6., 18., 12., 12., true),
-    (30., 6., 24., 6., false), (30., 12., 6., 30., false), (48., 12., 6., 24., false), (36., 30., 12., 6., false), (36., 18., 12., 12., true),
-    (60., 6., 24., 6., false), (60., 12., 6., 24., false), (78., 12., 6., 12., false), (66., 18., 12., 6., false), (66., 30., 18., 6., false), (66., 24., 18., 6., true),
-    (90., 6., 18., 6., false), (90., 12., 6., 24., false), (108., 12., 6., 24., false), (96., 18., 12., 18., true),
-    (120., 6., 24., 6., false), (120., 12., 6., 18., false), (120., 30., 24., 6., false), (126., 18., 18., 12., true),
-    (150., 6., 24., 6., false), (150., 12., 6., 24., false), (168., 12., 6., 24., false), (156., 30., 12., 6., false), (156., 18., 12., 12., true),
-    (180., 6., 18., 6., false), (198., 0., 6., 36., false), (180., 12., 6., 24., false), (186., 30., 12., 6., false), (186., 18., 12., 12., true),
-    (210., 6., 24., 6., false), (210., 12., 6., 24., false), (228., 12., 6., 12., false), (216., 18., 12., 6., false), (216., 30., 18., 6., false), (216., 24., 18., 6., true),
+/// The Athelia wordmark's blocks, in the 234x42 logo units: x, y, w, h, and whether it's weak
+/// counter/corner shading (`--icon-weak-base`).
+const RECTS: [(f64, f64, f64, f64, bool); 37] = [
+    (6., 6., 6., 6., true), (6., 12., 18., 6., true), (6., 18., 24., 6., false), (6., 24., 6., 6., false), (6., 30., 24., 6., false),
+    (12., 6., 18., 6., false), (12., 24., 12., 6., true), (24., 12., 6., 6., false), (24., 24., 6., 6., false),
+    (39., 6., 18., 6., false), (45., 0., 6., 6., false), (45., 12., 6., 18., false), (45., 30., 12., 6., false),
+    (72., 0., 6., 6., false), (72., 6., 18., 6., false), (72., 12., 6., 24., false), (78., 18., 12., 18., true), (90., 12., 6., 24., false),
+    (105., 6., 24., 6., false), (105., 12., 6., 6., false), (105., 18., 24., 6., false), (105., 24., 6., 6., false), (105., 30., 24., 6., false),
+    (111., 24., 18., 6., true), (123., 12., 6., 6., false),
+    (150., 0., 6., 36., false),
+    (177., 0., 6., 6., false), (177., 12., 6., 24., false),
+    (204., 6., 6., 6., true), (204., 12., 18., 6., true), (204., 18., 24., 6., false), (204., 24., 6., 6., false), (204., 30., 24., 6., false),
+    (210., 6., 18., 6., false), (210., 24., 12., 6., true), (222., 12., 6., 6., false), (222., 24., 6., 6., false),
 ];
 
 /// sRGB-encoded channels, 0 to 1, of a colour.
@@ -119,15 +121,15 @@ fn mid(out: &mut Vec<Shape>, live: &Live, p: &Pal, rect: [f32; 4], now: f64) {
         let (stem, weak) = super::view::letter_colors(p);
         let (weak_a, stem, weak) = (f64::from(weak.a), enc(stem), enc(weak));
         for &(x, y, w, h, counter) in &RECTS {
-            let i = ((x / 30.0) as usize).min(7);
+            let i = letter_of_x(x);
             let (opacity, m) = d.letters[i];
             let a = opacity * 0.16;
             let color = if counter { premul(weak, a * weak_a) } else { premul(stem, a) };
             out.push(axis_rect(stage.then(m), [x, y, w, h], color, RECT, [0.0; 4]));
         }
-        let (opacity, m) = d.letters[7];
+        let (opacity, m) = d.letters[LETTERS - 1];
         if d.notch * opacity > 0.0 {
-            out.push(axis_rect(stage.then(m), [224.6, 8.6, 3.8, 3.8], premul(enc(p.bg_base), d.notch * opacity), RECT, [0.0; 4]));
+            out.push(axis_rect(stage.then(m), [218.6, 8.6, 3.8, 3.8], premul(enc(p.bg_base), d.notch * opacity), RECT, [0.0; 4]));
         }
         if let Shimmer::Running { since } = live.shimmer {
             let t = ((now - since) / SHIMMER).clamp(0.0, 1.0);

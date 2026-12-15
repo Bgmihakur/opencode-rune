@@ -2,6 +2,7 @@
 //! and opacity, in logo units. The compositor draws it (`gpu.rs`), with the blink, which Desktop
 //! runs as its own animation, applied on top.
 
+use super::super::LETTERS;
 use super::{GROUND, HOLE, LETTER_CX, Lodger};
 
 /// A 2D affine transform, SVG's `matrix(a b c d e f)`: x' = a x + c y + e, y' = b x + d y + f.
@@ -59,7 +60,7 @@ pub struct Drawn {
     pub notch: f64,
     pub pin: f64,
     pub pin_at: Affine,
-    pub letters: [(f64, Affine); 8],
+    pub letters: [(f64, Affine); LETTERS],
 }
 
 impl Lodger {

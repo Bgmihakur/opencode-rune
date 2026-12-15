@@ -16,7 +16,7 @@ pub enum PinPhase {
 pub struct Pin {
     pub c: u8,
     pub r: u8,
-    /// 1 = counter, 2 = "open", 3 = "code".
+    /// 1 = counter/corner shadow, 2 = "ath", 3 = "elia".
     pub lv: u8,
     pub hx: f64,
     pub hy: f64,

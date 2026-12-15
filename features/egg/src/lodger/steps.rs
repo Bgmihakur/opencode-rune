@@ -8,6 +8,7 @@ const SLOT_SHOW: [f64; 5] = [0.45, 0.95, 1.35, 1.72, 1.95];
 const SLOT_PACK: [f64; 2] = [0.95, 1.14];
 
 use super::super::ease::due;
+use super::super::LETTERS;
 
 /// Runs each cue whose time has come, from the first not yet run, and returns how many have run.
 fn run_cues(at: &[f64], from: u8, t: f64, mut run: impl FnMut(usize)) -> u8 {
@@ -50,7 +51,7 @@ impl Lodger {
         c.pin_rot = (c.x - REST[0]) * 2.5;
         c.pin_scale = 1.0 + stress * 0.35;
         let (x, y) = (c.x, c.y);
-        let p = &mut self.poses[7];
+        let p = &mut self.poses[LETTERS - 1];
         p.x = (x - REST[0]) * 0.12;
         p.y = (y - REST[1]) * 0.12;
         p.sx = 1.0 + stress * 0.05;
@@ -108,8 +109,8 @@ impl Lodger {
         self.wake(now);
     }
 
-    /// Pulling one pin out of the "e" sets off an elastic 3D pull-wave that pops every pin out
-    /// toward the viewer from right to left; then the lodger hops up to slot its starter pin back in.
+    /// Pulling one pin out of the final "a" sets off an elastic 3D pull-wave that pops every pin
+    /// out toward the viewer from right to left; then the lodger hops up to slot its starter pin back in.
     pub(super) fn show(&mut self, t: f64, cue: u8, s: &mut Sender) {
         let mut land = [false; 5];
         let reached = run_cues(&SLOT_SHOW, cue, t, |i| land[i] = true);
@@ -144,7 +145,7 @@ impl Lodger {
         c.notch = if t < 1.35 { 1.0 } else { 0.0 };
         c.pin_opacity = if t < 1.35 { 1.0 } else { 0.0 };
         for (i, p) in self.poses.iter_mut().enumerate() {
-            let start = (7 - i) as f64 * 0.08;
+            let start = (LETTERS - 1 - i) as f64 * 0.08;
             p.opacity = 1.0 - seg(t, start, start + 0.28);
             p.x = 0.0;
             p.y = 0.0;
@@ -174,7 +175,7 @@ impl Lodger {
         }
         if t < 1.35 {
             let u = seg(t, 1.05, 1.35);
-            c.x = lerp(HOME, 233.0, ease_in_out(u));
+            c.x = lerp(HOME, 227.0, ease_in_out(u));
             c.y = lerp(GROUND, 18.0, ease_out(u)) - (pi * u).sin() * 7.0;
             c.pin_x = lerp(HOME, PIN_SLOT[0], ease_in_out(u));
             c.pin_y = lerp(GROUND - 12.5, PIN_SLOT[1], ease_in_out(u));
@@ -183,7 +184,7 @@ impl Lodger {
             return;
         }
         let u = seg(t, 1.35, 1.72);
-        c.x = lerp(233.0, HOME, ease_in_out(u));
+        c.x = lerp(227.0, HOME, ease_in_out(u));
         c.y = lerp(18.0, GROUND, u) - (pi * u).sin() * 10.0;
         c.squint = if t > 1.72 { 0.35 } else { 1.0 };
     }
@@ -297,13 +298,13 @@ impl Lodger {
             return self.rest_hidden();
         }
         for (i, p) in self.poses.iter_mut().enumerate() {
-            let start = 0.32 + (i as f64 / 7.0) * 0.48;
+            let start = 0.32 + (i as f64 / (LETTERS - 1) as f64) * 0.48;
             p.opacity = seg(t, start, start + 0.32);
             p.x = 0.0;
             p.y = 0.0;
         }
         let c = &mut self.c;
-        // Hops from the pointer into the "e" counter and grabs the corner starter pin while any
+        // Hops from the pointer into the "a" arch and grabs the corner starter pin while any
         // loose pins fly home.
         if t < 0.3 {
             let u = t / 0.3;
