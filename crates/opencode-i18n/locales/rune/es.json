@@ -560,5 +560,6 @@
   "rune.athelia.execution.started": "Started {{target}}",
   "rune.athelia.execution.tool": "{{tool}} {{target}}",
   "rune.athelia.execution.waiting": "Waiting for approval",
-  "rune.athelia.execution.command_failed": "Command failed: {{target}}"
+  "rune.athelia.execution.command_failed": "Command failed: {{target}}",
+  "rune.athelia.execution.operations": "{{count}} operations"
 }

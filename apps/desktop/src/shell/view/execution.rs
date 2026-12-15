@@ -16,7 +16,7 @@ use rune::{AnimRate, LoopSpec};
 use super::*;
 
 /// Height reserved below the 48 pt header while the execution strip is present.
-pub(super) const INSET: f32 = 90.0;
+pub(super) const INSET: f32 = 104.0;
 const CARD_H: f32 = 74.0;
 
 const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(18.0).tracking(-0.05);
@@ -179,9 +179,9 @@ fn tool_operation(tool: &opencode_kit::model::ToolPart) -> String {
     let name = tool.name.as_str();
     let raw_title = tool.title();
     let target = if raw_title.trim().is_empty() {
-        shorten(name, 32)
+        shorten(name, 22)
     } else {
-        shorten(&raw_title, 38)
+        shorten(&raw_title, 22)
     };
     let active = !matches!(tool.status, ToolStatus::Completed | ToolStatus::Error);
     match name {
@@ -243,10 +243,16 @@ pub(super) fn reserves(s: &App, session: &str) -> bool {
     else {
         return false;
     };
-    t.messages[start + 1..].iter().any(|m| match m {
+    let has_tools = t.messages[start + 1..].iter().any(|m| match m {
         Message::Assistant(a) => a.parts.iter().any(|part| matches!(part, Part::Tool(_))),
         _ => false,
-    })
+    });
+    // Show the strip immediately during an active turn (model processing before its first tool)
+    // and keep it as a completed summary when the turn produced real tool operations.
+    has_tools
+        || s.family_requests(session).0.is_some()
+        || s.session_busy(session)
+        || s.session_executing(session)
 }
 
 fn build_turn(s: &App, session: &str) -> Option<TurnView> {
@@ -255,8 +261,12 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
         .messages
         .iter()
         .rposition(|m| matches!(m, Message::User { .. }))?;
+    let user_start = match &t.messages[start] {
+        Message::User { id, .. } => opencode_kit::model::user_created(id),
+        _ => None,
+    };
     let mut raw: Vec<RawOp> = Vec::new();
-    let mut turn_start: Option<i64> = None;
+    let mut turn_start: Option<i64> = user_start;
     let mut turn_end: Option<i64> = None;
     let mut last_open = false;
     let mut last_error = false;
@@ -286,9 +296,6 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
             });
         }
     }
-    if raw.is_empty() {
-        return None;
-    }
     let attention = s.family_requests(session).0.is_some();
     let busy = s.session_busy(session) || s.session_executing(session);
     let has_running = raw.iter().any(|o| o.status == ToolStatus::Running);
@@ -305,6 +312,9 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
     } else {
         ExecState::Processing
     };
+    if raw.is_empty() && !state.active() {
+        return None;
+    }
     // Pair each operation's actual start timestamp with the next observed timestamp (next
     // operation's start or its assistant step's completion). Missing bounds stay unshown.
     let mut ops: Vec<Op> = Vec::with_capacity(raw.len());
@@ -432,7 +442,7 @@ fn op_chip(p: &Pal, op: &Op, index: usize, highlight: bool) -> El {
 /// subscribe to the 1 Hz clock for elapsed time only.
 pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
     let root = col()
-        .key(format!("execution-overlay-{session}"))
+        .key(format!("execution-panel-{session}"))
         .pin(
             Some(0.0),
             Some(session_view::style::HEADER_H),
@@ -450,6 +460,14 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
     };
     let reduced = session_view::TimelineHost::reduced_motion(s);
     let elapsed = view.elapsed_ms.map(format_duration);
+    let meta = if view.state.active() {
+        elapsed
+    } else {
+        Some(t!(
+            "rune.athelia.execution.operations",
+            count = view.ops.len()
+        ))
+    };
     let shown_ops: Vec<(usize, &Op)> = view
         .ops
         .iter()
@@ -530,7 +548,7 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
                                 .shrink()
                                 .min_w(0.0),
                         )
-                        .children(elapsed.map(|e| text(e).font(META).color(p.faint).shrink())),
+                        .children(meta.map(|e| text(e).font(META).color(p.faint).shrink())),
                 )
                 .child(chips),
         );
