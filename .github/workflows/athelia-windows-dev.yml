@@ -34,18 +34,24 @@ jobs:
         shell: pwsh
         run: |
           cargo build --profile dev-fast -p opencode-desktop --no-default-features --features knobs
+      - name: Name executable athelia.exe
+        shell: pwsh
+        run: |
+          $src = "target/dev-fast/opencode-desktop.exe"
+          if (-not (Test-Path $src)) { throw "missing $src" }
+          Copy-Item $src "target/dev-fast/athelia.exe" -Force
       - name: Locate binary
         if: always()
         shell: pwsh
         run: |
-          Get-ChildItem target -Recurse -Filter opencode-desktop.exe -ErrorAction SilentlyContinue | Select-Object FullName,Length
+          Get-ChildItem target -Recurse -Filter "athelia.exe" -ErrorAction SilentlyContinue | Select-Object FullName,Length
       - name: Upload binary + runtime assets
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: athelia-rune-windows-dev
           path: |
-            target/**/opencode-desktop.exe
+            target/**/athelia.exe
             plugins/**
             apps/desktop/assets/**
           if-no-files-found: warn
