@@ -151,6 +151,7 @@ pub(super) fn session_body(
                 let files = s.kernel.slots.untracked(&crate::files::FILES);
                 (files.reply_version(shown), files.reply_media_version(shown))
             },
+            super::execution::inline_stage_stamp(s, shown),
             session_view::TimelineHost::script_file_version(s, shown),
             running_shells_stamp(s, shown),
             session_view::TimelineHost::more_above(s, shown),

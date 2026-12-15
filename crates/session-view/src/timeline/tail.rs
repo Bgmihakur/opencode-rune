@@ -129,8 +129,10 @@ pub(super) fn turn_footer_info<'a>(t: &'a Transcript, idx: usize, completed: boo
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TailFold { Actions, Landing }
 
-fn wrap_tail(lane: El, turn_media: Option<El>, extra: Vec<El>) -> El {
-    col().w_full().children(turn_media).child(lane.key("lane"))
+fn wrap_tail(lane: El, stage: Option<El>, turn_media: Option<El>, extra: Vec<El>) -> El {
+    col().w_full().children(turn_media)
+        .children(stage.map(|stage| stage.mb(10.0)))
+        .child(lane.key("lane"))
         .children((!extra.is_empty()).then(|| col().key("plugin-message-footer").w_full().mt(4.0).gap(4.0).children(extra)))
 }
 
@@ -301,7 +303,8 @@ pub(super) fn turn_tail<S: TimelineHost>(
         turn_footer_info(t, reply.unwrap_or(anchor), !live).map_or_else(Vec::new, |info| s.message_footer(p, &info))
     } else { Vec::new() };
     let media = reply.filter(|_| state.copy && !interrupted).and_then(|i| render_turn_media(s, p, t, i));
-    (wrap_tail(lane, media, plugin_footer), tail_fold)
+    let stage = s.live_stage(p, session);
+    (wrap_tail(lane, stage, media, plugin_footer), tail_fold)
 }
 
 /// A wordless interruption replaces the status on its centre line, including

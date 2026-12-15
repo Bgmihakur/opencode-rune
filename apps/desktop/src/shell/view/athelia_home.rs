@@ -262,7 +262,10 @@ pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
                         .font(SECTION)
                         .color(p.muted),
                 )
-                .child(segments),
+                // The native effort picker popup anchors to the element keyed `effort`; the
+                // homepage hides the toolbar's effort trigger, so the strategy segments carry
+                // that anchor (Custom opens the real picker above them).
+                .child(el().key("effort").child(segments)),
         );
     if show_hint {
         control = control.child(

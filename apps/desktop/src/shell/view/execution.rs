@@ -402,10 +402,14 @@ fn follow_target(tool: &ToolPart, directory: &str) -> Option<FollowTarget> {
     let summary = tool.payload.summary();
     let raw = summary.input.raw_file_or_path()?;
     let path = crate::tool_open::relative(raw, directory)?;
+    // Reads without an explicit offset still have a file target (their preview opens from the
+    // top); only the jump range stays absent. Never drop the whole target on a missing offset.
     let lines = if name == "read" {
-        let start = summary.input.offset()?.max(1) as u32;
-        let limit = summary.input.limit().unwrap_or(1).max(1) as u32;
-        Some((start, start.saturating_add(limit - 1)))
+        summary.input.offset().map(|offset| {
+            let start = offset.max(1) as u32;
+            let limit = summary.input.limit().unwrap_or(1).max(1) as u32;
+            (start, start.saturating_add(limit - 1))
+        })
     } else {
         None
     };
@@ -1146,7 +1150,7 @@ fn stage_card(op: &Op, p: &Pal, header: El, body: El) -> El {
         .pb(9.0)
         .gap(6.0)
         .radius(12.0)
-        .fill(p.bg_deep.alpha(0.92))
+        .fill(p.layer1.alpha(0.88))
         .border(1.0, p.border_muted)
         .box_shadow(Pal::ring_out(p.ring))
         .child(header)
@@ -1231,11 +1235,24 @@ fn diff_line_row(p: &Pal, key: String, kind: DiffKind, number: Option<u32>, line
         )
 }
 
-fn file_stage(s: &App, p: &Pal, session: &str, op: &Op, kind: StageKind) -> Option<El> {
+fn file_stage(
+    s: &App,
+    p: &Pal,
+    session: &str,
+    op: &Op,
+    kind: StageKind,
+    waiting: bool,
+) -> Option<El> {
     let path = op.follow.as_ref()?.path.clone();
     let (chip_label, chip_color) = match (kind, &op.status) {
         (StageKind::Read, _) => (t!("rune.athelia.execution.stage.read").to_owned(), p.accent),
         (StageKind::Edit, ToolStatus::Pending) => (
+            t!("rune.athelia.execution.stage.proposed").to_owned(),
+            p.warning,
+        ),
+        // While a permission request holds the edit, the tool is reported running; label it
+        // honestly as the proposed edit that is still waiting for approval.
+        (StageKind::Edit, ToolStatus::Running) if waiting => (
             t!("rune.athelia.execution.stage.proposed").to_owned(),
             p.warning,
         ),
@@ -1496,6 +1513,67 @@ fn shell_stage(p: &Pal, op: &Op) -> El {
     stage_card(op, p, header, body)
 }
 
+fn stage_request(session: &str, op: &Op, kind: StageKind) -> Option<(String, String, bool, bool)> {
+    let path = op.follow.as_ref()?.path.clone();
+    let key = format!(
+        "{session}:{}:{}:{:x}",
+        op.tool.id,
+        status_key(&op.status),
+        op.tool.payload.summary().metadata_hash
+    );
+    let force =
+        kind == StageKind::Edit && matches!(op.status, ToolStatus::Running | ToolStatus::Completed);
+    let ensure =
+        kind == StageKind::Read || (kind == StageKind::Edit && op.status == ToolStatus::Pending);
+    Some((key, path, force, ensure))
+}
+
+/// The live work stage rendered inline inside the running turn's tail (below the work steps,
+/// above the Working status). It follows the current operation's real artifact: read previews
+/// open when the read lands, edits show the proposed/real file and applied patch, and shell
+/// calls show the real command and output. The next operation replaces it; the settled turn
+/// closes it automatically.
+pub(super) fn inline_stage(s: &App, p: &Pal, session: &str) -> Option<El> {
+    let live = rune::Tracked::untracked(&s.execution_visibility).live;
+    if !live {
+        return None;
+    }
+    let view = build_turn(s, session)?;
+    let (_, op, kind) = stage_op(&view)?;
+    let waiting = view.state == ExecState::Waiting;
+    let stage = match kind {
+        StageKind::Shell => shell_stage(p, op),
+        StageKind::Read | StageKind::Edit => file_stage(s, p, session, op, kind, waiting)?,
+    };
+    let stage_req = stage_request(session, op, kind);
+    let sid = session.to_owned();
+    Some(stage.on_layout_tx(move |s: &mut App, _rect, _tx: &mut Tx| {
+        if let Some((key, path, force, ensure)) = &stage_req
+            && s.execution_follow.stage.as_deref() != Some(key.as_str())
+        {
+            s.execution_follow.stage = Some(key.clone());
+            if *force {
+                crate::files::read_file(s, &sid, path, true);
+            } else if *ensure {
+                s.ensure_file_loaded(&sid, path);
+            }
+        }
+    }))
+}
+
+/// Memo stamp for the inline live stage: refreshes the timeline area when the shown session's
+/// file documents load or refresh (read landing, edit reload) while a live stage is visible.
+pub(super) fn inline_stage_stamp(s: &App, session: &str) -> u64 {
+    let live = rune::Tracked::untracked(&s.execution_visibility).live;
+    let docs = s
+        .files_untracked()
+        .sessions
+        .get(session)
+        .map(|ws| ws.docs_rev)
+        .unwrap_or(0);
+    docs.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(live)
+}
+
 /// The pinned live execution strip, mounted under the session header when the latest turn has
 /// real tool activity. Its `region_with` rebuilds independently from the timeline; active turns
 /// subscribe to the 1 Hz clock for elapsed time only.
@@ -1657,15 +1735,10 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
                 .on_press(|s: &mut App, tx: &mut Tx| toggle_live(s, tx)),
             )
     };
-    // Only the strip area paints the opaque timeline mask. The live stage below it floats over
-    // the transcript as a translucent card, and the history card is its own card below that.
-    let staged = live.then(|| stage_op(&view)).flatten();
+    // Only the strip area paints the opaque timeline mask. The live work stage renders inline
+    // inside the running turn's tail in the conversation (see `inline_stage`), not under the strip.
     let strip_h = if live { CARD_H } else { COMPACT_CARD_H };
-    let strip_pb = if staged.is_some() {
-        6.0
-    } else {
-        (inset - 8.0 - strip_h).max(6.0)
-    };
+    let strip_pb = (inset - 8.0 - strip_h).max(6.0);
     let strip_wrap = col()
         .key("execution-strip-wrap")
         .w_full()
@@ -1675,45 +1748,12 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
         .pb(strip_pb)
         .child(strip);
     root = root.child(strip_wrap);
-    if let Some((_, op, kind)) = staged {
-        let stage = match kind {
-            StageKind::Shell => Some(shell_stage(p, op)),
-            StageKind::Read | StageKind::Edit => file_stage(s, p, session, op, kind),
-        };
-        if let Some(stage) = stage {
-            root = root.child(stage);
-        }
-    }
     if live && s.execution_visibility.history {
         root = root.child(history_card(s, p, session, &view).mt(6.0));
     }
-    let stage_req: Option<(String, String, bool, bool)> = staged.and_then(|(_, op, kind)| {
-        let path = op.follow.as_ref()?.path.clone();
-        let key = format!(
-            "{session}:{}:{}:{:x}",
-            op.tool.id,
-            status_key(&op.status),
-            op.tool.payload.summary().metadata_hash
-        );
-        let force = kind == StageKind::Edit
-            && matches!(op.status, ToolStatus::Running | ToolStatus::Completed);
-        let ensure = kind == StageKind::Read
-            || (kind == StageKind::Edit && op.status == ToolStatus::Pending);
-        Some((key, path, force, ensure))
-    });
     let follow = latest_follow(&view);
     let follow_session = session.to_owned();
     root = root.on_layout_tx(move |s: &mut App, _rect, tx: &mut Tx| {
-        if let Some((key, path, force, ensure)) = &stage_req
-            && s.execution_follow.stage.as_deref() != Some(key.as_str())
-        {
-            s.execution_follow.stage = Some(key.clone());
-            if *force {
-                crate::files::read_file(s, &follow_session, path, true);
-            } else if *ensure {
-                s.ensure_file_loaded(&follow_session, path);
-            }
-        }
         if !s.execution_visibility.follow || s.execution_visibility.pinned {
             return;
         }
