@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Scripted OpenAI-compatible loopback mock for Athelia runtime verification.
+
+Deterministic, offline, stdlib only. Reads a JSON script (env SCRIPT_FILE):
+  {"steps": [ {"tool": "edit", "args": {...}}, {"text": "final answer"},
+              {"tool": "shell", "args": {"command": "..."},
+               "usage": {"prompt_tokens": 100, "cache_read": 40, "completion_tokens": 5, "reasoning": 2},
+               "delay": 0.0},
+              {"http_error": {"status": 429, "message": "rate limited"}} ]}
+Each request that carries tools consumes the next step. Requests without tools
+(title / summary / auxiliary) are answered without consuming a step.
+Env: MOCK_PORT, MOCK_LOG, MOCK_DELAY_SECONDS, SCRIPT_FILE.
+"""
+import json, os, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("MOCK_PORT", "8340"))
+LOG = os.environ.get("MOCK_LOG", "mock-scripted.jsonl")
+SCRIPT_FILE = os.environ.get("SCRIPT_FILE", "")
+DELAY = float(os.environ.get("MOCK_DELAY_SECONDS", "0"))
+state = {"seq": 0, "step": 0, "spent_usd": 0.0}
+lock = threading.Lock()
+script = {"steps": []}
+if SCRIPT_FILE and os.path.exists(SCRIPT_FILE):
+    with open(SCRIPT_FILE, "r", encoding="utf-8") as f:
+        script = json.load(f)
+
+
+def flatten(x):
+    if isinstance(x, str):
+        return x
+    if isinstance(x, list):
+        return "\n".join(flatten(i) for i in x)
+    if isinstance(x, dict):
+        return "\n".join(flatten(v) for v in x.values())
+    return str(x) if x is not None else ""
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _json(self, status, obj):
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path.startswith("/health"):
+            self._json(200, {"ok": True})
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except Exception:
+            self._json(400, {"error": {"message": "bad json"}})
+            return
+        if self.path.startswith("/__reset"):
+            with lock:
+                script["steps"] = body.get("steps") or []
+                state["step"] = 0
+                state["reset_count"] = state.get("reset_count", 0) + 1
+            self._json(200, {"ok": True, "steps": len(script["steps"])})
+            return
+        tools = body.get("tools") or []
+        messages = body.get("messages") or []
+        alltext = flatten(messages) + flatten(body.get("system") or body.get("instructions") or "")
+        low = alltext.lower()
+        with lock:
+            state["seq"] += 1
+            myseq = state["seq"]
+            if not tools:
+                if "summarize the conversation above" in low or "compact" in low:
+                    decision = {"text": "Summary of the task so far."}
+                else:
+                    decision = {"text": "Scripted task"}
+                is_primary = False
+            else:
+                steps = script.get("steps") or []
+                idx = state["step"]
+                state["step"] += 1
+                if idx < len(steps):
+                    decision = dict(steps[idx])
+                else:
+                    decision = {"text": "Done."}
+                is_primary = True
+        rid = f"chatcmpl-scripted{myseq}"
+        if decision.get("http_error"):
+            he = decision["http_error"]
+            with lock:
+                with open(LOG, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "http_error": he, "step": state["step"] - 1}) + "\n")
+            self._json(int(he.get("status", 500)), {"error": {"message": he.get("message", "scripted error"), "type": "scripted_error"}})
+            return
+        if decision.get("delay"):
+            time.sleep(float(decision["delay"]))
+        if DELAY > 0 and is_primary:
+            time.sleep(DELAY)
+        kind = "tool" if decision.get("tool") else "text"
+        payload = (decision.get("tool"), decision.get("args") or {}) if kind == "tool" else decision.get("text", "")
+        usage_override = decision.get("usage") or {}
+        alltext2 = alltext + (json.dumps(payload) if kind == "tool" else str(payload))
+        ptok = int(usage_override.get("prompt_tokens", max(1, len(alltext2) // 4)))
+        ctext = json.dumps(payload[1]) if kind == "tool" else payload
+        ctok = int(usage_override.get("completion_tokens", max(1, len(ctext) // 4)))
+        cache_read = int(usage_override.get("cache_read", 0))
+        reasoning = int(usage_override.get("reasoning", 0))
+        cache_write = int(usage_override.get("cache_write", 0))
+        usage = {
+            "prompt_tokens": ptok,
+            "completion_tokens": ctok + reasoning,
+            "total_tokens": ptok + ctok + reasoning,
+            "prompt_tokens_details": {"cached_tokens": cache_read},
+            "completion_tokens_details": {"reasoning_tokens": reasoning},
+        }
+        with lock:
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "step": state["step"] - 1 if is_primary else None,
+                    "kind": kind, "tool": payload[0] if kind == "tool" else None, "args": payload[1] if kind == "tool" else None,
+                    "usage": usage, "accepted": True,
+                    "model": body.get("model"), "reasoning_effort": body.get("reasoning_effort"),
+                    "max_tokens": body.get("max_tokens") or body.get("max_completion_tokens"),
+                    "has_test_secret": "ATHELIA_TEST_SECRET" in alltext,
+                }) + "\n")
+        if body.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+            def chunk(delta, finish=None, usage_obj=None, include_usage=False):
+                c = {"id": rid, "object": "chat.completion.chunk", "created": int(time.time()), "model": body.get("model") or "mock-1",
+                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+                if include_usage:
+                    c["usage"] = usage_obj
+                return f"data: {json.dumps(c)}\n\n"
+
+            out = [chunk({"role": "assistant", "content": ""})]
+            hold = float(decision.get("hold", 0) or 0)
+            if kind == "tool":
+                tname, targs = payload
+                args = json.dumps(targs)
+                out.append(chunk({"tool_calls": [{"index": 0, "id": f"call_{rid}_{myseq}", "type": "function", "function": {"name": tname, "arguments": ""}}]}))
+                out.append(chunk({"tool_calls": [{"index": 0, "function": {"arguments": args}}]}))
+                try:
+                    for line in out:
+                        self.wfile.write(line.encode("utf-8"))
+                        self.wfile.flush()
+                    if hold > 0:
+                        time.sleep(hold)
+                    self.wfile.write(chunk({}, finish="tool_calls", usage_obj=usage, include_usage=True).encode("utf-8"))
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                first = payload[: max(1, len(payload) // 2)]
+                rest = payload[len(first):]
+                out.append(chunk({"content": first}))
+                out.append(chunk({"content": rest}))
+                out.append(chunk({}, finish="stop", usage_obj=usage, include_usage=True))
+                out.append("data: [DONE]\n\n")
+                try:
+                    # Send the beginning of the stream, optionally stall mid-generation, then finish.
+                    self.wfile.write(out[0].encode("utf-8"))
+                    self.wfile.write(out[1].encode("utf-8"))
+                    self.wfile.flush()
+                    if hold > 0:
+                        time.sleep(hold)
+                    for line in out[2:]:
+                        self.wfile.write(line.encode("utf-8"))
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+        else:
+            if kind == "tool":
+                tname, targs = payload
+                msg = {"role": "assistant", "content": "", "tool_calls": [{"id": f"call_{rid}_{myseq}", "type": "function", "function": {"name": tname, "arguments": json.dumps(targs)}}]}
+                fr = "tool_calls"
+            else:
+                msg = {"role": "assistant", "content": payload}
+                fr = "stop"
+            self._json(200, {"id": rid, "object": "chat.completion", "created": int(time.time()), "model": body.get("model") or "mock-1",
+                             "choices": [{"index": 0, "message": msg, "finish_reason": fr}], "usage": usage})
+
+
+if __name__ == "__main__":
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print(f"scripted mock listening 127.0.0.1:{PORT} log={LOG} steps={len(script.get('steps') or [])}", flush=True)
+    srv.serve_forever()

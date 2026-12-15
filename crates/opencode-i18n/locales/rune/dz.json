@@ -294,5 +294,10 @@
   "rune.athelia.workspace_check.missing_help": "The selected workspace folder does not exist. Choose another folder or reopen the project.",
   "rune.athelia.workspace_check.readonly_help": "This workspace is read-only; editing capability is restricted.",
   "rune.athelia.workspace_check.non_git_help": "This folder is not a Git repository; version control features are unavailable.",
-  "rune.athelia.workspace_check.unreadable_help": "Athelia cannot read this folder. Check permissions or choose another folder."
+  "rune.athelia.workspace_check.unreadable_help": "Athelia cannot read this folder. Check permissions or choose another folder.",
+  "rune.athelia.execution.awaiting_approval": "Waiting for approval: {{target}}",
+  "rune.athelia.execution.stage.awaiting_approval": "Awaiting approval",
+  "rune.athelia.execution.stage.truncated_earlier": "Earlier output omitted",
+  "rune.athelia.execution.stage.diff_partial": "Showing {{shown}} of {{total}} diff lines",
+  "rune.athelia.execution.stage.current_file": "Current file"
 }

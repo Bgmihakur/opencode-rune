@@ -31,9 +31,9 @@ const CARD_H: f32 = 74.0;
 const COMPACT_CARD_H: f32 = 40.0;
 const HISTORY_MAX_H: f32 = 210.0;
 const STAGE_FILE_LINES: usize = 6;
-const STAGE_DIFF_LINES: usize = 6;
+const STAGE_DIFF_LINES: usize = 120;
 const STAGE_SHELL_LINES: usize = 5;
-const STAGE_OUTPUT_LIMIT: usize = 8192;
+const STAGE_OUTPUT_LIMIT: usize = 4096;
 
 const GLOBAL: &str = "opencode.global.dat";
 const VISIBILITY_KEY: &str = "athelia.execution.visibility";
@@ -345,7 +345,7 @@ fn op_stage_kind(tool: &ToolPart) -> Option<StageKind> {
     }
 }
 
-fn tool_operation(tool: &ToolPart) -> String {
+fn tool_operation(tool: &ToolPart, awaiting_approval: bool) -> String {
     let name = tool.name.as_str();
     let raw_title = tool.title();
     let target = if raw_title.trim().is_empty() {
@@ -379,6 +379,10 @@ fn tool_operation(tool: &ToolPart) -> String {
         "shell" | "bash" => match tool.status {
             ToolStatus::Completed => t!("rune.athelia.execution.ran", target = target),
             ToolStatus::Error => t!("rune.athelia.execution.command_failed", target = target),
+            // A shell request held by a permission prompt has not started executing yet.
+            _ if awaiting_approval => {
+                t!("rune.athelia.execution.awaiting_approval", target = target)
+            }
             _ => t!("rune.athelia.execution.running_command", target = target),
         },
         "task" | "subagent" => t!("rune.athelia.execution.started", target = target),
@@ -476,6 +480,7 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
     let mut turn_end: Option<i64> = None;
     let mut last_open = false;
     let mut last_error = false;
+    let attention = s.family_requests(session).0.is_some();
     for msg in &t.messages[start + 1..] {
         let Message::Assistant(a) = msg else { continue };
         if a.created > 0 {
@@ -494,8 +499,9 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
                 .summary()
                 .ran()
                 .or((a.created > 0).then_some(a.created));
+            let pending_op = matches!(tool.status, ToolStatus::Pending | ToolStatus::Running);
             raw.push(RawOp {
-                label: tool_operation(tool),
+                label: tool_operation(tool, attention && pending_op),
                 status: tool.status.clone(),
                 start: op_start,
                 step_completed: completed,
@@ -504,7 +510,6 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
             });
         }
     }
-    let attention = s.family_requests(session).0.is_some();
     let busy = s.session_busy(session) || s.session_executing(session);
     let has_running = raw.iter().any(|o| o.status == ToolStatus::Running);
     let state = if attention {
@@ -932,29 +937,26 @@ struct DiffPreview {
     lines: Vec<(DiffKind, Option<u32>, String)>,
     added: usize,
     removed: usize,
+    total_lines: usize,
+    partial: bool,
 }
 
-/// Parses the first hunk of a real unified patch from edit/write metadata. Returns `None` when
-/// the metadata carries no parseable patch (the caller then shows real file content instead).
+/// Parses every file and every hunk of a real unified patch from edit/write metadata. Up to
+/// `max_lines` changed/context lines are returned; `partial` is true when the patch continues
+/// beyond that preview so the UI can disclose that it is showing only part of the diff.
 fn diff_preview(patch: &str, max_lines: usize) -> Option<DiffPreview> {
     let mut all: Vec<(DiffKind, Option<u32>, String)> = Vec::new();
     let mut new_no: u32 = 0;
     let mut in_hunk = false;
-    let mut seen_hunk = false;
     let mut added = 0usize;
     let mut removed = 0usize;
     for raw in patch.lines() {
         let line = raw.trim_end_matches('\r');
         if line.starts_with("Index: ") || line.starts_with("diff --git ") {
-            if in_hunk {
-                break;
-            }
+            in_hunk = false;
             continue;
         }
         if line.starts_with("@@ ") {
-            if seen_hunk {
-                break;
-            }
             let plus = line
                 .split('+')
                 .nth(1)
@@ -963,14 +965,18 @@ fn diff_preview(patch: &str, max_lines: usize) -> Option<DiffPreview> {
                 .unwrap_or(1);
             new_no = plus;
             in_hunk = true;
-            seen_hunk = true;
             continue;
         }
         if !in_hunk {
             continue;
         }
         if line.starts_with("@@") {
-            break;
+            in_hunk = false;
+            continue;
+        }
+        if line.starts_with('\\') {
+            // "\ No newline at end of file"
+            continue;
         }
         let (kind, body) = if let Some(t) = line.strip_prefix('+') {
             (DiffKind::Added, t)
@@ -999,20 +1005,26 @@ fn diff_preview(patch: &str, max_lines: usize) -> Option<DiffPreview> {
         added += added_inc;
         removed += removed_inc;
         all.push((kind, number, clip_chars(&body.replace('\t', "    "), 140)));
-        if all.len() >= 600 {
-            break;
-        }
     }
     if !all.iter().any(|(kind, _, _)| *kind != DiffKind::Context) {
         return None;
     }
-    let first_change = all
-        .iter()
-        .position(|(kind, _, _)| *kind != DiffKind::Context)
-        .unwrap_or(0);
-    let start = first_change.saturating_sub(2);
-    let lines: Vec<(DiffKind, Option<u32>, String)> =
-        all.into_iter().skip(start).take(max_lines).collect();
+    let total_lines = all.len();
+    let mut lines = all;
+    let partial = if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        true
+    } else {
+        let first_change = lines
+            .iter()
+            .position(|(kind, _, _)| *kind != DiffKind::Context)
+            .unwrap_or(0);
+        let start = first_change.saturating_sub(2);
+        if start > 0 {
+            lines.drain(0..start);
+        }
+        false
+    };
     if lines.is_empty() {
         return None;
     }
@@ -1020,7 +1032,75 @@ fn diff_preview(patch: &str, max_lines: usize) -> Option<DiffPreview> {
         lines,
         added,
         removed,
+        total_lines,
+        partial,
     })
+}
+
+/// All file patches carried by an edit/write tool payload, in order (multiple files included).
+fn all_file_patches(tool: &ToolPart) -> String {
+    let count = tool.payload.summary().files().len().max(1);
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..count {
+        if let Some(p) = tool.payload.file_patch(i)
+            && !p.trim().is_empty()
+        {
+            out.push(p);
+        }
+    }
+    if out.is_empty()
+        && let Some(p) = tool.payload.file_patch(0)
+    {
+        out.push(p);
+    }
+    out.join("\n")
+}
+
+/// Parses the recorded result text of a completed `read` tool call into a settled, historical
+/// preview (the content as it was read at operation time, independent of later file changes).
+fn parse_read_output(text: &str) -> Option<FilePreview> {
+    let mut lines: Vec<(u32, String)> = Vec::new();
+    let mut header_end: Option<u32> = None;
+    for raw in text.lines() {
+        let line = raw.trim_end_matches('\r');
+        if line.starts_with("Read file ") {
+            if let Some(idx) = line.rfind("lines ") {
+                let mut parts = line[idx + 6..].split('-');
+                let start = parts.next().and_then(|s| s.trim().parse::<u32>().ok());
+                let end = parts.next().and_then(|s| s.trim().parse::<u32>().ok());
+                if let (Some(_), Some(b)) = (start, end) {
+                    header_end = Some(b);
+                }
+            }
+            continue;
+        }
+        let Some(colon) = line.find(": ") else {
+            continue;
+        };
+        let (num_part, rest) = line.split_at(colon);
+        if let Ok(n) = num_part.trim().parse::<u32>() {
+            let content = rest.strip_prefix(": ").unwrap_or("");
+            lines.push((n, clip_chars(&content.replace('\t', "    "), 140)));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let start = lines.first().map(|(n, _)| *n).unwrap_or(1);
+    let end = lines.last().map(|(n, _)| *n).unwrap_or(start);
+    let total = header_end.unwrap_or(end).max(end) as usize;
+    Some(FilePreview::Text {
+        lines,
+        total,
+        start,
+        end,
+        focus: None,
+    })
+}
+
+fn historical_read_preview(op: &Op) -> Option<FilePreview> {
+    let text = op.tool.payload.output(&op.status)?;
+    parse_read_output(&text)
 }
 
 fn edit_focus_string(tool: &ToolPart, prefer_new: bool) -> Option<String> {
@@ -1270,40 +1350,100 @@ fn file_stage(
         ),
         _ => (String::new(), p.muted),
     };
-    let mut meta_el: Option<El> = None;
+    let mut meta_items: Vec<El> = Vec::new();
     let mut body = col().key("stage-body").w_full().px(6.0).gap(1.0).shrink();
     let completed_edit = kind == StageKind::Edit && op.status == ToolStatus::Completed;
-    let mut rendered_diff = false;
-    if completed_edit
-        && let Some(patch) = op.tool.payload.file_patch(0)
-        && let Some(diff) = diff_preview(&patch, STAGE_DIFF_LINES)
+    let completed_read = kind == StageKind::Read && op.status == ToolStatus::Completed;
+    let mut rendered = false;
+    if completed_edit {
+        let patch = all_file_patches(&op.tool);
+        if let Some(diff) = diff_preview(&patch, STAGE_DIFF_LINES) {
+            rendered = true;
+            let files = op.tool.payload.summary().files();
+            let (added, removed) = if files.is_empty() {
+                (diff.added as u64, diff.removed as u64)
+            } else {
+                (
+                    files.iter().map(|f| f.additions).sum::<u64>(),
+                    files.iter().map(|f| f.deletions).sum::<u64>(),
+                )
+            };
+            meta_items.push(
+                text(format!("+{added} -{removed}"))
+                    .font(META)
+                    .color(p.muted)
+                    .shrink(),
+            );
+            if diff.partial {
+                meta_items.push(
+                    text(t!(
+                        "rune.athelia.execution.stage.diff_partial",
+                        shown = diff.lines.len(),
+                        total = diff.total_lines
+                    ))
+                    .font(META)
+                    .color(p.warning)
+                    .shrink(),
+                );
+            }
+            for (i, (diff_kind, number, content)) in diff.lines.iter().enumerate() {
+                body = body.child(diff_line_row(
+                    p,
+                    format!("stage-diff-{i}"),
+                    *diff_kind,
+                    *number,
+                    content,
+                ));
+            }
+        }
+    }
+    // Completed reads show the content recorded with the operation (historical evidence),
+    // independent of any later edits to the workspace file.
+    if !rendered
+        && completed_read
+        && let Some(FilePreview::Text {
+            lines,
+            total,
+            start,
+            end,
+            focus,
+        }) = historical_read_preview(op)
     {
-        rendered_diff = true;
-        let (added, removed) = op
-            .tool
-            .payload
-            .summary()
-            .files()
-            .first()
-            .map(|f| (f.additions, f.deletions))
-            .unwrap_or((diff.added as u64, diff.removed as u64));
-        meta_el = Some(
-            text(format!("+{added} -{removed}"))
-                .font(META)
-                .color(p.muted)
-                .shrink(),
+        rendered = true;
+        meta_items.push(
+            text(t!(
+                "rune.athelia.execution.stage.lines",
+                start = start,
+                end = end,
+                total = total
+            ))
+            .font(META)
+            .color(p.muted)
+            .shrink(),
         );
-        for (i, (diff_kind, number, content)) in diff.lines.iter().enumerate() {
-            body = body.child(diff_line_row(
+        for (number, content) in lines {
+            let highlight = focus == Some(number);
+            body = body.child(file_line_row(
                 p,
-                format!("stage-diff-{i}"),
-                *diff_kind,
-                *number,
-                content,
+                format!("stage-line-{number}"),
+                number,
+                &content,
+                highlight,
             ));
         }
     }
-    if !rendered_diff {
+    if !rendered {
+        // Live workspace document fallback (proposed edits, or when a completed operation's
+        // recorded output cannot be parsed). Label it as the current file so it is never
+        // mistaken for historical evidence.
+        if kind == StageKind::Edit || completed_read {
+            meta_items.push(
+                text(t!("rune.athelia.execution.stage.current_file"))
+                    .font(META)
+                    .color(p.muted)
+                    .shrink(),
+            );
+        }
         let focus = if kind == StageKind::Edit {
             edit_focus_string(&op.tool, completed_edit)
         } else {
@@ -1366,7 +1506,7 @@ fn file_stage(
                 end,
                 focus,
             } => {
-                meta_el = Some(
+                meta_items.push(
                     text(t!(
                         "rune.athelia.execution.stage.lines",
                         start = start,
@@ -1407,12 +1547,12 @@ fn file_stage(
                 .shrink()
                 .min_w(0.0),
         )
-        .children(meta_el)
+        .children(meta_items)
         .child(stage_chip(p, chip_label, chip_color));
     Some(stage_card(op, p, header, body))
 }
 
-fn shell_stage(p: &Pal, op: &Op) -> El {
+fn shell_stage(p: &Pal, op: &Op, waiting: bool) -> El {
     let summary = op.tool.payload.summary();
     let command = summary
         .input
@@ -1422,6 +1562,8 @@ fn shell_stage(p: &Pal, op: &Op) -> El {
         .unwrap_or_else(|| op.label.clone());
     let completed = op.status == ToolStatus::Completed;
     let failed = op.status == ToolStatus::Error;
+    let pending_approval =
+        waiting && matches!(op.status, ToolStatus::Pending | ToolStatus::Running);
     let (chip_label, chip_color) = if completed {
         match summary.exit() {
             Some(0) => (
@@ -1439,16 +1581,22 @@ fn shell_stage(p: &Pal, op: &Op) -> El {
             t!("rune.athelia.execution.stage.failed").to_owned(),
             p.warning,
         )
+    } else if pending_approval {
+        (
+            t!("rune.athelia.execution.stage.awaiting_approval").to_owned(),
+            p.warning,
+        )
     } else {
         (
             t!("rune.athelia.execution.stage.running").to_owned(),
             p.accent,
         )
     };
+    // Genuine tail of the real output: failure messages at the end of long output stay visible.
     let raw = op
         .tool
         .payload
-        .output_prefix(&op.status, STAGE_OUTPUT_LIMIT)
+        .output_suffix(&op.status, STAGE_OUTPUT_LIMIT)
         .map(|c| c.into_owned())
         .unwrap_or_default();
     let truncated = op.tool.payload.output_len(&op.status) > STAGE_OUTPUT_LIMIT;
@@ -1471,6 +1619,13 @@ fn shell_stage(p: &Pal, op: &Op) -> El {
                 .color(p.faint),
         );
     } else {
+        if truncated {
+            body = body.child(
+                text(t!("rune.athelia.execution.stage.truncated_earlier"))
+                    .font(META)
+                    .color(p.faint),
+            );
+        }
         for (i, line) in lines.iter().enumerate() {
             body = body.child(
                 text(line.clone())
@@ -1482,13 +1637,6 @@ fn shell_stage(p: &Pal, op: &Op) -> El {
                         p.text.alpha(0.88)
                     })
                     .truncate(),
-            );
-        }
-        if truncated {
-            body = body.child(
-                text(t!("rune.athelia.execution.stage.truncated"))
-                    .font(META)
-                    .color(p.faint),
             );
         }
     }
@@ -1521,10 +1669,11 @@ fn stage_request(session: &str, op: &Op, kind: StageKind) -> Option<(String, Str
         status_key(&op.status),
         op.tool.payload.summary().metadata_hash
     );
+    // Read previews render the content recorded with the read operation itself, so they no
+    // longer depend on fetching the current workspace document.
     let force =
         kind == StageKind::Edit && matches!(op.status, ToolStatus::Running | ToolStatus::Completed);
-    let ensure =
-        kind == StageKind::Read || (kind == StageKind::Edit && op.status == ToolStatus::Pending);
+    let ensure = kind == StageKind::Edit && op.status == ToolStatus::Pending;
     Some((key, path, force, ensure))
 }
 
@@ -1544,7 +1693,7 @@ pub(super) fn inline_stage(s: &App, p: &Pal, session: &str) -> Option<El> {
     let (_, op, kind) = stage_op(&view)?;
     let waiting = view.state == ExecState::Waiting;
     let stage = match kind {
-        StageKind::Shell => shell_stage(p, op),
+        StageKind::Shell => shell_stage(p, op, waiting),
         StageKind::Read | StageKind::Edit => file_stage(s, p, session, op, kind, waiting)?,
     };
     let stage_req = stage_request(session, op, kind);

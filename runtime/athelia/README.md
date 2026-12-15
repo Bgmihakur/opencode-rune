@@ -1,0 +1,113 @@
+# Athelia Session & Task Runtime (Phase 2 harness engineering)
+
+Engine-side runtime layer for Athelia (ATH-ELIA-ARCH-01), implemented as an OpenCode 2.4.2
+server plugin (`plugin/athelia-runtime.js`) plus an offline verification suite
+(`verify/`). It sits in the real tool/model execution path through the engine's documented
+plugin hooks (`permission.evaluate`, `tool.execute.before/after`, `shell.create.before`,
+`session.prompt/context/retry`, `event.subscribe`) and never changes prompts, context, reasoning
+settings, tools or providers (IEF experiments stay outside the default path).
+
+## Layout
+
+```
+runtime/athelia/
+  plugin/athelia-runtime.js     runtime plugin (plain ESM JS, node builtins only)
+  verify/rt_harness.py          isolated loopback harness (scripted mock + opencode serve)
+  verify/scripted_mock.py       deterministic OpenAI-compatible mock with scripted steps/usage
+  verify/run_tests.py           20 offline scenarios for P0.2–P0.6
+  verify/fixtures/pricing_repo/ small Python fixture repo
+  install.py                    copies the plugin into an engine config dir's plugin/ folder
+```
+
+## Install into an engine config dir
+
+```powershell
+python runtime/athelia/install.py --config-dir <opencode config dir>
+```
+
+The engine discovers `<config dir>/plugin/athelia-runtime.js` (verified against local
+`@opencode/cli` 2.4.2). Runtime state lives in `ATHELIA_RUNTIME_DIR` when set, otherwise
+`~/.athelia/runtime` (the desktop app mirrors its trust list to `trust.json` there).
+
+## State files (runtime dir)
+
+| file | purpose |
+|---|---|
+| `policy.json` | operator/desktop policy: per-workspace `trusted`, `readOnly`, `requireApproval`, `grants`, `denyShellPatterns`, `stripEnvPatterns`, `shellTimeoutMs`, `maxFailureRepeats`, `maxModelRetries`, `budget {maxRequests,maxCostUsd,maxTokens}`, `verify {command:[...],timeoutMs}`. Missing workspace entry = untrusted preview-only. |
+| `trust.json` | desktop trust list `{"trusted":[canonical roots]}` (written by the Rune fork on Trust/Revoke when the workspace card is used). |
+| `runtime-grants.json` | exact, revocable grants created when the user answers "Always" to a runtime-required approval (`action` + exact `resources` list). |
+| `journal.jsonl` | append-only execution journal (tasks, ops with pre/post hashes, approvals, policy denials, usage ledger, verification, recovery, cancellations). |
+| `recovery.json` | summary written at every runtime start: recovered in-flight ops, classifications, ambiguous charges, orphaned/restored pending approvals, blocked fingerprints, policy/isolation disclosure. |
+| `state.json` | lightweight snapshot of tasks/active shells for tooling. |
+
+## What each P0 milestone gets (all enforced in the plugin)
+
+- **P0.2 Durable execution & recovery** — write-ahead `op.started` journal before every tool call
+  with operation identity (`session:call`), arguments hash/fingerprint, pre-image hash and
+  planned post-state hash (edit handles engine line-ending normalization; write hashes content).
+  On restart, in-flight ops are reconciled from workspace state: `applied` / `not_applied` /
+  `unknown`; applied and unknown fingerprints are blocked from replay
+  (`duplicate_side_effect`) so a crash immediately after a file modification (or shell side
+  effect) never applies it twice. Shell ops cannot be proven from the filesystem → unknown
+  outcome + replay block. Pending approvals recorded before a crash are reported as
+  `lostPendingApprovals` when the engine does not retain them after restart; the model retry is
+  re-evaluated and re-asks.
+- **P0.3 Permissions & isolation** — untrusted workspaces are preview-only (read/glob/grep/
+  question only); read-only workspaces block edits/shell; file tools are canonicalized with
+  realpath (symlinks/junctions) and must stay inside the workspace; external-directory reads/
+  edits denied; network tools denied unless `allowNetworkTools`; shell deny patterns (built-in
+  destructive patterns + policy); shell env strips API keys/tokens/secrets/passwords (built-in
+  suffix rules + `stripEnvPatterns`); actions in `requireApproval` (default `["shell"]`) require
+  exact `action + resources` grants even if engine rules/saved "always" patterns would allow
+  them; "Always" creates an exact runtime grant (revocable by removing/revoking it); every
+  decision is journaled. **No OS-level sandbox in this build** — disclosure is stored in
+  `recovery.json` (`policy.isolation`); shell commands still run with host-user filesystem/
+  network authority, bounded by approvals, deny patterns, env stripping and subprocess-tree
+  ownership.
+- **P0.4 Cancellation & failure recovery** — cancellation (`session.execution.interrupted`)
+  triggers runtime termination of owned shell subprocess trees (Windows process-table watcher,
+  because the engine's shell kill can orphan grandchildren); engine shell timeouts that move a
+  command to the background are converted into a timeout failure and the process tree is killed;
+  retries are vetoed after cancellation and beyond `maxModelRetries`; identical failing tool
+  calls open a circuit breaker after `maxFailureRepeats` in a task; shell timeout is clamped to
+  `shellTimeoutMs`.
+- **P0.5 Independent verification** — at execution settle the runtime itself runs the configured
+  verify command (never the model) in the workspace with sanitized env and timeout and records
+  exit code, duration, output tail, applied ops with hashes and changed files. Task states:
+  `verified`, `completed` (no verify configured), `unverified` (verify could not be established:
+  spawn error/timeout), `failed` (execution failed or checks failed — catches false completion),
+  `interrupted`, `blocked` (runtime refused a required action).
+- **P0.6 Provider / economics infrastructure** — usage ledger per model step from engine
+  `session.step.ended` events: model ref (provider/model#variant), fresh input, cached input,
+  output, reasoning, cache read/write, cost USD, finish reason; engine cost reconciles exactly
+  with token arithmetic; per-task `task.usage` totals; hard budgets (`maxRequests`, `maxCostUsd`,
+  `maxTokens`) refuse the next model request locally before any provider call
+  (`budget.exceeded`, task `blocked`); open model steps at cancellation/crash are recorded as
+  `usage.ambiguous` with `reconciliation: pending`.
+
+## Verification (offline, loopback only)
+
+```powershell
+python runtime/athelia/verify/run_tests.py
+```
+
+Uses only `127.0.0.1` loopback servers and the deterministic scripted mock. Results are written
+to `%TEMP%\athelia-runtime-verify\results\results.json`. The suite covers 20 scenarios / 137
+checks (journal, crash-after-edit fault injection, external crash during a shell side effect,
+pending approval restore, untrusted/trust toggle, read-only, path/junction boundary, exact/
+revocable approvals, secret redaction + shell deny + network, cancellation tree kill, retry veto,
+failure circuit breaker, shell timeout, false-completion failure, unverified, completed, usage
+ledger + model identity, request budget, cost budget, ambiguous charge on cancel).
+
+## Honest limitations
+
+- OS-enforced filesystem/network isolation is not available in this build; the plugin enforces
+  tool-level boundaries, approvals, env redaction and subprocess ownership and says so in
+  `recovery.json`.
+- Shell command analysis for external paths relies on the engine's scanner plus runtime deny
+  patterns; arbitrary code inside an approved shell command still has host user authority.
+- The runtime is loaded as an engine plugin; product packaging must copy it into the engine
+  config dir (see `install.py`). The desktop trust toggle mirrors to `trust.json`; read-only and
+  budget/verify policy currently come from `policy.json`.
+- Verification `verify.command` is an operator/desktop policy setting, not an
+  automatically discovered repository script (P0.1 test candidates are never auto-run).

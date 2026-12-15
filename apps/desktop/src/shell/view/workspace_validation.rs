@@ -69,6 +69,31 @@ impl WorkspaceState {
         if s.persists() {
             crate::storage::set_json(GLOBAL, TRUST_KEY, &json!({ "trusted": self.trusted }));
         }
+        self.sync_runtime_trust();
+    }
+
+    /// Mirror the desktop trust list to the Athelia runtime's trust file so the engine-side
+    /// runtime enforces the same trust decision. The runtime directory is `ATHELIA_RUNTIME_DIR`
+    /// when set, otherwise `~/.athelia/runtime` (the runtime plugin's default).
+    fn sync_runtime_trust(&self) {
+        let dir = std::env::var_os("ATHELIA_RUNTIME_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .or_else(|| std::env::var_os("HOME"))
+                    .filter(|v| !v.is_empty())
+                    .map(|home| PathBuf::from(home).join(".athelia").join("runtime"))
+            });
+        let Some(dir) = dir else { return };
+        if fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let body = json!({ "trusted": self.trusted });
+        let tmp = dir.join(format!("trust.json.{}.tmp", std::process::id()));
+        if fs::write(&tmp, body.to_string()).is_ok() {
+            let _ = fs::rename(&tmp, dir.join("trust.json"));
+        }
     }
 }
 

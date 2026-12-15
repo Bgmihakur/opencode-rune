@@ -306,6 +306,34 @@ impl ColdStr {
         }
     }
 
+    /// Bounded UTF-8 suffix (`<= max_bytes`), keeping the genuine tail of the stored text.
+    pub(crate) fn suffix(&self, max_bytes: usize) -> Cow<'_, str> {
+        if max_bytes == 0 {
+            return Cow::Borrowed("");
+        }
+        match self {
+            Self::Empty => Cow::Borrowed(""),
+            Self::Plain(s) | Self::Incompressible(s) => {
+                let mut start = s.len().saturating_sub(max_bytes);
+                while start < s.len() && !s.is_char_boundary(start) {
+                    start += 1;
+                }
+                Cow::Borrowed(&s[start..])
+            }
+            Self::Compressed { .. } => {
+                let full = self.as_cow();
+                if full.len() <= max_bytes {
+                    return full;
+                }
+                let mut start = full.len() - max_bytes;
+                while start < full.len() && !full.is_char_boundary(start) {
+                    start += 1;
+                }
+                Cow::Owned(full[start..].to_owned())
+            }
+        }
+    }
+
     #[inline]
     pub(crate) fn raw_len(&self) -> usize {
         match self {

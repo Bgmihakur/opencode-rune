@@ -308,6 +308,16 @@ impl ToolPayload {
         slot.map(|s| s.prefix(max_bytes))
     }
 
+    /// Bounded UTF-8 suffix (at most `max_bytes` bytes) of [`Self::output`]: the genuine terminal
+    /// tail, so failure messages at the end of long output are preserved.
+    pub fn output_suffix(&self, status: &ToolStatus, max_bytes: usize) -> Option<Cow<'_, str>> {
+        let slot = match status {
+            ToolStatus::Running => self.0.tail.meta_output(),
+            _ => self.0.tail.content_output().or_else(|| self.0.tail.meta_output()),
+        };
+        slot.map(|s| s.suffix(max_bytes))
+    }
+
     /// Uncompressed byte length of [`Self::output`] in O(1) without decompressing.
     #[inline]
     pub fn output_len(&self, status: &ToolStatus) -> usize {
