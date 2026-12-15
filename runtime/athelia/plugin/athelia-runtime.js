@@ -28,7 +28,7 @@ try {
   console.error("[athelia-runtime] node import failure", String(err));
 }
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const WIN = process.platform === "win32";
 const RT_DIR = (() => {
   const env = process.env.ATHELIA_RUNTIME_DIR;
@@ -368,6 +368,7 @@ function workspacePolicyFor(dir) {
     maxModelRetries: Number(best.maxModelRetries ?? defaults.maxModelRetries ?? 2),
     budget: { ...(defaults.budget || {}), ...(best.budget || {}) },
     verify: best.verify || defaults.verify || null,
+    telemetry: (best.telemetry && typeof best.telemetry === "object") ? best.telemetry : ((defaults.telemetry && typeof defaults.telemetry === "object") ? defaults.telemetry : null),
     isolation: {
       osSandbox: false,
       disclosure: "No OS-level sandbox in this build: file-tool paths are canonicalized and contained to the workspace, shell commands require exact approval and run with host-user filesystem/network authority.",
@@ -1244,6 +1245,25 @@ function createRuntime(ctx) {
   }
 
   // ---- Hook: tool execute.before (P0.2/P0.3/P0.4) -----------------------------------------
+  function classifyToolName(tool) {
+    if (FILE_TOOLS.has(tool)) return (tool === "edit" || tool === "write" || tool === "patch" || tool === "multiedit" || tool === "apply_patch" || tool === "notebook_edit") ? "file_mutation" : "file_read";
+    if (SHELL_TOOLS.has(tool)) return "shell";
+    if (tool === "read") return "file_read";
+    if (tool === "grep" || tool === "glob") return "search";
+    if (tool === "webfetch" || tool === "websearch") return "network";
+    return "other";
+  }
+  function relToolPaths(policy, paths) {
+    const out = [];
+    for (const p of paths || []) {
+      try {
+        const rel = path.relative(policy.canonical, p).replace(/\\/g, "/");
+        if (!rel.startsWith("..") && !path.isAbsolute(rel)) out.push(rel);
+        else out.push("[outside-workspace]");
+      } catch { out.push("[unknown]"); }
+    }
+    return [...new Set(out)];
+  }
   async function onToolBefore(e) {
     const tool = String(e.tool || "");
     const rawInput = e.input && typeof e.input === "object" ? e.input : {};
@@ -1256,12 +1276,18 @@ function createRuntime(ctx) {
     const task = ensureTask(sessionID, "synthetic");
     const taskID = task?.taskID || null;
     const t0 = nowMs();
-    const paths = FILE_TOOLS.has(tool) && tool !== "patch" ? toolPaths(tool, rawInput) : [];
+    const paths = (FILE_TOOLS.has(tool) || tool === "read" || tool === "grep" || tool === "glob") && tool !== "patch" ? toolPaths(tool, rawInput) : [];
+    let rawInputText = "";
+    try { rawInputText = stableStringify(rawInput); } catch { rawInputText = ""; }
+    const inputBytes = rawInputText ? Buffer.byteLength(rawInputText, "utf8") : 0;
+    const inputChars = rawInputText.length;
+    const toolClass = classifyToolName(tool);
+    const filesAccessed = relToolPaths(policy, paths);
     if (journal.broken && (MUTATING_TOOLS.has(tool) || tool === "webfetch" || tool === "websearch")) {
       throw new Error(`Athelia runtime journal unavailable (${journal.lastError || "disk write failed"}); refusing to execute ${tool} without a durable execution record.`);
     }
     const block = (code, message, extra) => {
-      journal.write({ event: "op.blocked", opId, tool, sessionID, taskID, callID, argsHash, fingerprint, code, message, input: clip(rawInput, 1500), ...(extra || {}) });
+      journal.write({ event: "op.blocked", opId, tool, sessionID, taskID, callID, argsHash, fingerprint, code, message, input: clip(rawInput, 1500), inputBytes, inputChars, toolClass, filesAccessed, permissionInterruption: true, ...(extra || {}) });
       markBlocked(sessionID, code);
       const fkey = `${taskID}|${tool}|${argsHash}`;
       journal.failureCounts.set(fkey, (journal.failureCounts.get(fkey) || 0) + 1);
@@ -1316,6 +1342,7 @@ function createRuntime(ctx) {
     const started = journal.write({
       event: "op.started", opId, tool, sessionID, taskID, callID, messageID: e.messageID || null, agent: e.agent || null,
       argsHash, fingerprint, workspace: policy.canonical, trusted: policy.trusted, readOnly: policy.readOnly,
+      toolClass, inputBytes, inputChars, filesAccessed, startedAt: t0,
       input: tool === "edit" || tool === "write" || tool === "patch" ? clip({ path: rawInput.path, filePath: rawInput.filePath, replaceAll: rawInput.replaceAll, bytes: typeof rawInput.content === "string" ? rawInput.content.length : undefined }, 800) : clip(rawInput, 1500),
       fileStates, command: SHELL_TOOLS.has(tool) ? clip(rawInput.command, 1000) : undefined,
       policySnapshot: { trusted: policy.trusted, readOnly: policy.readOnly, allowNetworkTools: policy.allowNetworkTools, requireApproval: policy.requireApproval },
@@ -1357,7 +1384,7 @@ function createRuntime(ctx) {
     }
     const fileStates = (op.fileStates || []).map((f) => {
       const cur = fileState(f.path);
-      return { path: f.path, preHash: f.preHash, plannedPostHash: f.plannedPostHash, postHash: cur.hash, postExists: cur.exists };
+      return { path: f.path, preHash: f.preHash, preExists: f.preExists, plannedPostHash: f.plannedPostHash, postHash: cur.hash, postExists: cur.exists };
     });
     let errorMessage = status === "error" ? String(e.error?.message || e.error || "tool error") : null;
     let resultText = status === "completed" ? (() => {
@@ -1382,12 +1409,24 @@ function createRuntime(ctx) {
         resultText = "";
       }
     }
+    const endedAt = nowMs();
+    const outputBytes = resultText ? Buffer.byteLength(resultText, "utf8") : 0;
+    const outputChars = resultText ? resultText.length : 0;
+    let filesChanged = [];
+    try {
+      const pol = policyFor();
+      filesChanged = relToolPaths(pol, fileStates.filter((f) => (f.postHash !== f.preHash) || (!!f.postExists !== !!f.preExists)).map((f) => f.path));
+    } catch {}
     const rec = journal.write({
       event: status === "completed" ? "op.completed" : "op.failed",
       opId, tool, sessionID, taskID: op.taskID, callID, argsHash: op.argsHash, fingerprint: op.fingerprint,
-      status, durationMs, fileStates, error: errorMessage ? clip(errorMessage, 1200) : null,
+      status, durationMs, startedAt: op.startedAt ?? op.ts ?? null, endedAt, fileStates, error: errorMessage ? clip(errorMessage, 1200) : null,
       resultTail: resultText ? clip(resultText.slice(-1200), 1200) : undefined,
       resultHash: resultText ? sha256(resultText) : undefined,
+      resultHashAlgorithm: "sha256", outputBytes, outputChars,
+      inputBytes: op.inputBytes ?? null, inputChars: op.inputChars ?? null,
+      toolClass: op.toolClass || classifyToolName(tool), filesAccessed: Array.isArray(op.filesAccessed) ? op.filesAccessed : [],
+      filesChanged, permissionInterruption: false,
     });
     if (rec) {
       op.terminal = rec;
@@ -1539,17 +1578,41 @@ function createRuntime(ctx) {
       const policy = policyFor();
       const maxRetries = Number(policy.maxModelRetries ?? 2);
       const err = e.error ? { type: e.error.type || null, message: clip(e.error.message || "", 300), status: e.error.status ?? null } : null;
+      const errorInfo = errorSummary(e.error);
+      if (e.error && e.error.message) errorInfo.message = String(e.error.message);
       // The hook's `attempt` is the physical attempt under consideration (initial request = 1, so
       // the first retry has attempt 2). maxModelRetries bounds retries after the initial request.
+      let decisionOut = null;
       if (e.attempt > maxRetries + 1) {
         e.decision = { retry: false };
-        journal.write({ event: "retry.vetoed", sessionID: e.sessionID, taskID: task?.taskID || null, attempt: e.attempt, reason: "attempt_limit", error: err });
+        decisionOut = { retry: false, reason: "attempt_limit" };
+        journal.write({ event: "retry.vetoed", sessionID: e.sessionID, taskID: task?.taskID || null, attempt: e.attempt, reason: "attempt_limit", error: err, errorClassification: errorInfo.classification });
       } else {
-        // The retry attempt reuses the still-open reservation of the call being retried.
         const openIds = sessionReservations.get(e.sessionID) || [];
         const rid = openIds[openIds.length - 1];
         if (rid && openReservations.has(rid)) retryReservation.set(e.sessionID, rid);
-        journal.write({ event: "retry.allowed", sessionID: e.sessionID, taskID: task?.taskID || null, attempt: e.attempt, error: err, decision: e.decision, reservationId: rid || null });
+        decisionOut = { retry: true, delay: e.decision && e.decision.delay };
+        journal.write({ event: "retry.allowed", sessionID: e.sessionID, taskID: task?.taskID || null, attempt: e.attempt, error: err, errorClassification: errorInfo.classification, decision: e.decision, reservationId: rid || null });
+      }
+      try {
+        const failedAttemptNumber = Math.max(1, (Number(e.attempt) || 2) - 1);
+        let matched = null;
+        const set = activeAttemptsBySession.get(e.sessionID);
+        if (set) {
+          for (const id of [...set]) {
+            const m = activeInferenceAttempts.get(id);
+            if (m && m.attemptNumber === failedAttemptNumber && !m.terminal) { matched = m; break; }
+          }
+        }
+        const pending = { failedAttemptNumber, errorInfo, decision: decisionOut, ts: nowMs(), emitted: false, reason: decisionOut && decisionOut.reason ? decisionOut.reason : "provider_error" };
+        if (matched) {
+          pending.emitted = true;
+          emitRequestFailed(matched, errorInfo, decisionOut, "failed", pending.reason);
+          closeActiveAttempt(matched);
+        }
+        recordPendingFailure(e.sessionID, pending);
+      } catch (telemetryErr) {
+        journal.write({ event: "runtime.error", where: "telemetry.retry", error: String(telemetryErr) });
       }
     } catch {}
   }
@@ -1586,6 +1649,153 @@ function createRuntime(ctx) {
     if (typeof b.maxTokens === "number" && u.tokensTotal >= b.maxTokens) return true;
     return false;
   }
+  // ---- Inference telemetry (ATH-ELIA-ECON-01) ----------------------------------------------
+  // Additive, content-free request/tool telemetry. Existing runtime events/behaviour are unchanged;
+  // every request attempt gets an explicit lifecycle (started / optional first_token / completed or
+  // failed). Fields unavailable from the engine are recorded as null (never fabricated), and the
+  // economics analyzer attaches explicit availability states + pricing calculations.
+  const REQUEST_TELEMETRY_VERSION = "athelia.econ.request.v1";
+  const attemptCountsByKey = new Map();          // logical assistantMessageID -> physical attempt count
+  const activeInferenceAttempts = new Map();     // physicalAttemptId -> attempt meta
+  const activeAttemptIdByKey = new Map();        // logical assistantMessageID -> physicalAttemptId
+  const activeAttemptsBySession = new Map();     // sessionID -> Set(physicalAttemptId)
+  const pendingFailuresBySession = new Map();    // sessionID -> [{failedAttemptNumber, errorInfo, ts, decision, emitted}]
+  function telemetryContext() {
+    try {
+      const pol = policyFor();
+      const t = pol && pol.telemetry && typeof pol.telemetry === "object" ? pol.telemetry : null;
+      if (!t) return { available: false };
+      return { available: true, raw: t };
+    } catch { return { available: false }; }
+  }
+  function inferProviderInfo(d, ctxMeta) {
+    const model = d && d.model && typeof d.model === "object" ? d.model : null;
+    const t = ctxMeta && ctxMeta.available ? ctxMeta.raw : {};
+    const provider = (t.provider && t.provider.id) || (model && model.providerID) || null;
+    const route = (t.provider && t.provider.route) || null;
+    const modelId = (model && model.id) || (t.model && t.model.id) || null;
+    const modelRevision = (t.model && t.model.revision) || null;
+    const reasoningConfig = (t.reasoning && typeof t.reasoning === "object") ? t.reasoning : (model && model.variant ? { variant: model.variant } : null);
+    return { model, provider, route, modelId, modelRevision, reasoningConfig,
+      harness: t.harness || null, experimentId: t.experimentId || null, experimentVersion: t.experimentVersion || null };
+  }
+  function classifyInferenceError(err) {
+    if (!err) return "unknown";
+    if (typeof err === "string") {
+      const m = err.toLowerCase();
+      if (m.includes("cancel") || m.includes("interrupt") || m.includes("abort")) return "cancelled";
+      if (m.includes("timeout")) return "timeout";
+      if (m.includes("rate")) return "rate_limit";
+      return "provider_error";
+    }
+    const status = Number(err.status ?? err.statusCode ?? 0) || null;
+    const type = String(err.type || err.name || "").toLowerCase();
+    const msg = String(err.message || "").toLowerCase();
+    if (status === 429 || type.includes("rate") || msg.includes("rate limit")) return "rate_limit";
+    if (status === 401 || status === 403 || type.includes("auth") || msg.includes("api key") || msg.includes("unauthorized")) return "auth";
+    if (status === 408 || type.includes("timeout") || msg.includes("timeout") || msg.includes("timed out")) return "timeout";
+    if (status === 529 || type.includes("overload")) return "overloaded";
+    if (status && status >= 500) return "server_error";
+    if (status === 400 || status === 422 || type.includes("invalid") || type.includes("bad_request")) return "invalid_request";
+    if (type.includes("content") || type.includes("length")) return "content_filter_or_length";
+    if (type.includes("network") || type.includes("connection") || msg.includes("econn") || msg.includes("network") || msg.includes("fetch failed")) return "network";
+    if (type.includes("abort") || type.includes("cancel") || msg.includes("abort") || msg.includes("cancel")) return "cancelled";
+    if (err.errorType) return String(err.errorType);
+    return "provider_error";
+  }
+  function errorSummary(err) {
+    if (!err) return { classification: "unknown", type: null, status: null };
+    if (typeof err === "string") return { classification: classifyInferenceError(err), type: null, status: null };
+    const status = (typeof err.status === "number") ? err.status : (typeof err.statusCode === "number" ? err.statusCode : null);
+    return { classification: classifyInferenceError(err), type: err.type ? String(err.type) : (err.name ? String(err.name) : null), status };
+  }
+  function registerActiveAttempt(meta) {
+    activeInferenceAttempts.set(meta.physicalAttemptId, meta);
+    activeAttemptIdByKey.set(meta.logicalStepId, meta.physicalAttemptId);
+    let set = activeAttemptsBySession.get(meta.sessionID);
+    if (!set) { set = new Set(); activeAttemptsBySession.set(meta.sessionID, set); }
+    set.add(meta.physicalAttemptId);
+  }
+  function closeActiveAttempt(meta) {
+    if (!meta) return;
+    meta.terminal = true;
+    activeInferenceAttempts.delete(meta.physicalAttemptId);
+    if (activeAttemptIdByKey.get(meta.logicalStepId) === meta.physicalAttemptId) activeAttemptIdByKey.delete(meta.logicalStepId);
+    const set = activeAttemptsBySession.get(meta.sessionID);
+    if (set) { set.delete(meta.physicalAttemptId); if (!set.size) activeAttemptsBySession.delete(meta.sessionID); }
+  }
+  function emitRequestFailed(meta, errInfo, retryDecision, status, reason) {
+    const endedAt = nowMs();
+    const startedAt = meta.startedAt ?? null;
+    const totalLatencyMs = startedAt !== null ? Math.max(0, endedAt - startedAt) : null;
+    const firstTokenAt = meta.firstTokenAt ?? null;
+    const ttftMs = (startedAt !== null && firstTokenAt !== null) ? Math.max(0, firstTokenAt - startedAt) : null;
+    journal.write({
+      event: "inference.request.failed", requestTelemetryVersion: REQUEST_TELEMETRY_VERSION,
+      logicalStepId: meta.logicalStepId || null, physicalAttemptId: meta.physicalAttemptId || null,
+      attemptNumber: meta.attemptNumber ?? null, retryCount: meta.retryCount ?? null,
+      sessionID: meta.sessionID || null, taskID: meta.taskID || null, agent: meta.agent || null,
+      startedAt, receivedAt: meta.receivedAt ?? null, firstTokenAt, endedAt, ttftMs, totalLatencyMs,
+      generationMs: null, generationThroughputTokensPerSecond: null,
+      requestId: null, status: status || "failed", finish: "error", rawFinish: null,
+      errorClassification: errInfo ? errInfo.classification : (status || "unknown"),
+      errorType: errInfo ? errInfo.type : null, errorStatus: errInfo ? errInfo.status : null,
+      errorMessage: errInfo && errInfo.message ? clip(errInfo.message, 400) : null,
+      errorReason: reason ? clip(reason, 300) : null,
+      retryDecision: retryDecision || null,
+      model: meta.model || null, provider: meta.provider || null, route: meta.route || null,
+      modelId: meta.modelId || null, modelRevision: meta.modelRevision || null,
+      reasoningConfig: meta.reasoningConfig || null, harness: meta.harness || null,
+      experimentId: meta.experimentId || null, experimentVersion: meta.experimentVersion || null,
+      telemetryContextAvailable: !!meta.telemetryContextAvailable,
+      tokens: null, tokensStatus: "unavailable", costEngineUsd: null,
+      source: "runtime.inference.attempt.lifecycle",
+    });
+  }
+  function emitRequestStarted(meta) {
+    journal.write({
+      event: "inference.request.started", requestTelemetryVersion: REQUEST_TELEMETRY_VERSION,
+      logicalStepId: meta.logicalStepId, physicalAttemptId: meta.physicalAttemptId,
+      attemptNumber: meta.attemptNumber, retryCount: meta.retryCount,
+      sessionID: meta.sessionID, taskID: meta.taskID || null, agent: meta.agent || null,
+      startedAt: meta.startedAt, receivedAt: meta.receivedAt,
+      requestId: null, status: "in_flight",
+      model: meta.model || null, provider: meta.provider || null, route: meta.route || null,
+      modelId: meta.modelId || null, modelRevision: meta.modelRevision || null,
+      reasoningConfig: meta.reasoningConfig || null, harness: meta.harness || null,
+      experimentId: meta.experimentId || null, experimentVersion: meta.experimentVersion || null,
+      telemetryContextAvailable: !!meta.telemetryContextAvailable,
+      source: "engine.step.started",
+    });
+  }
+  function takePendingFailure(sessionID, failedAttemptNumber) {
+    const arr = pendingFailuresBySession.get(sessionID) || [];
+    for (const item of arr) {
+      if (item.failedAttemptNumber === failedAttemptNumber && !item.emitted) {
+        item.emitted = true;
+        return item;
+      }
+    }
+    return null;
+  }
+  function recordPendingFailure(sessionID, item) {
+    if (!sessionID) return;
+    const arr = pendingFailuresBySession.get(sessionID) || [];
+    arr.push(item);
+    if (arr.length > 32) arr.splice(0, arr.length - 32);
+    pendingFailuresBySession.set(sessionID, arr);
+  }
+  function finalizeActiveAttemptsForSession(sessionID, errInfo, status, reason) {
+    const set = activeAttemptsBySession.get(sessionID);
+    if (!set) return;
+    for (const id of [...set]) {
+      const meta = activeInferenceAttempts.get(id);
+      if (!meta) continue;
+      emitRequestFailed(meta, errInfo, null, status, reason);
+      closeActiveAttempt(meta);
+    }
+  }
+
   let activeStepMeta = new Map(); // assistantMessageID -> {model}
   function onStepStarted(d) {
     if (!d?.sessionID) return;
@@ -1593,12 +1803,41 @@ function createRuntime(ctx) {
     if (!task) return;
     const key = d.assistantMessageID || `anon_${nowMs()}`;
     activeStepMeta.set(key, { model: d.model || null, agent: d.agent || null });
+    const startedAt = d.started || nowMs();
+    const receivedAt = nowMs();
     const stepRec = journal.write({
       event: "usage.step_started", assistantMessageID: key, sessionID: d.sessionID, taskID: task.taskID,
-      model: d.model || null, agent: d.agent || null, startedAt: d.started || nowMs(),
+      model: d.model || null, agent: d.agent || null, startedAt,
     });
     if (stepRec) journal.openSteps.set(key, stepRec);
     else writeState();
+    try {
+      const attemptNumber = (attemptCountsByKey.get(key) || 0) + 1;
+      attemptCountsByKey.set(key, attemptNumber);
+      const physicalAttemptId = `${key}#attempt${attemptNumber}`;
+      const ctxMeta = telemetryContext();
+      const info = inferProviderInfo(d, ctxMeta);
+      const meta = {
+        logicalStepId: key, physicalAttemptId, attemptNumber, retryCount: attemptNumber - 1,
+        sessionID: d.sessionID, taskID: task.taskID, agent: d.agent || null,
+        startedAt, receivedAt, firstTokenAt: null, model: d.model || null,
+        provider: info.provider, route: info.route, modelId: info.modelId, modelRevision: info.modelRevision,
+        reasoningConfig: info.reasoningConfig, harness: info.harness,
+        experimentId: info.experimentId, experimentVersion: info.experimentVersion,
+        telemetryContextAvailable: !!ctxMeta.available, terminal: false,
+      };
+      const pending = takePendingFailure(d.sessionID, attemptNumber);
+      if (pending) {
+        emitRequestStarted(meta);
+        emitRequestFailed(meta, pending.errorInfo, pending.decision, "failed", pending.reason || "provider_error");
+        meta.terminal = true;
+      } else {
+        registerActiveAttempt(meta);
+        emitRequestStarted(meta);
+      }
+    } catch (err) {
+      journal.write({ event: "runtime.error", where: "telemetry.step_started", error: String(err) });
+    }
   }
   function onStepEnded(d) {
     if (!d?.sessionID) return;
@@ -1649,6 +1888,58 @@ function createRuntime(ctx) {
     journal.openSteps.delete(key);
     const usage = task ? taskUsage(task.taskID) : null;
     if (usage && task) journal.write({ event: "task.usage", taskID: task.taskID, sessionID: d.sessionID, usage });
+    try {
+      const endedAt = nowMs();
+      const attemptId = activeAttemptIdByKey.get(key);
+      let meta = attemptId ? activeInferenceAttempts.get(attemptId) : null;
+      if (!meta) {
+        const attemptNumber = attemptCountsByKey.get(key) || 1;
+        meta = {
+          logicalStepId: key, physicalAttemptId: `${key}#attempt${attemptNumber}`, attemptNumber,
+          retryCount: attemptNumber - 1, sessionID: d.sessionID, taskID: open.taskID || task?.taskID || null,
+          agent: open.agent || meta?.agent || null, startedAt: open.startedAt ?? null, receivedAt: null,
+          firstTokenAt: null, model: open.model || meta?.model || null, provider: (model && model.providerID) || null,
+          route: null, modelId: (model && model.id) || null, modelRevision: null,
+          reasoningConfig: (model && model.variant) ? { variant: model.variant } : null,
+          harness: null, experimentId: null, experimentVersion: null, telemetryContextAvailable: false,
+          terminal: false,
+        };
+      }
+      const startedAt = Number.isFinite(Number(meta.startedAt)) ? Number(meta.startedAt) : null;
+      const firstTokenAt = Number.isFinite(Number(meta.firstTokenAt)) ? Number(meta.firstTokenAt) : null;
+      const ttftMs = (startedAt !== null && firstTokenAt !== null) ? Math.max(0, firstTokenAt - startedAt) : null;
+      const totalLatencyMs = startedAt !== null ? Math.max(0, endedAt - startedAt) : null;
+      const generationMs = firstTokenAt !== null ? Math.max(0, endedAt - firstTokenAt) : null;
+      const generatedTokens = output + reasoning;
+      const throughput = (generationMs !== null && generationMs > 0) ? (generatedTokens / (generationMs / 1000)) : null;
+      journal.write({
+        event: "inference.request.completed", requestTelemetryVersion: REQUEST_TELEMETRY_VERSION,
+        logicalStepId: key, physicalAttemptId: meta.physicalAttemptId, attemptNumber: meta.attemptNumber,
+        retryCount: meta.retryCount, sessionID: d.sessionID, taskID: meta.taskID || task?.taskID || null,
+        agent: meta.agent || open.agent || null, startedAt, receivedAt: meta.receivedAt ?? null,
+        firstTokenAt, endedAt, ttftMs, totalLatencyMs, generationMs,
+        generationThroughputTokensPerSecond: throughput,
+        throughputBasis: "(outputTokens + reasoningTokens) / generationSeconds [firstToken..ended]",
+        requestId: (d.requestId ?? d.requestID ?? null), status: "completed",
+        finish: d.finish || null, rawFinish: d.rawFinish || null, errorClassification: null,
+        model: meta.model || model || null, provider: meta.provider || (model && model.providerID) || null,
+        route: meta.route || null, modelId: meta.modelId || (model && model.id) || null,
+        modelRevision: meta.modelRevision || null, reasoningConfig: meta.reasoningConfig || null,
+        harness: meta.harness || null, experimentId: meta.experimentId || null,
+        experimentVersion: meta.experimentVersion || null,
+        telemetryContextAvailable: !!meta.telemetryContextAvailable,
+        tokens: {
+          raw: tokens,
+          freshInputTokens: freshInput, cachedInputTokens: cacheRead, cacheWriteTokens: cacheWrite,
+          outputTokens: output, reasoningTokens: reasoning, billableTokens, totalTokens,
+        },
+        costEngineUsd: (typeof d.cost === "number" && Number.isFinite(d.cost)) ? d.cost : null,
+        source: "engine.step.ended",
+      });
+      closeActiveAttempt(meta);
+    } catch (err) {
+      journal.write({ event: "runtime.error", where: "telemetry.step_ended", error: String(err) });
+    }
     writeState();
   }
 
@@ -1679,11 +1970,36 @@ function createRuntime(ctx) {
       } else if (type === "session.execution.succeeded") {
         finishTask(d.sessionID, "succeeded");
       } else if (type === "session.execution.failed" || type === "session.execution.errored" || type === "session.execution.error") {
+        try {
+          const einfo = errorSummary(d.error || { message: d.reason || "execution_failed" });
+          finalizeActiveAttemptsForSession(d.sessionID, einfo, "failed", d.reason || "execution_failed");
+        } catch {}
         finishTask(d.sessionID, "failed", d.reason || d.error?.message || "execution_failed");
       } else if (type === "session.execution.interrupted" || type === "session.execution.cancelled" || type === "session.execution.aborted") {
+        try { finalizeActiveAttemptsForSession(d.sessionID, { classification: "cancelled", type: null, status: null }, "cancelled", d.reason || "interrupted"); } catch {}
         handleCancellation(d.sessionID, d.reason || "interrupted");
       } else if (type === "session.step.started") {
         onStepStarted(d);
+      } else if (type === "session.step.first-token") {
+        try {
+          const key = d.assistantMessageID || "";
+          const attemptId = activeAttemptIdByKey.get(key);
+          const meta = attemptId ? activeInferenceAttempts.get(attemptId) : null;
+          if (meta && meta.firstTokenAt === null) {
+            const now = nowMs();
+            meta.firstTokenAt = now;
+            const startedAt = Number.isFinite(Number(meta.startedAt)) ? Number(meta.startedAt) : null;
+            const ttftMs = startedAt !== null ? Math.max(0, now - startedAt) : null;
+            journal.write({
+              event: "inference.request.first_token", requestTelemetryVersion: REQUEST_TELEMETRY_VERSION,
+              logicalStepId: key, physicalAttemptId: meta.physicalAttemptId, attemptNumber: meta.attemptNumber,
+              retryCount: meta.retryCount, sessionID: d.sessionID || meta.sessionID, taskID: meta.taskID || null,
+              startedAt, firstTokenAt: now, ttftMs, source: "engine.step.first-token",
+            });
+          }
+        } catch (err) {
+          journal.write({ event: "runtime.error", where: "telemetry.first_token", error: String(err) });
+        }
       } else if (type === "session.step.ended") {
         onStepEnded(d);
       } else if (type === "shell.created") {
@@ -1732,6 +2048,7 @@ function createRuntime(ctx) {
       activeShells.delete(shell.shellID);
     }
     if (killed.length) journal.write({ event: "cancel.tree_killed", sessionID, reason, killed, note: "Owned shell subprocess tree terminated by runtime after cancellation." });
+    try { finalizeActiveAttemptsForSession(sessionID, { classification: "cancelled", type: null, status: null }, "cancelled", reason); } catch {}
     // Any model step still open at cancellation is an ambiguous provider charge.
     for (const st of [...journal.openSteps.values()]) {
       if (st.sessionID !== sessionID) continue;

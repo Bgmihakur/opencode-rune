@@ -1,0 +1,164 @@
+{
+  "schema_version": "athelia.econ.subscription_scenarios.v1",
+  "scenario_version": "synthetic-2026-12-16",
+  "description": "Reproducible SYNTHETIC subscription economics scenario for ATH-ELIA-ECON-01. Plan prices, fees, overhead, subscriber portfolio, workload mixes and provider pricing are illustrative assumptions only — not real offers, quotes or commitments.",
+  "currency": "USD",
+  "pricing_registry": "../pricing/synthetic-test-v1.json",
+  "pricing_entry_id": "synthetic-basic-standard",
+  "allocation_scenarios": [
+    0.6,
+    0.7
+  ],
+  "ief_savings_scenarios_pct": [
+    0,
+    10,
+    20,
+    30,
+    40,
+    50,
+    60,
+    70,
+    80
+  ],
+  "plans": [
+    {
+      "name": "Student",
+      "monthly_price": 8.0,
+      "currency": "USD",
+      "tax_rate": 0.08,
+      "payment_fee_fixed": 0.3,
+      "infrastructure_overhead_monthly": 0.25,
+      "payment_fee_rate": 0.029,
+      "inference_allocation": 0.6,
+      "reserve_rate": 0.05,
+      "target_contribution_margin_rate": 0.3
+    },
+    {
+      "name": "Pro",
+      "monthly_price": 20.0,
+      "currency": "USD",
+      "tax_rate": 0.08,
+      "payment_fee_fixed": 0.3,
+      "infrastructure_overhead_monthly": 0.4,
+      "payment_fee_rate": 0.029,
+      "inference_allocation": 0.6,
+      "reserve_rate": 0.05,
+      "target_contribution_margin_rate": 0.3
+    },
+    {
+      "name": "Developer",
+      "monthly_price": 60.0,
+      "currency": "USD",
+      "tax_rate": 0.08,
+      "payment_fee_fixed": 0.3,
+      "infrastructure_overhead_monthly": 0.6,
+      "payment_fee_rate": 0.029,
+      "inference_allocation": 0.6,
+      "reserve_rate": 0.05,
+      "target_contribution_margin_rate": 0.3
+    },
+    {
+      "name": "Max",
+      "monthly_price": 200.0,
+      "currency": "USD",
+      "tax_rate": 0.08,
+      "payment_fee_fixed": 0.3,
+      "infrastructure_overhead_monthly": 1.0,
+      "payment_fee_rate": 0.029,
+      "inference_allocation": 0.6,
+      "reserve_rate": 0.05,
+      "target_contribution_margin_rate": 0.3
+    }
+  ],
+  "workload_mixes": [
+    {
+      "id": "coding_balanced",
+      "description": "Synthetic balanced coding mix: 32k cached + 8k fresh input, 4k cache write, 2k output, 1k reasoning per task, 8 requests.",
+      "fresh_input_tokens": 8000,
+      "cached_input_tokens": 32000,
+      "cache_write_tokens": 4000,
+      "output_tokens": 2000,
+      "reasoning_tokens": 1000,
+      "requests_per_task": 8
+    },
+    {
+      "id": "agentic_long_context",
+      "description": "Synthetic long-context agentic mix: 80k cached + 20k fresh input, 10k cache write, 3k output, 2k reasoning per task, 20 requests.",
+      "fresh_input_tokens": 20000,
+      "cached_input_tokens": 80000,
+      "cache_write_tokens": 10000,
+      "output_tokens": 3000,
+      "reasoning_tokens": 2000,
+      "requests_per_task": 20
+    },
+    {
+      "id": "debug_heavy",
+      "description": "Synthetic debugging mix: 18k cached + 12k fresh input, 2k cache write, 1.5k output, 3k reasoning per task, 6 requests.",
+      "fresh_input_tokens": 12000,
+      "cached_input_tokens": 18000,
+      "cache_write_tokens": 2000,
+      "output_tokens": 1500,
+      "reasoning_tokens": 3000,
+      "requests_per_task": 6
+    }
+  ],
+  "downside_cases": [
+    {
+      "id": "cache_degradation",
+      "description": "Cache hit tokens halve (same total input tokens, shifted to fresh input).",
+      "cache_hit_multiplier": 0.5,
+      "token_volume_multiplier": 1.0,
+      "inference_cost_multiplier": 1.0
+    },
+    {
+      "id": "token_inflation",
+      "description": "Token volume per task inflates 1.5x.",
+      "cache_hit_multiplier": 1.0,
+      "token_volume_multiplier": 1.5,
+      "inference_cost_multiplier": 1.0
+    },
+    {
+      "id": "retry_storm",
+      "description": "Effective inference cost per task rises 1.2x.",
+      "cache_hit_multiplier": 1.0,
+      "token_volume_multiplier": 1.0,
+      "inference_cost_multiplier": 1.2
+    },
+    {
+      "id": "combined_stress",
+      "description": "Cache hit tokens halve, token volume 1.25x, effective inference cost 1.10x.",
+      "cache_hit_multiplier": 0.5,
+      "token_volume_multiplier": 1.25,
+      "inference_cost_multiplier": 1.1
+    }
+  ],
+  "aspirational_target": {
+    "monthly_tokens": 12000000000,
+    "description": "Founder's aspirational 12 billion monthly token target. Feasibility scenario only; never assumed commercially achievable.",
+    "subscriber_portfolio": [
+      {
+        "plan": "Student",
+        "subscribers": 1300
+      },
+      {
+        "plan": "Pro",
+        "subscribers": 600
+      },
+      {
+        "plan": "Developer",
+        "subscribers": 80
+      },
+      {
+        "plan": "Max",
+        "subscribers": 15
+      }
+    ],
+    "portfolio_note": "Synthetic illustrative portfolio chosen only to exercise feasibility math near the 12B token target; not a subscriber forecast."
+  },
+  "billing_assumptions": {
+    "timestamp_utc": "2026-12-16T12:00:00Z",
+    "period_tokens_before": 0,
+    "currency": "USD",
+    "note": "Synthetic billing context used only for deterministic scenario calculations."
+  }
+}

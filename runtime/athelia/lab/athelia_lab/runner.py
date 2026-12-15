@@ -164,33 +164,77 @@ def normalize_steps_and_ops(raw: dict[str, Any]) -> dict[str, Any]:
                 dur = int(tpart["end"] - tpart["start"])
             jrec = ops_by_call.get(call_id)
             runtime_op = None
+            started_ev = None
+            blocked_ev = None
             if jrec:
                 term = jrec.get("terminal") or {}
+                events_list = [e for e in jrec.get("events", []) if isinstance(e, dict)]
+                started_ev = next((e for e in events_list if e.get("event") == "op.started"), None)
+                blocked_ev = next((e for e in events_list if e.get("event") == "op.blocked"), None)
                 runtime_op = {
-                    "journalEvents": [e.get("event") for e in jrec.get("events", [])],
+                    "journalEvents": [e.get("event") for e in events_list],
                     "terminalEvent": term.get("event"),
                     "status": term.get("status"),
                     "fingerprint": term.get("fingerprint"),
                     "error": term.get("error"),
                     "resultHash": term.get("resultHash"),
+                    "outputBytes": term.get("outputBytes"),
+                    "outputChars": term.get("outputChars"),
+                    "inputBytes": (term.get("inputBytes") if term.get("inputBytes") is not None else (started_ev or {}).get("inputBytes")),
+                    "inputChars": (term.get("inputChars") if term.get("inputChars") is not None else (started_ev or {}).get("inputChars")),
+                    "toolClass": term.get("toolClass") or (started_ev or {}).get("toolClass"),
+                    "filesAccessed": term.get("filesAccessed") if isinstance(term.get("filesAccessed"), list) else ((started_ev or {}).get("filesAccessed") or []),
+                    "filesChanged": term.get("filesChanged") if isinstance(term.get("filesChanged"), list) else [],
+                    "durationMs": term.get("durationMs"),
+                    "startedAt": term.get("startedAt") or (started_ev or {}).get("startedAt"),
+                    "endedAt": term.get("endedAt"),
+                    "blockedCode": (blocked_ev or {}).get("code"),
+                    "blockedMessage": (blocked_ev or {}).get("message"),
+                    "permissionInterruption": bool(blocked_ev) or bool(term.get("permissionInterruption")),
                     "fileStates": [
-                        {"path": fs.get("path"), "preHash": fs.get("preHash"), "plannedPostHash": fs.get("plannedPostHash"), "postHash": fs.get("postHash")}
+                        {"path": fs.get("path"), "preHash": fs.get("preHash"), "preExists": fs.get("preExists"), "plannedPostHash": fs.get("plannedPostHash"), "postHash": fs.get("postHash"), "postExists": fs.get("postExists")}
                         for fs in (term.get("fileStates") or []) if isinstance(fs, dict)
                     ],
                 }
+            try:
+                derived_input_text = stable_json(inp)
+            except Exception:
+                derived_input_text = ""
+            derived_input_bytes = len(derived_input_text.encode("utf-8"))
+            derived_path = None
+            if isinstance(inp, dict):
+                for key in ("path", "filePath", "file_path"):
+                    if isinstance(inp.get(key), str) and inp.get(key):
+                        derived_path = inp.get(key).replace("\\", "/")
+                        break
+            derived_files_accessed = [derived_path] if derived_path else []
+            derived_files_changed = []
+            if status == "completed" and tool in ("edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit") and derived_path:
+                derived_files_changed = [derived_path]
+            tool_class = (runtime_op or {}).get("toolClass") or (
+                "file_mutation" if tool in ("edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit")
+                else ("file_read" if tool in ("read",) else ("search" if tool in ("grep", "glob") else ("shell" if tool in ("shell", "bash") else ("network" if tool in ("webfetch", "websearch") else "other"))))
+            )
             op = {
                 "index": len(tool_ops),
                 "step_index": step_idx,
                 "callID": call_id,
                 "tool": tool,
+                "tool_class": tool_class,
                 "status": status,
                 "exit_code": exit_code,
-                "duration_ms": dur,
+                "duration_ms": dur if dur is not None else ((runtime_op or {}).get("durationMs")),
                 "error": err,
                 "args_sha256": sha256_json(inp),
                 "args_preview": _args_preview(tool, inp),
+                "input_bytes": (runtime_op or {}).get("inputBytes") if (runtime_op or {}).get("inputBytes") is not None else derived_input_bytes,
+                "input_chars": (runtime_op or {}).get("inputChars") if (runtime_op or {}).get("inputChars") is not None else len(derived_input_text),
                 "output_chars": len(out_text),
+                "output_bytes": ((runtime_op or {}).get("outputBytes") if (runtime_op or {}).get("outputBytes") is not None else len(out_text.encode("utf-8"))),
                 "output_sha256": sha256_text(out_text) if out_text else None,
+                "files_accessed": (runtime_op or {}).get("filesAccessed") if (runtime_op or {}).get("filesAccessed") else derived_files_accessed,
+                "files_changed": ((runtime_op or {}).get("filesChanged") if runtime_op is not None else derived_files_changed),
+                "permission_interruption": bool((runtime_op or {}).get("permissionInterruption")),
                 "runtime": runtime_op,
             }
             tool_ops.append(op)
@@ -225,7 +269,8 @@ def normalize_steps_and_ops(raw: dict[str, Any]) -> dict[str, Any]:
     for e in journal:
         if isinstance(e, dict) and e.get("event") == "usage.step":
             runtime_usage.append({k: e.get(k) for k in ["assistantMessageID", "sessionID", "taskID", "model", "modelRef", "finish", "rawFinish", "costUsd", "inputTokens", "freshInput", "cachedInput", "outputTokens", "reasoningTokens", "cacheReadTokens", "cacheWriteTokens", "billableTokens", "totalTokens", "charged", "source"] if k in e})
-    return {"model_steps": steps, "tool_operations": tool_ops, "usage": usage_total, "runtime_usage": runtime_usage}
+    inference_telemetry = [e for e in journal if isinstance(e, dict) and str(e.get("event", "")).startswith("inference.request.")]
+    return {"model_steps": steps, "tool_operations": tool_ops, "usage": usage_total, "runtime_usage": runtime_usage, "inference_telemetry": inference_telemetry}
 
 
 def _op_failed(op: dict[str, Any]) -> bool:
@@ -780,6 +825,7 @@ class LabRunner:
             "usage": norm["usage"],
             "tool_operations": norm["tool_operations"],
             "runtime_usage": norm["runtime_usage"],
+            "inference_telemetry": norm.get("inference_telemetry", []),
             "mock_requests": sanitize_mock_requests(raw.get("mock_requests") or []),
             "runtime_journal_event_counts": dict(sorted(Counter(e.get("event") for e in runtime_journal if isinstance(e, dict)).items())),
             "runtime_budget_events": runtime_budget_events,

@@ -42,7 +42,14 @@ python runtime/athelia/lab/lab.py bench-list --profile smoke
 python runtime/athelia/lab/lab.py bench-validate --out bench-validation.json
 python runtime/athelia/lab/lab.py bench-run --profile smoke --offline-mock --runs-dir .lab-runs
 
-# Automated tests (unit + real offline engine integration + benchmark validation)
+# Inference telemetry, pricing registry, unit economics analysis and subscription simulator (ATH-ELIA-ECON-01)
+python runtime/athelia/lab/lab.py econ-pricing-list
+python runtime/athelia/lab/lab.py econ-pricing-show synthetic-basic-standard
+python runtime/athelia/lab/lab.py econ-pricing-calculate synthetic-basic-standard --tokens '{"fresh_input_tokens":1000000,"cached_input_tokens":0,"cache_write_tokens":0,"output_tokens":0,"reasoning_tokens":0}'
+python runtime/athelia/lab/lab.py econ-analyze <run-id-or-dir> --out-json analysis.json --out-jsonl analysis.jsonl --out-csv analysis-csv --out-md analysis.md
+python runtime/athelia/lab/lab.py econ-simulate --out-json simulation.json --out-md simulation.md
+
+# Automated tests (unit + real offline engine integration + benchmark validation + economics)
 python runtime/athelia/lab/run_tests.py
 python runtime/athelia/lab/run_tests.py --unit-only
 ```
@@ -327,6 +334,76 @@ commands and `athelia_lab/benchmark.py`.
   after validation. `bench-run` drives each task through a generated task-specific lab experiment
   using the existing engine runner and records an aggregate `athelia.bench.run.v1` result with
   per-task hidden/regression results, expected outcome, rubric and failure classification.
+
+## Inference telemetry, cost accounting and unit economics (ATH-ELIA-ECON-01)
+
+Offline only, `$0` live inference/spend. See `economics/FORMULAS.md` for complete formulas,
+definitions, data-classification vocabulary and interpretation. All prices/scenarios bundled here
+are **synthetic fixtures/unverified assumptions**, never provider quotes, offers or commercial
+commitments.
+
+**Runtime plugin telemetry v0.2.0 (additive, no behavior redesign):** `athelia-runtime.js` emits
+`inference.request.{started,first_token,completed,failed}` journal events alongside the existing
+`usage.step` ledger. Each physical attempt (`physicalAttemptId = <logicalStepId>#attempt<n>`) carries
+provider/route/model/revision/reasoning config from lab policy `telemetry` metadata, fresh/cached/
+cache-write/output/reasoning/total tokens (non-overlapping), TTFT from the engine's
+`session.step.first-token` event, total latency, generation throughput, finish reason, retry count
+and error classification/status from the retry hook. Tool op events are enriched with `toolClass`,
+input bytes/chars, files accessed/changed, permission interruption and output bytes/chars. Provider
+request IDs and provider-billed cost are unavailable in the engine event stream (explicit `null` +
+unavailable status); the engine-computed cost is recorded separately as `costEngineUsd`. Lab
+auto-approval permission decisions are marked `automated: true`,
+`automationSource: "athelia-lab-scripted-policy"` so human intervention is measured truthfully.
+
+**Pricing registry (data separate from calculator):** JSON registries in `economics/pricing/`:
+- `lab-mock-synthetic-v1.json` — `synthetic_fixture` rate card matching the offline mock model rates
+  (fresh $1/M, cached $0.10/M, cache-write $1.25/M, output $2/M, reasoning at output rate) used to
+  reconcile independent costs with engine costs.
+- `synthetic-test-v1.json` — `synthetic_fixture` and `unverified_assumption` entries exercising
+  cached/cache-write, reasoning billing modes (`output_rate`, `separate_rate`, `included_in_output`,
+  `not_billed`), long-context rate overrides, volume tiers, peak/off-peak time-of-day multipliers,
+  provider fees, discounts/promotions, currency mismatch and effective dates. Every entry reports
+  `status` and `price_verified` (only `verified` would be true; no live provider price is claimed).
+
+**Analyzer (`econ-analyze`):** loads lab run directories (`run.json`, trials, retained journal
+telemetry) and/or benchmark aggregate JSON (`athelia.bench.run.v1`), producing:
+- request records (`athelia.econ.request_telemetry.v1`): provider, route, model+revision, reasoning
+  config, request ID (unavailable), logical step ID, physical attempt ID, canonical tokens, provider-
+  reported cost (unavailable), engine cost, independently calculated cost + pricing version, cost
+  reconciliation, TTFT, total latency, throughput, finish reason, error classification, retry count,
+  cache info; legacy/baseline runs without v0.2.0 events fall back to `usage.step`/`model_steps`
+  records with explicit unavailable timing/retry fields.
+- tool records (`athelia.econ.tool_telemetry.v1`): name/class, duration, input/output sizes,
+  estimated context contribution (`ceil(output_chars/4)` heuristic, labelled estimate), repeated
+  reads, duplicate searches, failures/repeated failures, permission interruptions, files
+  accessed/changed, verification operations, and local execution clearly separated from inference
+  cost.
+- task records (`athelia.econ.task_telemetry.v1`) and aggregates: cost per submitted/attempted/
+  verified-success task, total spend including failures, requests/tokens/tool counts per task,
+  verification and total latency, failure/recovery rates, human intervention rate, effective cache
+  hit rate, and `cost_per_verified_outcome = total_included_expenditure / independently_verified_successes`
+  (explicit `undefined` at zero verified successes).
+- statistics: n/mean/median/p75/p90/p95/max, deterministic bootstrap 95% intervals for means
+  (unavailable for n<2), Wilson intervals for success rates, group comparisons by task class,
+  provider, model, architecture and experiment version with sample counts and small-sample caveats.
+- exports: analysis JSON, record-level JSONL, CSV directory (`requests.csv`, `tools.csv`,
+  `tasks.csv`), and local Markdown report.
+
+**Simulator (`econ-simulate`):** synthetic scenario `economics/scenarios/synthetic-subscription-scenarios-v1.json`
+with Student/Pro/Developer/Max plans, configurable price/currency/taxes/payment fees/inference
+allocation/infrastructure overhead/reserve/target contribution margin; 60% and 70% allocation
+scenarios simulated separately; IEF savings 0–80% applied **exactly once** to effective inference
+cost per task; supported task/token/request volumes, zero-margin and target-margin break-even,
+downside cases (cache degradation, token inflation, retry storm, combined stress), subscriber
+portfolio projections, and aspirational 12B-tokens/month feasibility reporting required effective
+blended price per million tokens, required provider price before IEF savings, and the required cache
+hit share of input tokens (infeasible combinations reported explicitly; target never assumed
+achievable). All simulation outputs are labelled synthetic projections, never measured economics.
+
+**Tests:** `tests/test_lab_economics.py` covers pricing validation/cost semantics/token double-count
+guards, request/tool/task telemetry including retry/failure/unavailable states, zero-success
+undefined behavior, stats/comparisons, simulator math/savings-once/downside/12B feasibility, CLI
+exports, and a real offline lab run analyzed end-to-end (plugin v0.2.0 telemetry reconciliation).
 
 ## Readiness for separately authorized live provider qualification
 

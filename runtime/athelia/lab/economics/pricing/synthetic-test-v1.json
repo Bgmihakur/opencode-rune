@@ -1,0 +1,217 @@
+{
+  "schema_version": "athelia.econ.pricing.v1",
+  "registry_version": "synthetic-test-v1",
+  "description": "Synthetic pricing registry fixture exercising per-million rates, cached/cache-write prices, reasoning billing modes, long-context pricing, tiered rates, peak/off-peak rates, provider fees, discounts/promotions, currency and unverified-assumption status. All entries are synthetic/unverified test data.",
+  "currency": "USD",
+  "entries": [
+    {
+      "id": "synthetic-basic-standard",
+      "name": "Synthetic standard rate card",
+      "status": "synthetic_fixture",
+      "verification": {
+        "status": "synthetic_fixture",
+        "source": "synthetic test fixture; not provider-verified",
+        "verified_at": null,
+        "notes": "Output-rate reasoning, no fees/discounts."
+      },
+      "provider": "synthetic-provider",
+      "route": "synthetic-route",
+      "model": "synthetic-model",
+      "model_revision": "v1",
+      "currency": "USD",
+      "unit": "per_million_tokens",
+      "effective_from": null,
+      "effective_to": null,
+      "base_rates": {
+        "fresh_input": 2.0,
+        "cached_input": 0.5,
+        "cache_write": 2.5,
+        "output": 8.0
+      },
+      "reasoning_billing": {
+        "mode": "output_rate",
+        "rate_per_million": null
+      },
+      "long_context": null,
+      "tiered_rates": [],
+      "time_of_day": null,
+      "provider_fee": {
+        "percent": 0.0,
+        "fixed_usd": 0.0,
+        "per_request_usd": 0.0
+      },
+      "discounts": []
+    },
+    {
+      "id": "synthetic-longcontext-tiered",
+      "name": "Synthetic long-context + tiered + separate reasoning rate card",
+      "status": "synthetic_fixture",
+      "verification": {
+        "status": "synthetic_fixture",
+        "source": "synthetic test fixture; not provider-verified",
+        "verified_at": null,
+        "notes": "Long-context threshold 1000 input tokens; volume tiers selected by period_tokens_before; reasoning separate rate."
+      },
+      "provider": "synthetic-provider",
+      "route": "synthetic-route",
+      "model": "synthetic-long",
+      "model_revision": "v2",
+      "currency": "USD",
+      "unit": "per_million_tokens",
+      "effective_from": null,
+      "effective_to": null,
+      "base_rates": {
+        "fresh_input": 1.0,
+        "cached_input": 0.25,
+        "cache_write": 1.25,
+        "output": 4.0
+      },
+      "reasoning_billing": {
+        "mode": "separate_rate",
+        "rate_per_million": 4.0
+      },
+      "long_context": {
+        "threshold_input_tokens": 1000,
+        "rates": {
+          "fresh_input": 2.0,
+          "cached_input": 0.5,
+          "cache_write": 2.5,
+          "output": 8.0
+        },
+        "reasoning_billing": {
+          "mode": "separate_rate",
+          "rate_per_million": 6.0
+        }
+      },
+      "tiered_rates": [
+        {
+          "id": "tier-1",
+          "from_tokens": 0,
+          "to_tokens": 1000000,
+          "multiplier": 1.0
+        },
+        {
+          "id": "tier-2",
+          "from_tokens": 1000000,
+          "to_tokens": null,
+          "multiplier": 0.9
+        }
+      ],
+      "time_of_day": null,
+      "provider_fee": {
+        "percent": 0.0,
+        "fixed_usd": 0.0,
+        "per_request_usd": 0.0
+      },
+      "discounts": []
+    },
+    {
+      "id": "synthetic-fees-promo-offpeak",
+      "name": "Synthetic unverified rate card with fees, discount, promotion, peak/off-peak and included-in-output reasoning",
+      "status": "unverified_assumption",
+      "verification": {
+        "status": "unverified_assumption",
+        "source": "unverified synthetic assumption fixture; not provider-verified",
+        "verified_at": null,
+        "notes": "Explicitly unverified assumption used to exercise fee/discount/promotion/peak-off-peak semantics."
+      },
+      "provider": "unverified-provider",
+      "route": "unverified-route",
+      "model": "unverified-model",
+      "model_revision": "r0",
+      "currency": "USD",
+      "unit": "per_million_tokens",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": "2027-12-31T23:59:59Z",
+      "base_rates": {
+        "fresh_input": 3.0,
+        "cached_input": 0.3,
+        "cache_write": 3.75,
+        "output": 6.0
+      },
+      "reasoning_billing": {
+        "mode": "included_in_output",
+        "rate_per_million": null
+      },
+      "long_context": null,
+      "tiered_rates": [],
+      "time_of_day": {
+        "mode": "peak_off_peak",
+        "peak_multiplier": 1.0,
+        "off_peak_multiplier": 0.5,
+        "off_peak_utc_windows": [
+          {
+            "start": "22:00",
+            "end": "06:00"
+          }
+        ],
+        "missing_timestamp_behavior": "unavailable"
+      },
+      "provider_fee": {
+        "percent": 5.0,
+        "fixed_usd": 0.02,
+        "per_request_usd": 0.001
+      },
+      "discounts": [
+        {
+          "id": "synthetic-launch-discount",
+          "category": "discount",
+          "type": "percent",
+          "value": 10.0,
+          "applies_to": "inference",
+          "status": "contract",
+          "effective_from": "2026-01-01T00:00:00Z",
+          "effective_to": "2026-12-31T23:59:59Z"
+        },
+        {
+          "id": "synthetic-promo-credit",
+          "category": "promotion",
+          "type": "fixed_usd",
+          "value": 0.005,
+          "applies_to": "inference",
+          "status": "promotional",
+          "effective_from": "2026-12-01T00:00:00Z",
+          "effective_to": "2027-01-31T23:59:59Z"
+        }
+      ]
+    },
+    {
+      "id": "synthetic-reasoning-not-billed",
+      "name": "Synthetic rate card with unbilled reasoning",
+      "status": "synthetic_fixture",
+      "verification": {
+        "status": "synthetic_fixture",
+        "source": "synthetic test fixture; not provider-verified",
+        "verified_at": null,
+        "notes": "Reasoning tokens billed at zero rate."
+      },
+      "provider": "synthetic-provider",
+      "route": "synthetic-route",
+      "model": "synthetic-reasoning-free",
+      "model_revision": "v1",
+      "currency": "USD",
+      "unit": "per_million_tokens",
+      "effective_from": null,
+      "effective_to": null,
+      "base_rates": {
+        "fresh_input": 1.0,
+        "cached_input": 0.1,
+        "cache_write": 1.25,
+        "output": 5.0
+      },
+      "reasoning_billing": {
+        "mode": "not_billed",
+        "rate_per_million": null
+      },
+      "long_context": null,
+      "tiered_rates": [],
+      "time_of_day": null,
+      "provider_fee": {
+        "percent": 0.0,
+        "fixed_usd": 0.0,
+        "per_request_usd": 0.0
+      },
+      "discounts": []
+    }
+  ]
+}

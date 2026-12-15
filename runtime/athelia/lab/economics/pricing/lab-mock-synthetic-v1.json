@@ -1,0 +1,47 @@
+{
+  "schema_version": "athelia.econ.pricing.v1",
+  "registry_version": "lab-mock-synthetic-v1",
+  "description": "Synthetic pricing fixture matching the offline lab mock model's configured per-million token costs. Not provider-verified; used to reconcile independently calculated cost with engine-computed cost in offline lab runs.",
+  "currency": "USD",
+  "entries": [
+    {
+      "id": "synthetic-mock-basic-v1",
+      "name": "Synthetic offline lab mock rate card",
+      "status": "synthetic_fixture",
+      "verification": {
+        "status": "synthetic_fixture",
+        "source": "synthetic fixture for automated tests; not a provider quote",
+        "verified_at": null,
+        "notes": "Matches lab mock model config input=1.0 output=2.0 cache.read=0.1 cache.write=1.25 USD per million tokens; reasoning billed at output rate."
+      },
+      "provider": "mock",
+      "route": "loopback-scripted-mock",
+      "model": "mock-1",
+      "model_revision": "scripted-mock-v1",
+      "currency": "USD",
+      "unit": "per_million_tokens",
+      "effective_from": null,
+      "effective_to": null,
+      "base_rates": {
+        "fresh_input": 1.0,
+        "cached_input": 0.1,
+        "cache_write": 1.25,
+        "output": 2.0
+      },
+      "reasoning_billing": {
+        "mode": "output_rate",
+        "rate_per_million": null
+      },
+      "long_context": null,
+      "tiered_rates": [],
+      "time_of_day": null,
+      "provider_fee": {
+        "percent": 0.0,
+        "fixed_usd": 0.0,
+        "per_request_usd": 0.0
+      },
+      "discounts": [],
+      "notes": "Synthetic fixture; do not present as real provider price."
+    }
+  ]
+}

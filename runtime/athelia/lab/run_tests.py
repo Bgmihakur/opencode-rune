@@ -28,11 +28,11 @@ def main() -> int:
     if args.unit_only or args.skip_integration:
         os.environ["ATHELIA_LAB_SKIP_INTEGRATION"] = "1"
     if args.unit_only:
-        modules = ["test_lab_unit", "test_lab_benchmark"]
+        modules = ["test_lab_unit", "test_lab_benchmark", "test_lab_economics"]
     elif args.integration_only:
         modules = ["test_lab_integration", "test_lab_benchmark"]
     else:
-        modules = ["test_lab_unit", "test_lab_integration", "test_lab_benchmark"]
+        modules = ["test_lab_unit", "test_lab_integration", "test_lab_benchmark", "test_lab_economics"]
     sys.path.insert(0, str(LAB_DIR))
     sys.path.insert(0, str(TESTS_DIR))
     t0 = time.time()

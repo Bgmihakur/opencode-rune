@@ -11,7 +11,8 @@ settings, tools or providers (IEF experiments stay outside the default path).
 
 ```
 runtime/athelia/
-  plugin/athelia-runtime.js     runtime plugin (plain ESM JS, node builtins only)
+  plugin/athelia-runtime.js     runtime plugin v0.2.0 (plain ESM JS, node builtins only; additive
+                                inference/tool telemetry for ATH-ELIA-ECON-01)
   verify/rt_harness.py          isolated loopback harness (scripted mock + opencode serve)
   verify/scripted_mock.py       deterministic OpenAI-compatible mock with scripted steps/usage
   verify/run_tests.py           31 offline scenarios for P0.2–P0.6 + ARCH-02 hardening
@@ -115,6 +116,24 @@ experiment schema, result format, example experiments and tests (`python runtime
 engineering benchmark (`benchmarks/manifest.json`, `benchmarks/METHODOLOGY.md`) with smoke/standard/
 extended profiles, protected hidden checks, verified reference solutions, negative controls and
 `lab.py bench-*` validation/runner integration.
+
+## Telemetry for cost accounting (ATH-ELIA-ECON-01, plugin v0.2.0)
+
+Additive journal telemetry only — no change to prompts, permissions, budgets or tool behavior.
+Alongside the existing `usage.step` ledger, the plugin emits request lifecycle events
+`inference.request.started`, `inference.request.first_token`, `inference.request.completed` and
+`inference.request.failed` keyed by logical step ID and physical attempt ID
+(`<logicalStepId>#attempt<n>`). Lab policy `telemetry` metadata supplies provider/route/model
+revision/reasoning config/harness/experiment identity. `completed` carries canonical non-overlapping
+token counts (fresh/cached/cache-write/output/reasoning), TTFT, total latency, generation
+throughput, finish reason, engine-computed cost and request ID (`null`; unavailable from engine).
+`failed` carries error classification/type/HTTP status/retry decision when a physical attempt fails
+or a retry occurs. Tool op events (`op.started`/`op.completed`/`op.failed`/`op.blocked`) are enriched
+with `toolClass`, input/output byte+char counts, accessed/changed files, permission interruption and
+file state hashes. Provider-reported invoice cost is not exposed by the engine (explicitly
+unavailable in economics records); analysis and synthetic subscription simulation live in
+`runtime/athelia/lab/` (`economics/FORMULAS.md`, `econ-analyze`, `econ-simulate`). Offline mock
+telemetry validates measurement/accounting plumbing only, never live provider economics.
 
 ## Verification (offline, loopback only)
 

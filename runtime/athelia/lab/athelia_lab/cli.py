@@ -14,6 +14,13 @@ from .benchmark import (
     BenchmarkError, format_bench_run_text, format_profiles_text, format_validation_text,
     list_benchmark_tasks, run_benchmark, validate_benchmark,
 )
+from .economics import (
+    LAB_MOCK_REGISTRY_PATH, SYNTHETIC_SCENARIO_PATH, SYNTHETIC_TEST_REGISTRY_PATH,
+)
+from .economics.pricing import PricingError, PricingRegistry, normalize_token_usage
+from .economics.report import format_simulation_text, write_simulation_exports
+from .economics.simulator import SimulatorError, load_scenario, run_simulation
+from .economics.telemetry import TelemetryError, analyze_sources, format_analysis_text, write_exports
 from .runner import resume_run, run_experiment
 from .storage import (
     StorageError,
@@ -309,6 +316,120 @@ def cmd_bench_run(args: argparse.Namespace) -> int:
     return 2 if (infra > 0 or not doc.get("protected_files_unchanged", False)) else 0
 
 
+def _econ_registries(values: list[str] | None) -> PricingRegistry:
+    paths: list[Any] = list(values) if values else [LAB_MOCK_REGISTRY_PATH, SYNTHETIC_TEST_REGISTRY_PATH]
+    return PricingRegistry.from_files(paths)
+
+
+def cmd_econ_pricing_list(args: argparse.Namespace) -> int:
+    reg = _econ_registries(args.registry)
+    entries = reg.list_entries()
+    if args.json:
+        _print_json({"files": reg.files, "entries": entries})
+    else:
+        for e in entries:
+            v = "verified" if e["verified"] else "UNVERIFIED/SYNTHETIC"
+            print(f"{e['id']}  [{e['status']}] {v}  version={e['pricing_version']}  currency={e['currency']}")
+            print(f"    {e['provider']}/{e['route']}  {e['model']}@{e['model_revision']}  base_rates(per M)={e['base_rates']} reasoning={e['reasoning_billing']}")
+            flags = []
+            if e["long_context"]: flags.append("long_context")
+            if e["tiered_rates"]: flags.append(f"tiers={e['tiered_rates']}")
+            if e["time_of_day"]: flags.append("peak/off_peak")
+            if e["discounts"]: flags.append(f"discounts={e['discounts']}")
+            if flags:
+                print("    features: " + ", ".join(flags))
+        print(f"{len(entries)} pricing entr{'y' if len(entries)==1 else 'ies'} from {len(reg.files)} registry file(s)")
+    return 0
+
+
+def cmd_econ_pricing_show(args: argparse.Namespace) -> int:
+    reg = _econ_registries(args.registry)
+    entry = reg.entry(args.entry)
+    out = {"registry_version": reg.version_for(entry["id"]), "registry_files": reg.files, "entry": entry}
+    if args.json:
+        _print_json(out)
+    else:
+        print(f"Entry: {entry['id']}  registry_version={out['registry_version']}  status={entry['status']}  verified={entry['status'] == 'verified'}  currency={entry['currency']}")
+        print(f"  {entry['provider']}/{entry['route']} {entry['model']}@{entry['model_revision']}  unit={entry['unit']}")
+        print(f"  base_rates={entry['base_rates']}  reasoning_billing={entry['reasoning_billing']}")
+        for k in ("long_context", "tiered_rates", "time_of_day", "provider_fee", "discounts", "effective_from", "effective_to"):
+            if entry.get(k) not in (None, [], {}):
+                print(f"  {k}={entry[k]}")
+        ver = entry.get("verification") or {}
+        print(f"  verification: status={ver.get('status')} source={ver.get('source')} verified_at={ver.get('verified_at')}")
+        if entry.get("notes"):
+            print(f"  notes: {entry['notes']}")
+    return 0
+
+
+def cmd_econ_pricing_calculate(args: argparse.Namespace) -> int:
+    reg = _econ_registries(args.registry)
+    if args.tokens_file:
+        raw_text = Path(args.tokens_file).read_text(encoding="utf-8")
+    else:
+        raw_text = args.tokens
+    if not raw_text:
+        raise PricingError("provide --tokens JSON or --tokens-file")
+    try:
+        tokens = json.loads(raw_text)
+    except Exception as e:
+        raise PricingError(f"invalid --tokens JSON: {e}") from e
+    semantics = None
+    if args.semantics:
+        try:
+            semantics = json.loads(args.semantics)
+        except Exception as e:
+            raise PricingError(f"invalid --semantics JSON: {e}") from e
+    entry = reg.entry(args.entry)
+    normalized = normalize_token_usage(tokens, semantics)
+    ctx: dict[str, Any] = {}
+    if args.timestamp:
+        ctx["timestamp_utc"] = args.timestamp
+    if args.period_tokens_before is not None:
+        ctx["period_tokens_before"] = args.period_tokens_before
+    if args.currency:
+        ctx["currency"] = args.currency
+    calc = reg.calculate(entry, normalized, billing_context=ctx, already_normalized=True)
+    _print_json({
+        "registry_version": reg.version_for(entry["id"]), "entry_id": entry["id"], "entry_status": entry["status"],
+        "price_verified": entry["status"] == "verified", "normalized_tokens": normalized,
+        "billing_context": ctx, "calculation": calc,
+    })
+    return 0 if calc["status"] == "ok" else 1
+
+
+def cmd_econ_analyze(args: argparse.Namespace) -> int:
+    reg = _econ_registries(args.pricing_registry)
+    rd = Path(args.runs_dir).expanduser().resolve() if args.runs_dir else None
+    analysis = analyze_sources(args.inputs, runs_dir=rd, registry=reg, pricing_entry_id=args.pricing_entry)
+    written = write_exports(
+        analysis, out_json=args.out_json, out_jsonl=args.out_jsonl, out_csv_dir=args.out_csv,
+        out_md=args.out_md,
+    )
+    if args.json:
+        _print_json(analysis)
+    else:
+        print(format_analysis_text(analysis))
+        for kind, path in written.items():
+            print(f"Wrote {kind}: {path}")
+    return 0
+
+
+def cmd_econ_simulate(args: argparse.Namespace) -> int:
+    scenario_path = Path(args.scenario).expanduser().resolve() if args.scenario else SYNTHETIC_SCENARIO_PATH
+    scenario = load_scenario(scenario_path)
+    registry = _econ_registries(args.pricing_registry) if args.pricing_registry else None
+    sim = run_simulation(scenario, registry=registry, pricing_entry_id=args.pricing_entry, include_downside=not args.no_downside)
+    written = write_simulation_exports(sim, out_json=args.out_json, out_md=args.out_md)
+    if args.json:
+        _print_json(sim)
+    else:
+        print(format_simulation_text(sim))
+        for kind, path in written.items():
+            print(f"Wrote {kind}: {path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="athelia-lab", description="Athelia Intelligence Experimentation Laboratory (offline mock only)")
     p.add_argument("--version", action="version", version=f"athelia-lab {LAB_VERSION}")
@@ -419,6 +540,51 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", help="also write aggregate benchmark result JSON to this path")
     sp.set_defaults(func=cmd_bench_run)
 
+    # ---- ATH-ELIA-ECON-01 economics commands -------------------------------------------------
+    sp = sub.add_parser("econ-pricing-list", help="list versioned pricing registry entries (synthetic/unverified entries clearly marked)")
+    sp.add_argument("--registry", action="append", help="pricing registry JSON file (repeatable; default both bundled registries)")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_econ_pricing_list)
+
+    sp = sub.add_parser("econ-pricing-show", help="show one pricing registry entry")
+    sp.add_argument("entry", help="pricing entry id")
+    sp.add_argument("--registry", action="append")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_econ_pricing_show)
+
+    sp = sub.add_parser("econ-pricing-calculate", help="calculate independent token cost from a pricing entry and raw/normalized token usage JSON")
+    sp.add_argument("entry", help="pricing entry id")
+    sp.add_argument("--registry", action="append")
+    sp.add_argument("--tokens", help="token usage JSON object")
+    sp.add_argument("--tokens-file", help="path to JSON file containing token usage")
+    sp.add_argument("--semantics", help="token semantics JSON, e.g. {\"input_includes_cached\": true, \"output_includes_reasoning\": true}")
+    sp.add_argument("--timestamp", help="ISO-8601 UTC timestamp for effective-date/peak-off-peak pricing")
+    sp.add_argument("--period-tokens-before", type=int, help="cumulative period tokens before this request for tiered pricing")
+    sp.add_argument("--currency", help="requested currency; mismatch yields explicit unavailable")
+    sp.set_defaults(func=cmd_econ_pricing_calculate)
+
+    sp = sub.add_parser("econ-analyze", help="analyze telemetry from lab run directories and/or benchmark aggregate JSON files (offline measured telemetry)")
+    sp.add_argument("inputs", nargs="+", help="lab run directory/id or benchmark aggregate JSON file")
+    sp.add_argument("--runs-dir", help="lab runs root for resolving run ids")
+    sp.add_argument("--pricing-registry", action="append", help="pricing registry JSON file (repeatable; default both bundled registries)")
+    sp.add_argument("--pricing-entry", help="explicit pricing entry override (otherwise lookup by provider/route/model/revision)")
+    sp.add_argument("--out-json", help="write full analysis JSON")
+    sp.add_argument("--out-jsonl", help="write record-level JSONL (meta + task/request/tool records)")
+    sp.add_argument("--out-csv", help="write CSV directory (requests.csv, tools.csv, tasks.csv)")
+    sp.add_argument("--out-md", help="write local Markdown report")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_econ_analyze)
+
+    sp = sub.add_parser("econ-simulate", help="run synthetic subscription economics simulation (60%/70% allocations, 0-80%% IEF savings, 12B feasibility)")
+    sp.add_argument("scenario", nargs="?", help="scenario JSON (default bundled synthetic subscription scenarios)")
+    sp.add_argument("--pricing-registry", action="append")
+    sp.add_argument("--pricing-entry", help="pricing entry id override")
+    sp.add_argument("--no-downside", action="store_true", help="skip downside scenario grid")
+    sp.add_argument("--out-json", help="write simulation JSON")
+    sp.add_argument("--out-md", help="write local Markdown simulation report")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_econ_simulate)
+
     return p
 
 
@@ -438,6 +604,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except BenchmarkError as e:
         print(f"benchmark error: {e}", file=sys.stderr)
+        return 2
+    except (PricingError, SimulatorError, TelemetryError) as e:
+        print(f"economics error: {e}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         print("interrupted (safe to resume the run later with 'resume')", file=sys.stderr)

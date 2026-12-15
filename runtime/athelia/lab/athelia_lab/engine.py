@@ -248,6 +248,14 @@ class EngineTrial:
         budget = {"maxRequests": lim["max_requests"], "maxCostUsd": lim["max_estimated_cost_usd"]}
         if lim.get("max_tokens") is not None:
             budget["maxTokens"] = lim["max_tokens"]
+        telemetry = {
+            "provider": {"id": self.experiment["provider"]["id"], "route": self.experiment["provider"]["route"]},
+            "model": {"id": self.experiment["model"]["id"], "revision": self.experiment["model"]["revision"], "variant": self.experiment["model"]["variant"]},
+            "reasoning": self.experiment["model"].get("reasoning"),
+            "harness": self.experiment["harness"],
+            "experimentId": self.experiment["id"],
+            "experimentVersion": self.experiment["version"],
+        }
         policy = {
             "workspaces": {
                 ws: {
@@ -260,6 +268,7 @@ class EngineTrial:
                     "shellTimeoutMs": tp.get("shell_timeout_ms", 30000),
                     "verify": policy_verify,
                     "budget": budget,
+                    "telemetry": telemetry,
                 }
             }
         }
@@ -453,7 +462,7 @@ class EngineTrial:
                 dec = "reject"
                 msg = "athelia-lab auto_approve_prompts is false"
             st2, _ = self.api("POST", f"/api/session/{sid}/permission/{rid}/reply", {"decision": dec, "message": msg}, timeout=3)
-            self.permission_decisions.append({"requestID": rid, "action": p.get("action"), "resources": p.get("resources"), "decision": dec, "status": st2})
+            self.permission_decisions.append({"requestID": rid, "action": p.get("action"), "resources": p.get("resources"), "decision": dec, "status": st2, "automated": True, "automationSource": "athelia-lab-scripted-policy"})
 
     # ---- run -------------------------------------------------------------------------------
     def run(self) -> dict[str, Any]:
