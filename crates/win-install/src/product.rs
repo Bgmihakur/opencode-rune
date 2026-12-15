@@ -43,7 +43,7 @@ fn default_id(channel: Option<&str>) -> &'static str {
     match channel {
         Some("stable") => STABLE_ID,
         Some("beta") => "RAI.Athelia.Beta",
-        None | Some("" | "local") => "RAI.Athelia.Dev",
+        Some("dev") | None | Some("" | "local") => "RAI.Athelia.Dev",
         _ => FAMILY,
     }
 }
@@ -52,7 +52,7 @@ fn default_scheme(channel: Option<&str>) -> &'static str {
     match channel {
         Some("stable") => OPENCODE_SCHEME,
         Some("beta") => "athelia-beta",
-        None | Some("" | "local") => "athelia-dev",
+        Some("dev") | None | Some("" | "local") => "athelia-dev",
         _ => "athelia",
     }
 }
