@@ -49,4 +49,38 @@ IEF_COMPONENTS = {
         "default_params": {},
         "extra_params": {},
     },
+    # ATH-ELIA-IEF-01 context intelligence components (all experimental, opt-in, independently toggleable)
+    "context_accounting": {
+        "description": "Categorize and estimate context consumption (system, tool definitions, user requests, conversation, file content, search results, shell output, patches, verification evidence, generated summaries, other metadata) with estimated tokens clearly separated from provider-confirmed usage.",
+        "default_params": {"tokenizer": "auto"},
+        "extra_params": {},
+    },
+    "revision_file_cache": {
+        "description": "Workspace-scoped revision-aware file knowledge cache with canonical paths, revision fingerprints, loaded ranges, explicit invalidation after writes/edits/external changes and verified no-stale cache references.",
+        "default_params": {"min_chars": 120, "max_entries": 256, "max_cached_bytes": 4194304},
+        "extra_params": {},
+    },
+    "tool_output_reduction": {
+        "description": "Deterministic strategy-based reduction for terminal/test/search/listing/read/diff/repeated-log outputs preserving errors, commands, exit codes and locations, with explicit markers, local full evidence and the ief_evidence_get retrieval tool.",
+        "default_params": {
+            "max_chars": 1600, "max_lines": 60, "head_lines": 12, "tail_lines": 12, "min_chars": 200,
+            "dedupe_repeated_lines": True, "evidence": True, "evidence_max_bytes": 2000000, "retrieval_tool": True,
+        },
+        "extra_params": {},
+    },
+    "context_deduplication": {
+        "description": "Safe semantic deduplication of identical tool observations keyed by tool + canonical inputs + exact output; preserves user/policy text, verification evidence, failures and meaningful repeated observations.",
+        "default_params": {"min_chars": 200, "preserve_verification": True, "preserve_failures": True},
+        "extra_params": {},
+    },
+    "prefix_cache_optimization": {
+        "description": "Stable-base/dynamic-tail system ordering, deterministic canonical serialization and byte-identical prefix retention measurement across successive requests; never reports provider cache hits without provider evidence.",
+        "default_params": {"canonical_tools_order": False},
+        "extra_params": {},
+    },
+    "structured_task_memory": {
+        "description": "Compact revision-aware task-state representation (objective, constraints, files, observed facts, applied changes, remaining work, verification, unresolved failures, evidence, decisions) with observed facts distinct from model interpretations and survival across context compaction.",
+        "default_params": {"max_chars": 1800, "include_model_interpretations": True},
+        "extra_params": {},
+    },
 }

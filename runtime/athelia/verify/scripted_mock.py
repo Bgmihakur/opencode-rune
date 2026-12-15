@@ -11,7 +11,7 @@ Each request that carries tools consumes the next step. Requests without tools
 (title / summary / auxiliary) are answered without consuming a step.
 Env: MOCK_PORT, MOCK_LOG, MOCK_DELAY_SECONDS, SCRIPT_FILE.
 """
-import json, os, threading, time
+import hashlib, json, os, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("MOCK_PORT", "8340"))
@@ -24,6 +24,49 @@ script = {"steps": []}
 if SCRIPT_FILE and os.path.exists(SCRIPT_FILE):
     with open(SCRIPT_FILE, "r", encoding="utf-8") as f:
         script = json.load(f)
+
+
+def _canon_json(v):
+    return json.dumps(v, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _sha_text(s):
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+def request_context_metrics(body):
+    """Additive wire-level context measurements for offline IEF experiments (content-free hashes/sizes)."""
+    try:
+        messages = body.get("messages") or []
+        system_val = body.get("system") if "system" in body else body.get("instructions")
+        tools = body.get("tools") or []
+        system_text = _canon_json(system_val if system_val is not None else "")
+        tools_text = _canon_json(tools)
+        static_text = _canon_json({"system": system_val if system_val is not None else "", "tools": tools})
+        msg_texts = [_canon_json(m) for m in messages]
+        messages_text = "[" + ",".join(msg_texts) + "]"
+        request_text = _canon_json({"system": system_val if system_val is not None else "", "tools": tools, "messages": messages})
+        # Deterministic request-prefix serialization: explicit system/instructions (if any), tool
+        # definitions, then messages (OpenCode places base system instructions in messages[0], with
+        # dynamic tail content appended inside that message). Used only for local byte-prefix LCP
+        # measurement against the previous request; never claims provider cache hits.
+        # Message-prefix text joins canonical per-message strings without array-closing brackets so an
+        # append-only history is an exact byte prefix of the next request (avoiding the final ']' vs
+        # ',' serialization artifact while still detecting any earlier message change).
+        messages_prefix_text = "\n".join(msg_texts)
+        prefix_text = (system_text if system_val not in (None, "") else "") + "\n" + tools_text + "\n" + messages_prefix_text
+        metrics = {
+            "request_chars": len(request_text), "context_chars": len(system_text) + len(tools_text) + len(messages_text),
+            "system_chars": len(system_text), "tools_chars": len(tools_text), "messages_chars": len(messages_text),
+            "static_prefix_chars": len(system_text) + len(tools_text), "message_count": len(messages),
+            "system_sha256": _sha_text(system_text), "tools_sha256": _sha_text(tools_text),
+            "static_prefix_sha256": _sha_text(static_text), "messages_sha256": _sha_text(messages_text),
+            "request_sha256": _sha_text(request_text),
+            "message_hashes": [_sha_text(t) for t in msg_texts], "message_sizes": [len(t) for t in msg_texts],
+        }
+        return metrics, prefix_text
+    except Exception as e:  # noqa: BLE001
+        return {"context_metrics_error": str(e)[:200]}, ""
 
 
 def flatten(x):
@@ -74,14 +117,25 @@ class Handler(BaseHTTPRequestHandler):
                     script.pop("scripts", None)
                 state["step"] = 0
                 state["indices"] = {}
+                state.pop("prev_context_prefix_text", None)
                 state["reset_count"] = state.get("reset_count", 0) + 1
             self._json(200, {"ok": True, "steps": len(script.get("steps") or []), "scripts": len(script.get("scripts") or [])})
             return
         tools = body.get("tools") or []
         messages = body.get("messages") or []
+        ctx_metrics, ctx_prefix_text = request_context_metrics(body)
         alltext = flatten(messages) + flatten(body.get("system") or body.get("instructions") or "")
         low = alltext.lower()
         with lock:
+            prev_ctx_prefix = state.get("prev_context_prefix_text")
+            if isinstance(prev_ctx_prefix, str) and ctx_prefix_text:
+                n = min(len(prev_ctx_prefix), len(ctx_prefix_text))
+                lcp = 0
+                while lcp < n and prev_ctx_prefix[lcp] == ctx_prefix_text[lcp]:
+                    lcp += 1
+                ctx_metrics["context_prefix_lcp_chars"] = lcp
+                ctx_metrics["previous_context_prefix_chars"] = len(prev_ctx_prefix)
+            state["prev_context_prefix_text"] = ctx_prefix_text
             state["seq"] += 1
             myseq = state["seq"]
             cur_step = None
@@ -153,6 +207,7 @@ class Handler(BaseHTTPRequestHandler):
                     "model": body.get("model"), "reasoning_effort": body.get("reasoning_effort"),
                     "max_tokens": body.get("max_tokens") or body.get("max_completion_tokens"),
                     "has_test_secret": "ATHELIA_TEST_SECRET" in alltext,
+                    **ctx_metrics,
                 }) + "\n")
         pre_hold = float(decision.get("pre_hold", 0) or 0)
         if pre_hold > 0:

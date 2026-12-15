@@ -21,6 +21,10 @@ from .economics.pricing import PricingError, PricingRegistry, normalize_token_us
 from .economics.report import format_simulation_text, write_simulation_exports
 from .economics.simulator import SimulatorError, load_scenario, run_simulation
 from .economics.telemetry import TelemetryError, analyze_sources, format_analysis_text, write_exports
+from .ief_analysis import (
+    IefAnalysisError, format_analysis_text as format_ief_analysis_text, render_markdown as render_ief_markdown,
+    retrieve_trial_evidence, run_analysis as run_ief_analysis, write_analysis_exports as write_ief_analysis_exports,
+)
 from .runner import resume_run, run_experiment
 from .storage import (
     StorageError,
@@ -430,6 +434,29 @@ def cmd_econ_simulate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ief_compare(args: argparse.Namespace) -> int:
+    rd = Path(args.runs_dir).expanduser().resolve() if args.runs_dir else None
+    analysis = run_ief_analysis(args.inputs, runs_dir=rd)
+    written = write_ief_analysis_exports(analysis, out_json=args.out_json, out_md=args.out_md)
+    if args.json:
+        _print_json(analysis)
+    else:
+        print(format_ief_analysis_text(analysis))
+        for kind, path in written.items():
+            print(f"Wrote {kind}: {path}")
+    return 0
+
+
+def cmd_ief_evidence(args: argparse.Namespace) -> int:
+    rd = Path(args.runs_dir).expanduser().resolve() if args.runs_dir else None
+    res = retrieve_trial_evidence(args.run, args.trial, args.ref, runs_dir=rd, start_line=args.start_line, end_line=args.end_line, max_chars=args.max_chars)
+    if args.json:
+        _print_json(res)
+    else:
+        print(res["text"])
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="athelia-lab", description="Athelia Intelligence Experimentation Laboratory (offline mock only)")
     p.add_argument("--version", action="version", version=f"athelia-lab {LAB_VERSION}")
@@ -585,6 +612,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_econ_simulate)
 
+    # ---- ATH-ELIA-IEF-01 experimental comparison / evidence retrieval -------------------------
+    sp = sub.add_parser("ief-compare", help="compare baseline vs IEF component runs (offline context measurements, prefix stability, retrieval reduction, preservation, overhead)")
+    sp.add_argument("inputs", nargs="+", help="lab run directories/ids or benchmark aggregate JSON files; first input is the baseline")
+    sp.add_argument("--runs-dir", help="lab runs root for resolving run ids")
+    sp.add_argument("--out-json", help="write full IEF comparison analysis JSON")
+    sp.add_argument("--out-md", help="write local Markdown IEF comparison report")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_ief_compare)
+
+    sp = sub.add_parser("ief-evidence", help="retrieve persisted local full evidence for a truncated IEF tool result (on-demand evidence access)")
+    sp.add_argument("run", help="lab run directory/id")
+    sp.add_argument("trial", help="trial id")
+    sp.add_argument("ref", help="evidence ref from marker, e.g. ief-evidence/<file>.txt")
+    sp.add_argument("--runs-dir")
+    sp.add_argument("--start-line", type=int)
+    sp.add_argument("--end-line", type=int)
+    sp.add_argument("--max-chars", type=int, default=8000)
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_ief_evidence)
+
     return p
 
 
@@ -607,6 +654,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except (PricingError, SimulatorError, TelemetryError) as e:
         print(f"economics error: {e}", file=sys.stderr)
+        return 2
+    except IefAnalysisError as e:
+        print(f"ief error: {e}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         print("interrupted (safe to resume the run later with 'resume')", file=sys.stderr)

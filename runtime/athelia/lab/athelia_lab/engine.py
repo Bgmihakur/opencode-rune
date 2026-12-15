@@ -319,6 +319,7 @@ class EngineTrial:
         if mode == "athelia" and components:
             env["ATHELIA_LAB_IEF_CONFIG"] = str(self.ief_config)
             env["ATHELIA_LAB_IEF_TELEMETRY"] = str(self.ief_log)
+            env["ATHELIA_LAB_IEF_EVIDENCE_DIR"] = str(self.engine_dir / "ief-evidence")
         # Remove known live provider env keys defensively (sanitized_process_env already strips most).
         for k in list(env.keys()):
             if k.upper() in ("OPENAI_BASE_URL", "OPENAI_ORG_ID", "ANTHROPIC_BASE_URL", "OPENCODE_MODEL", "OPENCODE_PROVIDER"):

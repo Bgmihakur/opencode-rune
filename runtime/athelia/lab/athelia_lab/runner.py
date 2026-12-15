@@ -289,7 +289,12 @@ def sanitize_mock_requests(raw_reqs: list[dict[str, Any]]) -> list[dict[str, Any
     for r in raw_reqs:
         if not isinstance(r, dict):
             continue
-        item: dict[str, Any] = {k: r.get(k) for k in ["seq", "primary", "step", "script_id", "kind", "tool", "accepted", "model", "reasoning_effort", "max_tokens"] if k in r}
+        item: dict[str, Any] = {k: r.get(k) for k in [
+            "seq", "primary", "step", "script_id", "kind", "tool", "accepted", "model", "reasoning_effort", "max_tokens",
+            "request_chars", "context_chars", "system_chars", "tools_chars", "messages_chars", "static_prefix_chars", "message_count",
+            "system_sha256", "tools_sha256", "static_prefix_sha256", "messages_sha256", "request_sha256",
+            "message_hashes", "message_sizes", "context_prefix_lcp_chars", "previous_context_prefix_chars",
+        ] if k in r}
         if isinstance(r.get("usage"), dict):
             item["usage"] = r["usage"]
         if "args" in r:
@@ -302,14 +307,53 @@ def sanitize_mock_requests(raw_reqs: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
-    counts = Counter(e.get("event") or "unknown" for e in events if isinstance(e, dict))
-    saved = sum(int(e.get("elidedChars") or 0) for e in events if e.get("event") == "observation.dedup")
-    compacted = sum(int(e.get("savedChars") or 0) for e in events if e.get("event") == "tool_output.compacted")
-    hints = sum(1 for e in events if e.get("event") == "failure_hint.injected")
-    efforts = [{"requestIndex": e.get("requestIndex"), "effort": e.get("effort"), "reason": e.get("reason")} for e in events if e.get("event") == "adaptive_effort.selected"]
+    dict_events = [e for e in events if isinstance(e, dict)]
+    counts = Counter(e.get("event") or "unknown" for e in dict_events)
+    saved = sum(int(e.get("elidedChars") or 0) for e in dict_events if e.get("event") == "observation.dedup")
+    compacted = sum(int(e.get("savedChars") or 0) for e in dict_events if e.get("event") == "tool_output.compacted")
+    hints = sum(1 for e in dict_events if e.get("event") == "failure_hint.injected")
+    efforts = [{"requestIndex": e.get("requestIndex"), "effort": e.get("effort"), "reason": e.get("reason")} for e in dict_events if e.get("event") == "adaptive_effort.selected"]
+    # ATH-ELIA-IEF-01 additive summaries (legacy keys above remain unchanged).
+    tr_events = [e for e in dict_events if e.get("event") == "tool_reduction.applied"]
+    tr_by_strategy: dict[str, dict[str, int]] = {}
+    for e in tr_events:
+        st = str(e.get("strategy") or "unknown")
+        row = tr_by_strategy.setdefault(st, {"events": 0, "saved_chars": 0, "preserved_error_lines": 0})
+        row["events"] += 1
+        row["saved_chars"] += int(e.get("savedChars") or 0)
+        row["preserved_error_lines"] += int(e.get("preservedErrorLines") or 0)
+    dedup_events = [e for e in dict_events if e.get("event") == "context.dedup"]
+    dedup_skipped = [e for e in dict_events if e.get("event") == "context.dedup.skipped"]
+    fc_events = [e for e in dict_events if e.get("event") == "file_cache.read"]
+    fc_invalidations = [e for e in dict_events if e.get("event") == "file_cache.invalidated"]
+    acct_events = [e for e in dict_events if e.get("event") == "context.accounting"]
+    prefix_events = [e for e in dict_events if e.get("event") == "prefix.stats"]
+    tm_events = [e for e in dict_events if e.get("event") == "task_memory.snapshot"]
+    comp_events = [e for e in dict_events if e.get("event") == "task_memory.compaction_preserved"]
+    processed_events = [e for e in dict_events if e.get("event") == "tool.processed"]
+    processing_values = [float(e.get("processingMs")) for e in dict_events if isinstance(e.get("processingMs"), (int, float))]
+    evidence_refs = sorted({str(e.get("evidenceRef")) for e in tr_events if e.get("evidenceRef")})
+    retrieval_events = [e for e in dict_events if e.get("event") == "evidence.retrieved"]
+    last_acct = acct_events[-1] if acct_events else None
+    last_prefix = prefix_events[-1] if prefix_events else None
+    last_tm = tm_events[-1] if tm_events else None
+    last_fc = fc_events[-1] if fc_events else None
+    mem_events = [e for e in dict_events if isinstance(e.get("memory"), dict)]
+    last_mem = mem_events[-1]["memory"] if mem_events else None
+    prefix_pairs = [e for e in prefix_events if e.get("first_request") is False]
+    prefix_rates = {
+        "pairs": len(prefix_pairs),
+        "stable_system_identical": sum(1 for e in prefix_pairs if e.get("stable_system_byte_identical_to_previous") is True),
+        "tools_identical": sum(1 for e in prefix_pairs if e.get("tools_byte_identical_to_previous") is True),
+        "messages_prefix_exact": sum(1 for e in prefix_pairs if e.get("messages_prefix_byte_identical_to_previous") is True),
+        "mean_message_prefix_retention_ratio": (
+            sum(float(e.get("message_prefix_retention_ratio") or 0.0) for e in prefix_pairs) / len(prefix_pairs) if prefix_pairs else None
+        ),
+        "provider_cache_hit_status": "unavailable_no_provider_evidence",
+    }
     return {
         "components": [c["id"] for c in components],
-        "ready": any(e.get("event") == "ief.ready" for e in events),
+        "ready": any(e.get("event") == "ief.ready" for e in dict_events),
         "events_count": len(events),
         "event_counts": dict(sorted(counts.items())),
         "dedup_saved_chars": saved,
@@ -317,6 +361,86 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
         "total_saved_chars": saved + compacted,
         "failure_hints_injected": hints,
         "effort_decisions": efforts,
+        "tool_reduction": {
+            "events": len(tr_events), "saved_chars": sum(int(e.get("savedChars") or 0) for e in tr_events),
+            "by_strategy": tr_by_strategy, "evidence_refs": evidence_refs,
+            "evidence_missing": sum(1 for e in tr_events if not e.get("evidenceAvailable")),
+            "retrieval_tool_calls": len(retrieval_events), "retrieved_chars": sum(int(e.get("chars") or 0) for e in retrieval_events),
+        },
+        "context_dedup": {
+            "applications": len(dedup_events),
+            # Dedup re-runs on every context assembly; report the max chars elided in a single request
+            # (never sum repeated per-request applications) plus unique duplicate call IDs.
+            "elided_chars": max((sum(int(x.get("elidedChars") or 0) for x in dedup_events if x.get("requestIndex") == ri)
+                                 for ri in {x.get("requestIndex") for x in dedup_events}), default=0),
+            "unique_duplicate_calls": len({str(e.get("callID")) for e in dedup_events if e.get("callID")}),
+            "skipped_events": len(dedup_skipped),
+            "skipped_by_reason": dict(sorted(Counter(str(e.get("reason")) for e in dedup_skipped).items())),
+        },
+        "file_cache": {
+            "reads": len(fc_events), "hits": sum(1 for e in fc_events if e.get("status") == "hit"),
+            "misses": sum(1 for e in fc_events if e.get("status") == "miss"),
+            "marker_hits": sum(1 for e in fc_events if e.get("markerApplied") is True),
+            "elided_chars_from_hits": sum(int(e.get("elidedChars") or 0) for e in fc_events),
+            "invalidations": len(fc_invalidations),
+            "stale_invalidations": sum(1 for e in fc_invalidations if e.get("reason") in ("revision_changed", "external_modification", "file_missing_or_unreadable")),
+            "rehydrated": sum(1 for e in dict_events if e.get("event") == "file_cache.rehydrated"),
+            "reference_unavailable": sum(1 for e in dict_events if e.get("event") == "file_cache.reference_unavailable"),
+            "last_stats": (last_fc or {}).get("cacheStats"),
+        },
+        "context_accounting": (
+            {
+                "events": len(acct_events), "last_request_index": last_acct.get("requestIndex"),
+                "token_kind": last_acct.get("token_kind"), "estimate_method": last_acct.get("estimate_method"),
+                "final_total_tokens_estimated": (last_acct.get("final") or {}).get("total_tokens_estimated"),
+                "final_total_chars": (last_acct.get("final") or {}).get("total_chars"),
+                "raw_total_tokens_estimated": (last_acct.get("raw") or {}).get("total_tokens_estimated"),
+                "raw_total_chars": (last_acct.get("raw") or {}).get("total_chars"),
+                "category_tokens_estimated": {
+                    k: v.get("tokens_estimated") for k, v in ((last_acct.get("final") or {}).get("categories") or {}).items()
+                },
+                "provider_confirmed_tokens": (last_acct.get("provider_confirmed_tokens") or {}).get("tokens"),
+                "provider_confirmed_status": (last_acct.get("provider_confirmed_tokens") or {}).get("status"),
+            }
+            if last_acct else {"events": 0}
+        ),
+        "prefix": {
+            "events": len(prefix_events), "summary": prefix_rates,
+            "last": (
+                {k: last_prefix.get(k) for k in (
+                    "requestIndex", "stable_prefix_sha256", "system_base_sha256", "tools_sha256", "messages_sha256",
+                    "stable_system_byte_identical_to_previous", "tools_byte_identical_to_previous",
+                    "messages_prefix_byte_identical_to_previous", "message_prefix_identical_chars",
+                    "previous_messages_chars", "message_prefix_retention_ratio", "provider_cache_hit",
+                )}
+                if last_prefix else None
+            ),
+        },
+        "task_memory": (
+            {
+                "snapshots": len(tm_events), "compaction_preserved_events": len(comp_events),
+                "compaction_count": (last_tm or {}).get("compactionCount", 0),
+                "last_memory_chars": (last_tm or {}).get("memoryChars"),
+                "observed_vs_inferred_separated": True,
+                "last_observed_counts": (last_tm or {}).get("observedCounts"),
+                "last_verification_status": (last_tm or {}).get("verification_status"),
+                "last_snapshot": (last_tm or {}).get("snapshot"),
+            }
+            if last_tm else {"snapshots": 0, "compaction_preserved_events": len(comp_events)}
+        ),
+        "tool_processed": {
+            "events": len(processed_events),
+            "original_chars": sum(int(e.get("originalChars") or 0) for e in processed_events),
+            "final_chars": sum(int(e.get("finalChars") or 0) for e in processed_events),
+            "modified": sum(1 for e in processed_events if e.get("modified") is True),
+        },
+        "overhead": {
+            "hook_processing_ms_total": round(sum(processing_values), 3),
+            "hook_processing_ms_max": round(max(processing_values), 3) if processing_values else 0.0,
+            "events_with_timing": len(processing_values),
+            "plugin_memory_last": last_mem,
+            "telemetry_events_bytes": None,
+        },
     }
 
 
@@ -531,6 +655,17 @@ class LabRunner:
             clean_reqs = [redactor.value(r) for r in reqs]
             if clean_reqs:
                 put("mock-requests.jsonl", "\n".join(json.dumps(r, ensure_ascii=False) + "\n" for r in clean_reqs))
+        # IEF tool-output evidence (full local evidence referenced by truncation markers) is persisted
+        # into the trial artifacts under ief-evidence/ with redaction and bounded per-file size.
+        ief_evidence_dir = engine_dir / "ief-evidence"
+        if ief_evidence_dir.is_dir():
+            candidates = sorted(p for p in ief_evidence_dir.iterdir() if p.is_file())
+            for f in candidates[:32]:
+                try:
+                    txt = f.read_text(encoding="utf-8", errors="replace")[:200000]
+                    put(f"ief-evidence/{f.name}", redactor.string(txt, cap=False))
+                except Exception:
+                    continue
         serve_p = engine_dir / "serve.out"
         if serve_p.is_file():
             tail = serve_p.read_text(encoding="utf-8", errors="replace")[-4000:]

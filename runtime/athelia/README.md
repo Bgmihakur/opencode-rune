@@ -135,6 +135,16 @@ unavailable in economics records); analysis and synthetic subscription simulatio
 `runtime/athelia/lab/` (`economics/FORMULAS.md`, `econ-analyze`, `econ-simulate`). Offline mock
 telemetry validates measurement/accounting plumbing only, never live provider economics.
 
+## Experimental IEF context intelligence (ATH-ELIA-IEF-01)
+
+Optional, fully opt-in laboratory plugin `runtime/athelia/lab/ief/athelia-ief.js` (never installed
+by the desktop app; IEF remains disabled by default in the normal runtime path) implements
+individually toggleable `context_accounting`, `revision_file_cache`, `tool_output_reduction`,
+`context_deduplication`, `prefix_cache_optimization` and `structured_task_memory` components plus
+legacy LAB-01 experimental hooks. See `runtime/athelia/lab/ief/README.md` and the lab README; all
+offline context reduction/prefix/overhead measurements are offline scripted-mock measurements, not
+real inference savings, provider cache hits or quality claims.
+
 ## Verification (offline, loopback only)
 
 ```powershell

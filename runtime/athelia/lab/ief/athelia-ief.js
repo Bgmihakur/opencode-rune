@@ -1,35 +1,72 @@
-// Athelia Intelligence Experimentation Laboratory - optional experimental IEF plugin.
+// Athelia Intelligence Experimentation Laboratory - optional experimental IEF plugin (ATH-ELIA-IEF-01).
 //
-// This plugin is NOT part of the default Athelia runtime path and is never installed by the
-// desktop app. The laboratory installs it into an isolated trial config directory only when an
-// experiment explicitly enables one or more experimental IEF components. Every transformation is
-// logged to ATHELIA_LAB_IEF_TELEMETRY so experiments can attribute effects and compare modes.
+// NOT part of the default Athelia runtime path and never installed by the desktop app. The
+// laboratory copies it into an isolated per-trial engine config directory only when an experiment
+// explicitly enables one or more experimental IEF components.
 //
-// Components (all opt-in, implemented as real OpenCode 2.4.2 plugin-hook transformations):
-//   tool_output_compaction  - caps large tool outputs (head/tail with an explicit omission marker)
-//                             in tool.execute.after before the model sees them.
-//   observation_dedup       - replaces a repeated identical tool output in the same session with a
-//                             compact reference to the earlier result.
-//   adaptive_effort         - selects reasoning effort per model request (initial vs escalated on
-//                             tool failure or after N steps) via session context request options.
-//   failure_hint            - injects a concise system reminder after a failed tool call so the
-//                             next model request is told which call failed and why (excerpt).
+// Components (all opt-in; each can be enabled/disabled independently through experiment
+// `ief_components` / `ief_feature_flags`):
+//   Legacy LAB-01 components (behavior preserved):
+//     tool_output_compaction, observation_dedup, adaptive_effort, failure_hint
+//   ATH-ELIA-IEF-01 context intelligence components:
+//     context_accounting        - categorize/estimate context consumption; estimates are clearly
+//                                 separated from provider-confirmed usage recorded by the engine.
+//     revision_file_cache       - workspace-scoped file knowledge cache with canonical paths,
+//                                 revision fingerprints, loaded ranges, explicit invalidation and
+//                                 verified cache references (never serves stale content silently).
+//     tool_output_reduction     - deterministic strategy-based reduction for terminal/test/search/
+//                                 listing/read/diff/repeated-log outputs with explicit markers,
+//                                 preserved errors/locations/exit codes, local full evidence and an
+//                                 on-demand retrieval tool (ief_evidence_get).
+//     context_deduplication     - safe semantic deduplication of identical tool observations keyed by
+//                                 tool + canonical inputs + exact output; preserves verification,
+//                                 failures and meaningful repeated observations.
+//     prefix_cache_optimization - stable-base / dynamic-tail separation, deterministic canonical
+//                                 serialization measurements and byte-identical prefix retention.
+//                                 Never reports provider cache hits without provider evidence.
+//     structured_task_memory    - compact revision-aware task-state representation with observed
+//                                 facts kept distinct from model-generated interpretations; survives
+//                                 context compaction via in-memory state + compaction hook + reinjection.
 //
-// Plain ESM, node builtins only. Configuration comes from ATHELIA_LAB_IEF_CONFIG:
-//   {"version":"1","components":[{"id":"tool_output_compaction","params":{"max_chars":1200}}, ...]}
+// Plain ESM, node builtins only. Config comes from ATHELIA_LAB_IEF_CONFIG:
+//   {"version":"1","components":[{"id":"context_accounting","params":{}}, ...]}
 
 let fs = null;
+let path = null;
 let crypto = null;
+let os = null;
 try {
   fs = await import("node:fs");
+  path = await import("node:path");
   crypto = await import("node:crypto");
+  os = await import("node:os");
 } catch (err) {
   console.error("[athelia-ief] node import failure", String(err));
 }
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const TELEMETRY = (process.env.ATHELIA_LAB_IEF_TELEMETRY || "").trim();
 const CONFIG_PATH = (process.env.ATHELIA_LAB_IEF_CONFIG || "").trim();
+const EVIDENCE_DIR_ENV = (process.env.ATHELIA_LAB_IEF_EVIDENCE_DIR || process.env.ATHELIA_IEF_EVIDENCE_DIR || "").trim();
+const LEGACY_COMPONENTS = new Set(["tool_output_compaction", "observation_dedup", "adaptive_effort", "failure_hint"]);
+const NEW_COMPONENTS = new Set([
+  "context_accounting", "revision_file_cache", "tool_output_reduction",
+  "context_deduplication", "prefix_cache_optimization", "structured_task_memory",
+]);
+const MUTATION_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"]);
+const SEARCH_TOOLS = new Set(["grep", "glob"]);
+const SHELL_TOOLS = new Set(["shell", "bash", "execute"]);
+const READ_TOOLS = new Set(["read"]);
+const VERIFICATION_CMD_RE = /(?:^|[;&|]\s*)(?:python\d*\s+-m\s+(?:unittest|pytest)|pytest|py\.test|unittest|npm\s+(?:run\s+)?test|yarn\s+test|pnpm\s+test|npx\s+(?:jest|vitest|mocha)|jest|vitest|cargo\s+test|go\s+test|mvn\s+(?:-\S+\s+)*test|gradle\s+test|gradlew\s+test|ctest|make\s+test|node\s+--test|deno\s+test|bun\s+test|dotnet\s+test|rspec|phpunit|mix\s+test)\b/i;
+const READ_ONLY_SHELL_RE = /^\s*(?:ls|dir|cat|type|head|tail|wc|grep|rg|find|pwd|git\s+(?:status|diff|log|show|branch)\b|python\d*\s+-c\s+["'][^"']*(?:print|time\.sleep)|echo\b)/i;
+const CONTEXT_CATEGORIES = [
+  "system_instructions", "tool_definitions", "user_requests", "conversation_history",
+  "file_content", "search_results", "shell_output", "patches", "verification_evidence",
+  "generated_summaries", "other_metadata",
+];
+const TASK_MEMORY_MARKER = "<athelia_ief_task_memory";
+const FAILURE_HINT_PREFIX = "IEF failure_hint:";
+const TASK_MEMORY_SCHEMA = "athelia.ief.task_memory.v1";
 
 function readConfig() {
   let raw = { components: [] };
@@ -46,13 +83,24 @@ function readConfig() {
 
 const CONFIG = readConfig();
 const COMPONENTS = new Map(CONFIG.components.map((c) => [c.id, c.params]));
-
 function has(id) { return COMPONENTS.has(id); }
 function params(id) { return COMPONENTS.get(id) || {}; }
+function hasAnyNew() { for (const id of NEW_COMPONENTS) if (has(id)) return true; return false; }
+function hasAny() { return COMPONENTS.size > 0; }
+function nowMs() { return Date.now(); }
+function hrMs() { try { return Number(process.hrtime.bigint()) / 1e6; } catch { return nowMs(); } }
+function durationMs(startHr) { return Math.round((hrMs() - startHr) * 1000) / 1000; }
+function memorySnapshot() {
+  try {
+    const m = process.memoryUsage();
+    return { rssBytes: m.rss, heapUsedBytes: m.heapUsed, heapTotalBytes: m.heapTotal, externalBytes: m.external || 0 };
+  } catch { return null; }
+}
 function sha256(s) {
   if (!crypto) return "no-crypto";
   return crypto.createHash("sha256").update(String(s)).digest("hex");
 }
+function sha256Short(s) { return sha256(s).slice(0, 16); }
 function redact(s) {
   let out = String(s ?? "");
   out = out.replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]");
@@ -65,7 +113,7 @@ function redact(s) {
 function log(event) {
   if (!TELEMETRY) return;
   try {
-    const rec = { ts: Date.now(), v: VERSION, ...event };
+    const rec = { ts: nowMs(), v: VERSION, ...event };
     fs.appendFileSync(TELEMETRY, redact(JSON.stringify(rec)) + "\n");
   } catch {}
 }
@@ -73,10 +121,48 @@ function clip(s, n) {
   s = String(s ?? "");
   return s.length > n ? s.slice(0, n) + `...(truncated ${s.length - n} chars)` : s;
 }
+function byteLen(s) { return Buffer.byteLength(String(s ?? ""), "utf8"); }
+function isNum(v) { return typeof v === "number" && Number.isFinite(v); }
+function canonicalStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map((v) => canonicalStringify(v === undefined ? null : v)).join(",") + "]";
+  const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalStringify(value[k])).join(",") + "}";
+}
+function longestCommonPrefixLen(a, b) {
+  a = String(a ?? ""); b = String(b ?? "");
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return i;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Token estimation (estimated vs provider-confirmed are explicitly separated)
+// ------------------------------------------------------------------------------------------------
+function estimateTokens(text, tokenizerMode = "auto") {
+  const s = String(text ?? "");
+  if (!s) return { tokens: 0, chars: 0, bytes: 0, method: "empty" };
+  if (typeof globalThis.__ATHELIA_IEF_TOKENIZER__ === "function") {
+    try {
+      const n = Number(globalThis.__ATHELIA_IEF_TOKENIZER__(s));
+      if (Number.isFinite(n) && n >= 0) return { tokens: Math.ceil(n), chars: s.length, bytes: byteLen(s), method: "model_compatible_tokenizer_adapter" };
+    } catch {}
+  }
+  // No provider/model tokenizer is exposed inside OpenCode 2.4.2 context hooks. Use a deterministic
+  // approximation and label it as estimated. Provider-confirmed usage is recorded separately from the
+  // engine usage ledger / inference telemetry and must never be conflated with this estimate.
+  return { tokens: Math.max(1, Math.ceil(s.length / 4)), chars: s.length, bytes: byteLen(s), method: "heuristic_ceil_chars_div_4" };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Tool event helpers
+// ------------------------------------------------------------------------------------------------
 function contentText(result) {
   const c = result && result.content;
   if (Array.isArray(c)) return c.map((x) => (x && typeof x.text === "string" ? x.text : (typeof x === "string" ? x : ""))).join("\n");
   if (typeof c === "string") return c;
+  if (result && typeof result.output === "string") return result.output;
   return "";
 }
 function setContent(result, text) {
@@ -86,17 +172,1383 @@ function setContent(result, text) {
     metadata: { ...(result && result.metadata ? result.metadata : {}), ief: { ...((result && result.metadata && result.metadata.ief) || {}), modified: true } },
   };
 }
+function toolInput(event) {
+  return event && event.input && typeof event.input === "object" ? event.input : {};
+}
+function extractPathsFromInput(tool, input) {
+  const out = [];
+  if (!input || typeof input !== "object") return out;
+  for (const k of ["path", "filePath", "file_path"]) {
+    if (typeof input[k] === "string" && input[k].trim()) out.push(input[k].trim());
+  }
+  if (typeof input.patchText === "string" || typeof input.patch === "string" || typeof input.diff === "string") {
+    const txt = String(input.patchText || input.patch || input.diff || "");
+    for (const m of txt.matchAll(/^\+\+\+\s+(?:b\/)?([^\s]+)/gm)) if (m[1] && m[1] !== "/dev/null") out.push(m[1]);
+    for (const m of txt.matchAll(/^diff --git a\/\S+ b\/([^\s]+)/gm)) if (m[1]) out.push(m[1]);
+  }
+  for (const k of ["paths", "files"]) {
+    if (Array.isArray(input[k])) for (const v of input[k]) if (typeof v === "string" && v.trim()) out.push(v.trim());
+  }
+  return [...new Set(out)];
+}
+function isVerificationCommand(command) {
+  return VERIFICATION_CMD_RE.test(String(command || ""));
+}
+function shellMayMutate(command) {
+  const cmd = String(command || "").trim();
+  if (!cmd) return true;
+  if (READ_ONLY_SHELL_RE.test(cmd)) return false;
+  if (isVerificationCommand(cmd)) return true; // tests may write artifacts/caches -> uncertain state, invalidate conservatively
+  return true;
+}
+function parseExitCode(metadata) {
+  if (metadata && typeof metadata === "object" && isNum(metadata.exit)) return metadata.exit;
+  return null;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Component 1: Context accounting
+// ------------------------------------------------------------------------------------------------
+function emptyCategories() {
+  const cats = {};
+  for (const c of CONTEXT_CATEGORIES) cats[c] = { chars: 0, bytes: 0, tokens_estimated: 0, items: 0, methods: {} };
+  return cats;
+}
+function addToCategory(cats, category, text, tokenizerMode) {
+  if (!cats[category]) return;
+  const s = typeof text === "string" ? text : String(text ?? "");
+  if (!s) return;
+  const est = estimateTokens(s, tokenizerMode);
+  const c = cats[category];
+  c.chars += s.length;
+  c.bytes += byteLen(s);
+  c.tokens_estimated += est.tokens;
+  c.items += 1;
+  c.methods[est.method] = (c.methods[est.method] || 0) + 1;
+}
+function flattenToolResultPart(part) {
+  if (!part) return "";
+  const res = part.result;
+  if (typeof res === "string") return res;
+  if (res && typeof res === "object") {
+    if (typeof res.value === "string") return res.value;
+    if (typeof res.text === "string") return res.text;
+    if (Array.isArray(res.content)) return res.content.map((x) => (x && typeof x.text === "string" ? x.text : "")).join("\n");
+  }
+  if (typeof part.output === "string") return part.output;
+  return "";
+}
+function isSummaryText(text) {
+  const s = String(text || "").trim();
+  if (!s) return false;
+  return /^<summary>/i.test(s) || /^\[?ief:?\s*summary/i.test(s) || /^Summary of the (?:task|conversation|session)/i.test(s) || /<conversation-checkpoint>/i.test(s) || /^Compacted conversation summary/i.test(s);
+}
+function categorizeContext(context, tokenizerMode = "auto") {
+  const cats = emptyCategories();
+  const system = Array.isArray(context && context.system) ? context.system : [];
+  for (const part of system) {
+    const txt = typeof part === "string" ? part : String((part && part.text) || "");
+    if (!txt) continue;
+    if (txt.includes(TASK_MEMORY_MARKER) || txt.startsWith(FAILURE_HINT_PREFIX)) addToCategory(cats, "generated_summaries", txt, tokenizerMode);
+    else addToCategory(cats, "system_instructions", txt, tokenizerMode);
+  }
+  const tools = context && context.tools;
+  if (tools !== undefined && tools !== null) {
+    const t = typeof tools === "string" ? tools : canonicalStringify(tools);
+    addToCategory(cats, "tool_definitions", t, tokenizerMode);
+    const n = typeof tools === "object" && !Array.isArray(tools) ? Object.keys(tools).length : (Array.isArray(tools) ? tools.length : 0);
+    if (n > 0) cats.tool_definitions.items = n;
+  }
+  const messages = Array.isArray(context && context.messages) ? context.messages : [];
+  const callMap = new Map();
+  for (const m of messages) {
+    const content = m && Array.isArray(m.content) ? m.content : [];
+    for (const part of content) {
+      if (!part || typeof part !== "object") continue;
+      if (part.type === "tool-call" && part.id) callMap.set(part.id, { name: String(part.name || ""), input: part.input || {} });
+      else if (part.type === "tool_use" && part.id) callMap.set(part.id, { name: String(part.name || ""), input: part.input || {} });
+    }
+  }
+  for (const m of messages) {
+    if (!m || typeof m !== "object") continue;
+    const role = String(m.role || m.type || "");
+    const content = Array.isArray(m.content) ? m.content : (typeof m.content === "string" ? [{ type: "text", text: m.content }] : []);
+    for (const part of content) {
+      if (typeof part === "string") {
+        if (role === "user") addToCategory(cats, "user_requests", part, tokenizerMode);
+        else if (role === "system") addToCategory(cats, isSummaryText(part) ? "generated_summaries" : "system_instructions", part, tokenizerMode);
+        else if (role === "assistant") addToCategory(cats, "conversation_history", part, tokenizerMode);
+        else addToCategory(cats, "other_metadata", part, tokenizerMode);
+        continue;
+      }
+      if (!part || typeof part !== "object") continue;
+      const ptype = String(part.type || "");
+      if (ptype === "text") {
+        const txt = typeof part.text === "string" ? part.text : "";
+        if (role === "user") addToCategory(cats, "user_requests", txt, tokenizerMode);
+        else if (role === "system") addToCategory(cats, isSummaryText(txt) ? "generated_summaries" : "system_instructions", txt, tokenizerMode);
+        else if (role === "assistant") addToCategory(cats, isSummaryText(txt) ? "generated_summaries" : "conversation_history", txt, tokenizerMode);
+        else addToCategory(cats, "other_metadata", txt, tokenizerMode);
+      } else if (ptype === "reasoning" || ptype === "thinking") {
+        addToCategory(cats, role === "assistant" ? "conversation_history" : "other_metadata", String(part.text || part.thinking || ""), tokenizerMode);
+      } else if (ptype === "tool-call" || ptype === "tool_use") {
+        const name = String(part.name || "");
+        const args = canonicalStringify(part.input || {});
+        if (MUTATION_TOOLS.has(name)) addToCategory(cats, "patches", args, tokenizerMode);
+        else addToCategory(cats, "other_metadata", args, tokenizerMode);
+      } else if (ptype === "tool-result" || ptype === "tool_result") {
+        const id = part.id || part.callID || part.tool_call_id || "";
+        const call = callMap.get(id) || {};
+        const name = String(part.name || call.name || "");
+        const text = flattenToolResultPart(part);
+        if (!text) continue;
+        let cat = "other_metadata";
+        if (READ_TOOLS.has(name)) cat = "file_content";
+        else if (SEARCH_TOOLS.has(name)) cat = "search_results";
+        else if (SHELL_TOOLS.has(name)) cat = isVerificationCommand(call.input && call.input.command) ? "verification_evidence" : "shell_output";
+        else if (MUTATION_TOOLS.has(name)) cat = "patches";
+        else if (name === "webfetch" || name === "websearch") cat = "search_results";
+        else if (name === "skill" || name === "execute" || name === "codemode") cat = "other_metadata";
+        addToCategory(cats, cat, text, tokenizerMode);
+      } else {
+        addToCategory(cats, "other_metadata", canonicalStringify(part), tokenizerMode);
+      }
+    }
+  }
+  const total = { chars: 0, bytes: 0, tokens_estimated: 0, items: 0 };
+  const methods = {};
+  for (const c of CONTEXT_CATEGORIES) {
+    total.chars += cats[c].chars; total.bytes += cats[c].bytes; total.tokens_estimated += cats[c].tokens_estimated; total.items += cats[c].items;
+    for (const [m, n] of Object.entries(cats[c].methods)) methods[m] = (methods[m] || 0) + n;
+  }
+  return {
+    token_kind: "estimated_not_provider_confirmed",
+    estimate_method: Object.keys(methods).length === 1 ? Object.keys(methods)[0] : (Object.keys(methods).join("+") || "heuristic_ceil_chars_div_4"),
+    estimate_methods: methods,
+    categories: cats,
+    total_chars: total.chars,
+    total_bytes: total.bytes,
+    total_tokens_estimated: total.tokens_estimated,
+    total_items: total.items,
+    provider_confirmed_tokens: {
+      status: "unavailable_in_context_hook",
+      tokens: null,
+      note: "Provider-confirmed usage is recorded separately by the engine usage ledger / inference telemetry; never substitute this estimate for provider-confirmed tokens.",
+    },
+  };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Component 2: Revision-aware file knowledge cache
+// ------------------------------------------------------------------------------------------------
+function realpathOrResolve(p) {
+  try {
+    if (fs.existsSync(p)) return fs.realpathSync.native ? fs.realpathSync.native(p) : fs.realpathSync(p);
+  } catch {}
+  return path.resolve(p);
+}
+function isInsideRoot(root, p) {
+  const rel = path.relative(root, p);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+function parseReadResultHeader(text) {
+  const first = String(text || "").split(/\r?\n/, 1)[0] || "";
+  const m = /^Read file (.+?), lines (\d+)-(\d+)/.exec(first);
+  if (m) return { path: m[1], startLine: Number(m[2]), endLine: Number(m[3]) };
+  return null;
+}
+function rangeFromRead(input, header, resultText) {
+  const offset = input && isNum(Number(input.offset)) ? Math.max(1, Math.floor(Number(input.offset))) : null;
+  const limit = input && isNum(Number(input.limit)) ? Math.max(1, Math.floor(Number(input.limit))) : null;
+  if (header) return { startLine: header.startLine, endLine: header.endLine, offset, limit };
+  const lineCount = String(resultText || "").split(/\r?\n/).length;
+  const start = offset || 1;
+  const end = limit ? start + limit - 1 : lineCount;
+  return { startLine: start, endLine: end, offset, limit };
+}
+
+class FileKnowledgeCache {
+  constructor({ workspaceRoot, maxEntries = 256, maxCachedBytes = 4 * 1024 * 1024 } = {}) {
+    this.workspaceRoot = realpathOrResolve(workspaceRoot || process.cwd());
+    this.maxEntries = Math.max(8, Number(maxEntries) || 256);
+    this.maxCachedBytes = Math.max(1024, Number(maxCachedBytes) || 4 * 1024 * 1024);
+    this.entries = new Map();
+    this.stats = {
+      hits: 0, misses: 0, invalidations: 0, staleInvalidations: 0, validationChecks: 0,
+      rehydrated: 0, referenceUnavailable: 0, revalidations: 0, externalModificationsDetected: 0,
+    };
+    this.cachedBytes = 0;
+  }
+  canonicalize(inputPath) {
+    if (typeof inputPath !== "string" || !inputPath.trim()) return { ok: false, reason: "invalid_path" };
+    const raw = inputPath.trim().replace(/\\/g, "/");
+    let abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(this.workspaceRoot, raw);
+    let canon = abs;
+    try { if (fs.existsSync(abs)) canon = fs.realpathSync.native ? fs.realpathSync.native(abs) : fs.realpathSync(abs); } catch {}
+    if (canon !== this.workspaceRoot && !isInsideRoot(this.workspaceRoot, canon)) return { ok: false, reason: "outside_workspace", input: inputPath };
+    const rel = path.relative(this.workspaceRoot, canon).replace(/\\/g, "/");
+    return { ok: true, canonical: canon, relative: rel || "." };
+  }
+  fingerprint(canonicalPath) {
+    try {
+      const st = fs.statSync(canonicalPath);
+      if (!st.isFile()) return { exists: false, sha256: null, bytes: null, mtimeMs: null, reason: "not_a_file" };
+      const data = fs.readFileSync(canonicalPath);
+      return { exists: true, sha256: sha256(data), bytes: data.length, mtimeMs: st.mtimeMs };
+    } catch (e) {
+      return { exists: false, sha256: null, bytes: null, mtimeMs: null, reason: e && e.code ? String(e.code) : "unreadable" };
+    }
+  }
+  _trimMemory() {
+    let total = 0;
+    for (const e of this.entries.values()) {
+      for (const r of e.loadedRanges) total += r.resultText ? byteLen(r.resultText) : 0;
+    }
+    while ((this.entries.size > this.maxEntries || total > this.maxCachedBytes) && this.entries.size > 0) {
+      const oldestKey = this.entries.keys().next().value;
+      const old = this.entries.get(oldestKey);
+      this.entries.delete(oldestKey);
+      for (const r of (old && old.loadedRanges) || []) total -= r.resultText ? byteLen(r.resultText) : 0;
+    }
+    this.cachedBytes = total;
+  }
+  invalidate(inputPath, reason, callID = null) {
+    const c = this.canonicalize(inputPath);
+    if (!c.ok) return { invalidated: false, reason: c.reason };
+    const existed = this.entries.delete(c.canonical);
+    if (existed) this.stats.invalidations++;
+    this._trimMemory();
+    return { invalidated: existed, path: c.relative, reason };
+  }
+  invalidateCanonical(canonical, reason) {
+    const existed = this.entries.delete(canonical);
+    if (existed) this.stats.invalidations++;
+    this._trimMemory();
+    return existed;
+  }
+  invalidateAll(reason) {
+    const n = this.entries.size;
+    this.entries.clear();
+    this.cachedBytes = 0;
+    this.stats.invalidations += n;
+    return n;
+  }
+  revalidateAll() {
+    const invalidated = [];
+    for (const [canonical, entry] of [...this.entries.entries()]) {
+      this.stats.revalidations++;
+      this.stats.validationChecks++;
+      const cur = this.fingerprint(canonical);
+      if (!cur.exists || cur.sha256 !== entry.revision.sha256) {
+        this.entries.delete(canonical);
+        this.stats.invalidations++;
+        this.stats.staleInvalidations++;
+        if (cur.exists) this.stats.externalModificationsDetected++;
+        invalidated.push({ path: entry.relativePath, reason: !cur.exists ? "missing_or_unreadable" : "external_modification", previousRevision: entry.revision.sha256, currentRevision: cur.sha256 });
+      }
+    }
+    this._trimMemory();
+    return invalidated;
+  }
+  recordRead({ inputPath, input = {}, resultText = "", callID = null, tool = "read" }) {
+    const c = this.canonicalize(inputPath);
+    if (!c.ok) return { status: "skipped", reason: c.reason, input: inputPath };
+    const current = this.fingerprint(c.canonical);
+    if (!current.exists) return { status: "miss", reason: "file_missing_or_unreadable", path: c.relative };
+    const header = parseReadResultHeader(resultText);
+    const range = rangeFromRead(input, header, resultText);
+    const resultHash = sha256(resultText);
+    const existing = this.entries.get(c.canonical);
+    let invalidation = null;
+    if (existing && existing.revision.sha256 !== current.sha256) {
+      this.entries.delete(c.canonical);
+      this.stats.invalidations++;
+      this.stats.staleInvalidations++;
+      this.stats.externalModificationsDetected++;
+      invalidation = { path: c.relative, reason: "revision_changed", previousRevision: existing.revision.sha256, currentRevision: current.sha256 };
+    }
+    const prev = invalidation ? null : existing;
+    if (prev) {
+      this.stats.validationChecks++;
+      const covered = prev.loadedRanges.find((r) => r.startLine <= range.startLine && r.endLine >= range.endLine && r.resultSha256 === resultHash);
+      if (covered) {
+        this.stats.hits++;
+        if (!prev.lastVerifiedAt) prev.lastVerifiedAt = nowMs();
+        prev.lastVerifiedAt = nowMs();
+        return {
+          status: "hit", path: c.relative, canonical: c.canonical, revision: current,
+          range, earlierCallID: covered.callID || prev.firstCallID, invalidation,
+          originalChars: resultText.length, contentAvailableEarlier: true,
+        };
+      }
+      this.stats.misses++;
+      this._addRange(prev, range, resultText, resultHash, callID);
+      prev.lastVerifiedAt = nowMs();
+      return { status: "miss", reason: "range_not_loaded", path: c.relative, revision: current, range, invalidation };
+    }
+    this.stats.misses++;
+    const entry = {
+      workspaceRoot: this.workspaceRoot, canonical: c.canonical, relativePath: c.relative,
+      revision: current, loadedRanges: [], firstCallID: callID, firstSeenAt: nowMs(), lastVerifiedAt: nowMs(),
+      metadata: { tool, bytes: current.bytes, rangeCount: 0 },
+    };
+    this._addRange(entry, range, resultText, resultHash, callID);
+    // refresh LRU position
+    this.entries.delete(c.canonical);
+    this.entries.set(c.canonical, entry);
+    this._trimMemory();
+    return { status: "miss", reason: "first_read", path: c.relative, revision: current, range, invalidation };
+  }
+  _addRange(entry, range, resultText, resultHash, callID) {
+    const same = entry.loadedRanges.find((r) => r.startLine === range.startLine && r.endLine === range.endLine);
+    if (same) { same.resultSha256 = resultHash; same.callID = callID; if (!same.resultText) same.resultText = resultText; return; }
+    const keepText = byteLen(resultText) <= Math.max(1024, Math.floor(this.maxCachedBytes / 4));
+    entry.loadedRanges.push({
+      startLine: range.startLine, endLine: range.endLine, offset: range.offset, limit: range.limit,
+      chars: resultText.length, resultSha256: resultHash, callID,
+      contentSha256: sha256(resultText), resultText: keepText ? resultText : null,
+    });
+    entry.metadata.rangeCount = entry.loadedRanges.length;
+  }
+  // Never serves stale content: restores a cache reference only after verifying the current file
+  // revision fingerprint matches the revision recorded in the marker/reference.
+  resolveReferenceMarker(marker, expected = {}) {
+    const m = /\[ief: revision_file_cache hit;[^\]]*path=([^;]+);[^\]]*revision=sha256:([0-9a-f]+);[^\]]*range=lines (\d+)-(\d+);/.exec(String(marker || ""));
+    if (!m) return { status: "unavailable", reason: "marker_not_parseable" };
+    const relPath = m[1].trim();
+    const revShort = m[2];
+    const startLine = Number(m[3]), endLine = Number(m[4]);
+    const c = this.canonicalize(relPath);
+    if (!c.ok) return { status: "unavailable", reason: c.reason };
+    const entry = this.entries.get(c.canonical);
+    if (!entry) return { status: "unavailable", reason: "cache_entry_evicted" };
+    const cur = this.fingerprint(c.canonical);
+    this.stats.validationChecks++;
+    if (!cur.exists || !cur.sha256.startsWith(revShort) || cur.sha256 !== entry.revision.sha256) {
+      this.entries.delete(c.canonical);
+      this.stats.invalidations++;
+      this.stats.staleInvalidations++;
+      if (cur.exists) this.stats.externalModificationsDetected++;
+      return { status: "unavailable", reason: "revision_changed_or_missing", path: relPath, expectedRevision: revShort, currentRevision: cur.sha256 };
+    }
+    const r = entry.loadedRanges.find((x) => x.startLine === startLine && x.endLine === endLine);
+    if (!r || !r.resultText) return { status: "unavailable", reason: "range_content_not_retained", path: relPath };
+    this.stats.rehydrated++;
+    return { status: "rehydrated", path: relPath, revision: cur, resultText: r.resultText, range: { startLine, endLine } };
+  }
+  snapshot() {
+    const entries = [];
+    for (const e of this.entries.values()) {
+      entries.push({
+        path: e.relativePath, revisionSha256: e.revision.sha256, bytes: e.revision.bytes,
+        ranges: e.loadedRanges.map((r) => ({ startLine: r.startLine, endLine: r.endLine, chars: r.chars, sha256: r.resultSha256, callID: r.callID, contentRetained: !!r.resultText })),
+        firstCallID: e.firstCallID,
+      });
+    }
+    return { workspaceRoot: this.workspaceRoot, entries, stats: { ...this.stats, entries: this.entries.size, cachedBytes: this.cachedBytes } };
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Component 3: Tool output reduction
+// ------------------------------------------------------------------------------------------------
+function chooseReductionStrategy(tool, input, text) {
+  const t = String(tool || "");
+  const s = String(text || "");
+  if (MUTATION_TOOLS.has(t) || /^(diff --git |--- a\/|@@ )/m.test(s)) return "diff";
+  if (SHELL_TOOLS.has(t)) {
+    const cmd = input && typeof input.command === "string" ? input.command : "";
+    if (isVerificationCommand(cmd)) return "test_output";
+    return "terminal_output";
+  }
+  if (t === "grep") return "search_results";
+  if (t === "glob") return "file_listing";
+  if (READ_TOOLS.has(t)) return "file_content";
+  if (t === "webfetch" || t === "websearch") return "search_results";
+  return "generic";
+}
+function isErrorLine(line) {
+  const s = String(line || "");
+  if (!s.trim()) return false;
+  if (/\b(?:0 failed|0 failures|failures=0|errors=0|no errors|0 errors)\b/i.test(s)) return false;
+  return /(?:^|\s)(?:error|ERROR|Error|exception|Exception|traceback|Traceback|failed|FAILED|failure|panic|fatal|assertionerror|AssertionError|FAIL\b|not found|No such file|Permission denied|denied|refused|segmentation fault|core dumped)\b/.test(s) ||
+    /\b(?:FAIL|ERROR|[A-Za-z_]*(?:Error|Exception))\b/.test(s) || /^E\s{2,}/.test(s);
+}
+function isLocationLine(line) {
+  const s = String(line || "");
+  return /^(?:[A-Za-z]:)?[^\s:]+:\d+(?::\d+)?:/.test(s) || /^\s*File\s+".+",\s+line\s+\d+/.test(s) || /^\s*at\s+.*:\d+:\d+/.test(s) || /^\s*#\d+\s+0x[0-9a-f]+\s+/.test(s);
+}
+function isTestSummaryLine(line) {
+  const s = String(line || "");
+  return /^Ran\s+\d+\s+tests?/i.test(s) || /^OK(?:\s|$)/.test(s) || /^FAILED\b/.test(s) || /\b(?:failures?|errors?)=\d+/.test(s) || /^\d+\s+(?:passed|failed|skipped)\b/i.test(s) || /^Tests?:\s+/i.test(s) || /^Test Suites?:\s+/i.test(s);
+}
+function isDiffHeaderLine(line) {
+  return /^(?:diff --git |index [0-9a-f]|--- |\+\+\+ |@@ |new file mode|deleted file mode|rename (?:from|to) )/.test(String(line || ""));
+}
+function dedupeRepeatedLines(lines) {
+  const out = [];
+  let collapsed = 0;
+  for (let i = 0; i < lines.length; i++) {
+    let j = i + 1;
+    while (j < lines.length && lines[j] === lines[i]) j++;
+    const run = j - i;
+    if (run >= 3) {
+      out.push(lines[i]);
+      out.push(`[ief: repeated line collapsed (${run - 1} additional identical occurrences)]`);
+      collapsed += run - 1;
+      i = j - 1;
+    } else {
+      for (let k = i; k < j; k++) out.push(lines[k]);
+      i = j - 1;
+    }
+  }
+  return { lines: out, collapsed };
+}
+function buildTruncationMarker({ strategy, originalChars, originalLines, keptLines, omittedLines, omittedChars, preserved, evidence }) {
+  const ev = evidence && evidence.ref
+    ? `\n evidence_ref=${evidence.ref}; evidence_sha256=${evidence.sha256 || "unknown"}; evidence_bytes=${evidence.bytes ?? "unknown"}; evidence_stored_bytes=${evidence.storedBytes ?? evidence.bytes ?? "unknown"}; evidence_truncated=${evidence.truncated === true}; retrieval=call ief_evidence_get with ref and optional start_line/end_line`
+    : `\n evidence_ref=unavailable (${(evidence && evidence.error) || "evidence_disabled_or_write_failed"})`;
+  return `\n[ief: tool_output_reduction strategy=${strategy} truncated; original_chars=${originalChars} original_lines=${originalLines} kept_lines=${keptLines} omitted_lines=${omittedLines} omitted_chars=${omittedChars}; preserved=${JSON.stringify(preserved)};${ev}\n]`;
+}
+function reduceToolOutput({ tool, input = {}, text = "", params: p = {}, evidence = null, strategyOverride = null }) {
+  const original = String(text ?? "");
+  const maxChars = Math.max(120, Number.isFinite(Number(p.max_chars)) ? Number(p.max_chars) : 1600);
+  const maxLines = Math.max(4, Number.isFinite(Number(p.max_lines)) ? Number(p.max_lines) : 60);
+  const headLines = Math.max(1, Math.min(maxLines, Number.isFinite(Number(p.head_lines)) ? Number(p.head_lines) : 12));
+  const tailLines = Math.max(1, Math.min(maxLines, Number.isFinite(Number(p.tail_lines)) ? Number(p.tail_lines) : 12));
+  const minChars = Math.max(20, Number.isFinite(Number(p.min_chars)) ? Number(p.min_chars) : 200);
+  const dedupeLogs = p.dedupe_repeated_lines !== false;
+  const strategy = strategyOverride || chooseReductionStrategy(tool, input, original);
+  const strategyKey = String(strategy);
+  const lines = original.split(/\r?\n/);
+  const originalLines = lines.length;
+  const command = input && typeof input.command === "string" ? input.command : null;
+  const exitCode = parseExitCode(evidence && evidence.metadata);
+  const preserved = { strategy: strategyKey, command: command ? clip(command, 240) : null, exit_code: exitCode, error_lines: 0, error_lines_total: 0, locations: 0, summary_lines: 0, diff_headers: 0, changed_files: [] };
+  const baseResult = { changed: false, strategy: strategyKey, originalChars: original.length, reducedChars: original.length, savedChars: 0, originalLines, reducedLines: originalLines, preserved, evidence: evidence || null };
+  if (original.length < minChars || original.includes("[ief: tool_output_reduction")) return baseResult;
+
+  function assemble(strategyName, bodyLines, stats, keepOriginalIfNoGain = true) {
+    let body = bodyLines.join("\n");
+    // Before adding a marker, ensure body itself fits maxChars without cutting mid-line where possible.
+    if (body.length > maxChars) {
+      const fitted = [];
+      let used = 0;
+      for (const l of bodyLines) {
+        if (used + l.length + 1 > maxChars) break;
+        fitted.push(l); used += l.length + 1;
+      }
+      body = fitted.length ? fitted.join("\n") : body.slice(0, maxChars);
+    }
+    const marker = buildTruncationMarker({
+      strategy: strategyName, originalChars: original.length, originalLines,
+      keptLines: stats.keptLines ?? bodyLines.length, omittedLines: stats.omittedLines ?? Math.max(0, originalLines - bodyLines.length),
+      omittedChars: stats.omittedChars ?? Math.max(0, original.length - body.length), preserved, evidence,
+    });
+    const out = body + marker;
+    if (keepOriginalIfNoGain && out.length >= original.length) return baseResult;
+    preserved.error_lines = stats.errorLinesKept || 0;
+    preserved.error_lines_total = stats.errorLinesTotal || 0;
+    preserved.locations = stats.locationsKept || 0;
+    preserved.summary_lines = stats.summaryLinesKept || 0;
+    preserved.diff_headers = stats.diffHeadersKept || 0;
+    preserved.changed_files = stats.changedFiles || [];
+    return {
+      ...baseResult, changed: true, reducedChars: out.length, savedChars: original.length - out.length,
+      reducedLines: out.split(/\r?\n/).length, text: out,
+      stats: { keptLines: stats.keptLines ?? bodyLines.length, omittedLines: stats.omittedLines ?? Math.max(0, originalLines - bodyLines.length), omittedChars: stats.omittedChars ?? Math.max(0, original.length - body.length), dedupedRepeatedLines: stats.dedupedRepeatedLines || 0 },
+    };
+  }
+
+  const shouldAttempt = original.length > maxChars || originalLines > maxLines || strategyKey === "test_output";
+  if (!shouldAttempt) return baseResult;
+
+  // ----- test_output -------------------------------------------------------------------------
+  if (strategyKey === "test_output") {
+    const passLineRe = /^\s*test_.*\.\.\.\s*(?:ok|skipped)\b/i;
+    const failHeaderRe = /^(?:FAIL|ERROR):\s+/;
+    const entries = [];
+    let passCount = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (passLineRe.test(line)) { passCount++; continue; }
+      if (isTestSummaryLine(line)) entries.push({ idx: i, line, kind: "summary" });
+      else if (failHeaderRe.test(line) || /^Traceback\b/.test(line) || /^AssertionError\b/.test(line) || isErrorLine(line)) entries.push({ idx: i, line, kind: "error" });
+      else if (isLocationLine(line)) entries.push({ idx: i, line, kind: "location" });
+      else entries.push({ idx: i, line, kind: "other" });
+    }
+    const summaryEntries = entries.filter((e) => e.kind === "summary");
+    const problemEntries = entries.filter((e) => e.kind === "error" || e.kind === "location");
+    const hasFailures = problemEntries.some((e) => e.kind === "error") || summaryEntries.some((e) => /^FAILED\b/.test(e.line) || /(?:failures|errors)=[1-9]/.test(e.line));
+    preserved.error_lines_total = problemEntries.filter((e) => e.kind === "error").length;
+    if (!hasFailures) {
+      const body = summaryEntries.map((e) => e.line);
+      if (passCount > 0) body.push(`[ief: test_output pass lines summarized: ${passCount} passing test lines omitted]`);
+      if (!summaryEntries.length && passCount === 0) return baseResult;
+      const stats = {
+        keptLines: body.length, omittedLines: Math.max(0, originalLines - body.length),
+        omittedChars: Math.max(0, original.length - body.join("\n").length),
+        summaryLinesKept: summaryEntries.length, errorLinesKept: 0, errorLinesTotal: 0,
+      };
+      return assemble(strategyKey, body, stats, true);
+    }
+    const chosenIdx = new Set(summaryEntries.slice(0, 20).map((e) => e.idx));
+    const chosenProblem = new Set();
+    const addEntry = (e) => { if (e && !chosenProblem.has(e.idx) && !chosenIdx.has(e.idx)) chosenProblem.add(e.idx); };
+    const budgetChars = Math.max(240, maxChars);
+    const startLen = () => {
+      let n = 0;
+      for (const e of summaryEntries) if (chosenIdx.has(e.idx)) n += e.line.length + 1;
+      for (const e of problemEntries) if (chosenProblem.has(e.idx)) n += e.line.length + 1;
+      return n + 180;
+    };
+    const totalProblemChars = problemEntries.reduce((n, e) => n + e.line.length + 1, 0);
+    if (problemEntries.length <= Math.max(4, maxLines - summaryEntries.length) && startLen() + totalProblemChars <= budgetChars) {
+      for (const e of problemEntries) addEntry(e);
+    } else {
+      const allEntries = problemEntries;
+      const total = allEntries.length;
+      let k = Math.min(Math.max(1, Math.floor(maxLines / 4)), Math.floor(total / 2));
+      while (k >= 1) {
+        const first = allEntries.slice(0, Math.min(k, total));
+        const last = allEntries.slice(Math.max(first.length, total - k));
+        const testSet = new Set([...chosenIdx, ...first.map((e) => e.idx), ...last.map((e) => e.idx)]);
+        let chars = 180;
+        for (const e of entries) if (testSet.has(e.idx)) chars += e.line.length + 1;
+        if (chars <= budgetChars || k === 1) {
+          for (const e of first) addEntry(e);
+          for (const e of last) addEntry(e);
+          break;
+        }
+        k--;
+      }
+    }
+    const omittedProblemLines = problemEntries.filter((e) => !chosenProblem.has(e.idx)).length;
+    const buildBody = () => {
+      const chosenAll = [...new Set([...chosenIdx, ...chosenProblem])].sort((a, b) => a - b);
+      const out = [];
+      let prev = -1;
+      for (const idx of chosenAll) {
+        if (prev >= 0 && idx > prev + 1) out.push(`[ief: test_output omitted ${idx - prev - 1} line(s)]`);
+        out.push(lines[idx]);
+        prev = idx;
+      }
+      if (prev >= 0 && prev < lines.length - 1) {
+        const trailing = lines.slice(prev + 1).filter((l) => !passLineRe.test(l) && l.trim());
+        if (trailing.length) out.push(`[ief: test_output omitted ${lines.length - prev - 1} trailing line(s); pass_lines=${passCount}]`);
+      }
+      if (omittedProblemLines > 0) out.push(`[ief: test_output omitted ${omittedProblemLines} middle failure/error/location line(s); first/last preserved; full evidence available]`);
+      if (passCount > 0) out.push(`[ief: test_output omitted ${passCount} passing test lines; failures preserved]`);
+      return out;
+    };
+    let finalBody = buildBody();
+    while (finalBody.join("\n").length > maxChars) {
+      const kept = [...chosenProblem].sort((a, b) => a - b);
+      if (kept.length <= 2) break;
+      chosenProblem.delete(kept[Math.floor(kept.length / 2)]);
+      finalBody = buildBody();
+    }
+    const bodyText = finalBody.join("\n");
+    const stats = {
+      keptLines: finalBody.length, omittedLines: Math.max(0, originalLines - finalBody.length),
+      omittedChars: Math.max(0, original.length - bodyText.length),
+      summaryLinesKept: summaryEntries.filter((e) => chosenIdx.has(e.idx)).length,
+      errorLinesKept: problemEntries.filter((e) => e.kind === "error" && chosenProblem.has(e.idx)).length,
+      locationsKept: problemEntries.filter((e) => e.kind === "location" && chosenProblem.has(e.idx)).length,
+      errorLinesTotal: problemEntries.filter((e) => e.kind === "error").length,
+    };
+    return assemble(strategyKey, finalBody, stats, true);
+  }
+
+  // ----- repeated log line collapsing (applies before selection for terminal/generic/search) -----
+  let workLines = lines;
+  let dedupedRepeated = 0;
+  const strategyForDedupe = ["terminal_output", "generic", "search_results", "file_listing"].includes(strategyKey);
+  if (dedupeLogs && strategyForDedupe) {
+    const ded = dedupeRepeatedLines(lines);
+    workLines = ded.lines;
+    dedupedRepeated = ded.collapsed;
+    if (workLines.length <= maxLines && workLines.join("\n").length <= maxChars && dedupedRepeated > 0) {
+      const stats = { keptLines: workLines.length, omittedLines: dedupedRepeated, omittedChars: Math.max(0, original.length - workLines.join("\n").length), dedupedRepeatedLines: dedupedRepeated };
+      return assemble(strategyKey, workLines, stats, true);
+    }
+  }
+  const keepDirect = workLines.length <= maxLines && workLines.join("\n").length <= maxChars && dedupedRepeated === 0;
+  if (keepDirect) return baseResult;
+
+  // ----- diff strategy -----------------------------------------------------------------------
+  if (strategyKey === "diff") {
+    const headers = [], added = [], removed = [], context = [];
+    let addedCount = 0, removedCount = 0;
+    const changedFiles = [];
+    for (const line of workLines) {
+      if (isDiffHeaderLine(line)) {
+        headers.push(line);
+        const fm = /^(?:diff --git a\/\S+ b\/|\+\+\+ b\/|--- a\/)([^\s]+)/.exec(line);
+        if (fm && fm[1] && fm[1] !== "/dev/null" && !changedFiles.includes(fm[1])) changedFiles.push(fm[1]);
+      } else if (line.startsWith("+") && !line.startsWith("+++")) { addedCount++; added.push(line); }
+      else if (line.startsWith("-") && !line.startsWith("---")) { removedCount++; removed.push(line); }
+      else context.push(line);
+    }
+    const budgetLines = Math.max(4, maxLines - headers.length);
+    const addKeep = added.slice(0, Math.max(1, Math.floor(budgetLines * 0.35)));
+    const remKeep = removed.slice(0, Math.max(1, Math.floor(budgetLines * 0.35)));
+    const tailN = Math.max(1, Math.min(6, budgetLines - addKeep.length - remKeep.length));
+    const headCtx = context.slice(0, Math.max(1, Math.floor(budgetLines * 0.2)));
+    const outBody = [...headers, ...headCtx, ...addKeep, ...remKeep, ...added.slice(-Math.max(1, Math.floor(tailN / 2))), ...removed.slice(-Math.max(1, Math.floor(tailN / 2)))];
+    const stats = {
+      keptLines: outBody.length, omittedLines: Math.max(0, originalLines - outBody.length),
+      omittedChars: Math.max(0, original.length - outBody.join("\n").length),
+      diffHeadersKept: headers.length, changedFiles,
+    };
+    preserved.error_lines_total = 0;
+    return assemble(strategyKey, outBody, stats, true);
+  }
+
+  // ----- search_results ----------------------------------------------------------------------
+  if (strategyKey === "search_results") {
+    const files = new Map();
+    const errorLines = [];
+    const lineMatches = [];
+    for (const line of workLines) {
+      if (isErrorLine(line)) errorLines.push(line);
+      const m = /^(?:[A-Za-z]:)?([^:\s]+):(\d+)(?::\d+)?:/.exec(line);
+      if (m) {
+        const f = m[1];
+        if (!files.has(f)) files.set(f, { shown: 0, total: 0 });
+        files.get(f).total++;
+      }
+      lineMatches.push(line);
+    }
+    preserved.error_lines_total = errorLines.length;
+    const budgetLines = Math.max(4, maxLines - 1);
+    // Round-robin across files so every file/complexity is represented before budget is spent.
+    const perFileLines = new Map();
+    const perFileOrder = [];
+    for (const line of lineMatches) {
+      const m = /^(?:[A-Za-z]:)?([^:\s]+):(\d+)(?::\d+)?:/.exec(line);
+      const f = m ? m[1] : "__other__";
+      if (!perFileLines.has(f)) { perFileLines.set(f, []); perFileOrder.push(f); }
+      perFileLines.get(f).push(line);
+    }
+    const kept = [];
+    const errorKeptSet = new Set(errorLines);
+    const errBudget = Math.min(errorLines.length, Math.max(2, Math.floor(budgetLines / 3)));
+    for (const l of errorLines.slice(0, Math.max(1, Math.ceil(errBudget / 2)))) kept.push(l);
+    for (const l of errorLines.slice(-Math.max(1, Math.floor(errBudget / 2)))) if (!kept.includes(l)) kept.push(l);
+    const summaryPreviewLen = 180;
+    const charBudget = Math.max(200, maxChars - summaryPreviewLen);
+    let usedChars = kept.reduce((n, l) => n + l.length + 1, 0);
+    let round = 0, added = true;
+    while (added && kept.length < budgetLines) {
+      added = false;
+      for (const f of perFileOrder) {
+        const linesForFile = perFileLines.get(f);
+        if (round < linesForFile.length) {
+          const line = linesForFile[round];
+          if (kept.includes(line)) { added = true; continue; }
+          if (kept.length >= budgetLines || usedChars + line.length + 1 > charBudget) continue;
+          kept.push(line); usedChars += line.length + 1; added = true;
+        }
+      }
+      round++;
+      if (round > 10000) break;
+    }
+    const fileSummary = [...files.entries()].slice(0, 20).map(([f, v]) => `${f}:${v.total}`);
+    const omittedMatches = Math.max(0, workLines.length - kept.length);
+    const summaryLine = `[ief: search_results summary files=${files.size} matches_kept=${kept.length} matches_omitted=${omittedMatches} files_sample=${fileSummary.join(",")}]`;
+    const body = [...kept, summaryLine];
+    const stats = {
+      keptLines: kept.length, omittedLines: omittedMatches, omittedChars: Math.max(0, original.length - body.join("\n").length),
+      errorLinesKept: kept.filter(isErrorLine).length, errorLinesTotal: errorLines.length, locationsKept: kept.filter(isLocationLine).length,
+    };
+    return assemble(strategyKey, body, stats, true);
+  }
+
+  // ----- file_listing ------------------------------------------------------------------------
+  if (strategyKey === "file_listing") {
+    const head = workLines.slice(0, Math.max(1, Math.floor(maxLines / 2)));
+    const tail = workLines.slice(-Math.max(1, Math.floor(maxLines / 4)));
+    const omitted = Math.max(0, workLines.length - head.length - tail.length);
+    const dirs = new Set();
+    for (const l of workLines) { const s = l.trim(); const i = s.indexOf("/"); if (i > 0) dirs.add(s.slice(0, i)); }
+    const body = [...head, `[ief: file_listing omitted ${omitted} of ${workLines.length} entries; top_level_entries=${dirs.size}]`, ...(omitted > 0 ? tail : [])];
+    const stats = { keptLines: head.length + tail.length, omittedLines: omitted, omittedChars: Math.max(0, original.length - body.join("\n").length) };
+    return assemble(strategyKey, body, stats, true);
+  }
+
+  // ----- file_content (read) -----------------------------------------------------------------
+  if (strategyKey === "file_content") {
+    const headerLine = /^Read file /.test(workLines[0] || "") ? workLines[0] : null;
+    const contentLines = headerLine ? workLines.slice(1) : workLines;
+    const h = Math.max(1, Math.min(headLines, maxLines));
+    const t = Math.max(1, Math.min(tailLines, maxLines));
+    const head = contentLines.slice(0, h);
+    const tail = contentLines.slice(-t);
+    const omitted = Math.max(0, contentLines.length - head.length - tail.length);
+    const body = [...(headerLine ? [headerLine] : []), ...head];
+    if (omitted > 0) body.push(`[ief: file_content omitted ${omitted} lines between kept head/tail; full content in evidence; use ief_evidence_get for a line range]`);
+    if (omitted > 0) body.push(...tail);
+    const stats = { keptLines: head.length + tail.length, omittedLines: omitted, omittedChars: Math.max(0, original.length - body.join("\n").length) };
+    return assemble(strategyKey, body, stats, true);
+  }
+
+  // ----- terminal_output / generic -----------------------------------------------------------
+  const errorIdx = [], locIdx = [], summaryIdx = [];
+  for (let i = 0; i < workLines.length; i++) {
+    const line = workLines[i];
+    if (isErrorLine(line)) errorIdx.push(i);
+    if (isLocationLine(line)) locIdx.push(i);
+    if (isTestSummaryLine(line)) summaryIdx.push(i);
+  }
+  preserved.error_lines_total = errorIdx.length;
+  const headIdx = [];
+  for (let i = 0; i < Math.min(headLines, workLines.length); i++) headIdx.push(i);
+  const tailIdx = [];
+  for (let i = Math.max(0, workLines.length - tailLines); i < workLines.length; i++) tailIdx.push(i);
+  const priorityIdx = new Set([...headIdx, ...tailIdx, ...errorIdx, ...locIdx, ...summaryIdx]);
+  const maxKept = Math.max(4, maxLines);
+  let selected = [...priorityIdx].sort((a, b) => a - b);
+  let errorKept = errorIdx.length, locKept = locIdx.length, summaryKept = summaryIdx.length;
+  if (selected.length > maxKept) {
+    // preserve head/tail/summary, then first/last error/location lines up to budget
+    const mustKeep = new Set([...headIdx, ...tailIdx, ...summaryIdx.slice(0, 8)]);
+    const remaining = maxKept - mustKeep.size;
+    const errs = [...new Set([...errorIdx, ...locIdx])];
+    let chosenErrs = errs;
+    if (chosenErrs.length > remaining) {
+      const half = Math.max(1, Math.floor(remaining / 2));
+      chosenErrs = [...chosenErrs.slice(0, half), ...chosenErrs.slice(-Math.max(1, remaining - half))];
+    }
+    selected = [...new Set([...mustKeep, ...chosenErrs.filter((i) => i < workLines.length)])].sort((a, b) => a - b).slice(0, maxKept);
+    errorKept = selected.filter((i) => errorIdx.includes(i)).length;
+    locKept = selected.filter((i) => locIdx.includes(i)).length;
+    summaryKept = selected.filter((i) => summaryIdx.includes(i)).length;
+  }
+  const essential = new Set([...errorIdx, ...locIdx, ...summaryIdx]);
+  const keep = new Set(selected.filter((i) => i >= 0 && i < workLines.length));
+  const buildLines = (keepSet) => {
+    const out = [];
+    let prev = -1;
+    for (const idx of [...keepSet].sort((a, b) => a - b)) {
+      if (idx < 0 || idx >= workLines.length) continue;
+      if (prev >= 0 && idx > prev + 1) out.push(`[ief: omitted ${idx - prev - 1} line(s)]`);
+      out.push(workLines[idx]);
+      prev = idx;
+    }
+    if (prev >= 0 && prev < workLines.length - 1) out.push(`[ief: omitted ${workLines.length - prev - 1} line(s)]`);
+    return out;
+  };
+  let body = buildLines(keep);
+  // 1) Drop non-essential head/tail context lines first when over char budget.
+  while (body.join("\n").length > maxChars) {
+    const removable = [...keep].filter((i) => !essential.has(i));
+    if (!removable.length) break;
+    keep.delete(removable[removable.length - 1]);
+    body = buildLines(keep);
+  }
+  // 2) Still over budget: preserve first/last essential lines (errors/summary/locations) and drop middle ones explicitly.
+  while (body.join("\n").length > maxChars) {
+    const ess = [...keep].filter((i) => essential.has(i)).sort((a, b) => a - b);
+    if (ess.length <= 2) break;
+    const mid = Math.floor(ess.length / 2);
+    let dropPos = mid;
+    for (let d = 0; d < ess.length; d++) {
+      const p = (mid + d) % ess.length;
+      if (!summaryIdx.includes(ess[p]) || ess.length <= 2) { dropPos = p; break; }
+    }
+    keep.delete(ess[dropPos]);
+    body = buildLines(keep);
+  }
+  // 3) Last resort: clip individual lines at a line boundary if a single line exceeds remaining budget.
+  if (body.join("\n").length > maxChars) {
+    let used = 0;
+    const clipped = [];
+    for (const l of body) {
+      if (used + l.length + 1 > maxChars) break;
+      clipped.push(l); used += l.length + 1;
+    }
+    body = clipped;
+  }
+  const bodyText = body.join("\n");
+  const keptLinesCount = body.filter((l) => !l.startsWith("[ief: omitted ")).length;
+  const stats = {
+    keptLines: keptLinesCount, omittedLines: Math.max(0, originalLines - keptLinesCount),
+    omittedChars: Math.max(0, original.length - bodyText.length),
+    errorLinesKept: body.filter(isErrorLine).length, errorLinesTotal: errorIdx.length,
+    locationsKept: body.filter(isLocationLine).length,
+    summaryLinesKept: body.filter(isTestSummaryLine).length, dedupedRepeatedLines: dedupedRepeated,
+  };
+  return assemble(strategyKey, body, stats, true);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Component 4: Context deduplication
+// ------------------------------------------------------------------------------------------------
+function messageToolResults(messages) {
+  const out = [];
+  const callMap = new Map();
+  for (const m of Array.isArray(messages) ? messages : []) {
+    const content = m && Array.isArray(m.content) ? m.content : [];
+    for (const part of content) {
+      if (part && (part.type === "tool-call" || part.type === "tool_use") && part.id) callMap.set(part.id, { name: String(part.name || ""), input: part.input || {} });
+    }
+  }
+  for (let mi = 0; mi < (Array.isArray(messages) ? messages.length : 0); mi++) {
+    const m = messages[mi];
+    const content = m && Array.isArray(m.content) ? m.content : [];
+    for (let pi = 0; pi < content.length; pi++) {
+      const part = content[pi];
+      if (!part || part.type !== "tool-result") continue;
+      const id = part.id || part.callID || "";
+      const call = callMap.get(id) || {};
+      out.push({
+        messageIndex: mi, partIndex: pi, callID: id, tool: String(part.name || call.name || ""),
+        input: call.input || {}, inputKnown: callMap.has(id),
+        text: flattenToolResultPart(part),
+      });
+    }
+  }
+  return out;
+}
+function dedupeContextMessages({ messages, params: p = {}, requestIndex = null, sessionID = null }) {
+  const minChars = Math.max(40, Number.isFinite(Number(p.min_chars)) ? Number(p.min_chars) : 200);
+  const preserveVerification = p.preserve_verification !== false;
+  const preserveFailures = p.preserve_failures !== false;
+  const events = [];
+  const skipped = [];
+  let changed = false, elidedChars = 0;
+  const msgCopy = Array.isArray(messages) ? messages.map((m) => {
+    if (!m || !Array.isArray(m.content)) return m;
+    return { ...m, content: m.content.map((part) => (part && typeof part === "object" ? { ...part } : part)) };
+  }) : [];
+  const results = messageToolResults(msgCopy);
+  const seen = new Map(); // key -> first occurrence (never replaced by marker)
+  for (const r of results) {
+    const text = r.text;
+    if (!text || text.length < minChars) continue;
+    if (text.startsWith("[ief:")) continue; // do not chain dedup markers
+    const argsCanonical = canonicalStringify(r.input || {});
+    const argsHash = sha256(argsCanonical);
+    const outputHash = sha256(text);
+    const key = `${r.tool}|${argsHash}|${outputHash}`;
+    const verification = SHELL_TOOLS.has(r.tool) && isVerificationCommand(r.input && r.input.command);
+    const failure = text.split(/\r?\n/).some(isErrorLine) || /(?:^|\n)\s*(?:FAILED|ERROR|FAIL)\b/.test(text);
+    const first = seen.get(key);
+    if (!first) {
+      seen.set(key, { callID: r.callID, messageIndex: r.messageIndex, partIndex: r.partIndex, tool: r.tool, argsHash, outputHash, verification, failure });
+      continue;
+    }
+    // Same tool+inputs+output observed again. Decide safely; never delete meaningful repeats.
+    if (preserveVerification && (verification || first.verification)) {
+      const reason = "verification_evidence_preserved";
+      skipped.push({ tool: r.tool, callID: r.callID, duplicateOf: first.callID, reason });
+      events.push({ event: "context.dedup.skipped", sessionID, requestIndex, tool: r.tool, callID: r.callID, duplicateOf: first.callID, reason, originalChars: text.length, outputSha256: outputHash.slice(0, 16), argsSha256: argsHash.slice(0, 16) });
+      continue;
+    }
+    if (preserveFailures && (failure || first.failure)) {
+      const reason = "failure_evidence_preserved";
+      skipped.push({ tool: r.tool, callID: r.callID, duplicateOf: first.callID, reason });
+      events.push({ event: "context.dedup.skipped", sessionID, requestIndex, tool: r.tool, callID: r.callID, duplicateOf: first.callID, reason, originalChars: text.length, outputSha256: outputHash.slice(0, 16), argsSha256: argsHash.slice(0, 16) });
+      continue;
+    }
+    if (!r.inputKnown) {
+      const reason = "tool_input_unknown_preserve_observation";
+      skipped.push({ tool: r.tool, callID: r.callID, duplicateOf: first.callID, reason });
+      events.push({ event: "context.dedup.skipped", sessionID, requestIndex, tool: r.tool, callID: r.callID, duplicateOf: first.callID, reason });
+      continue;
+    }
+    const marker = `[ief: context_deduplication elided duplicate tool result; tool=${r.tool}; identical_to_call=${first.callID}; args_sha256=${argsHash.slice(0, 16)}; output_sha256=${outputHash.slice(0, 16)}; original_chars=${text.length}; reason=identical_tool_inputs_and_output_still_available_earlier]`;
+    if (marker.length >= text.length) continue;
+    const part = msgCopy[r.messageIndex].content[r.partIndex];
+    part.result = { ...(part.result && typeof part.result === "object" ? part.result : {}), type: "text", value: marker };
+    changed = true;
+    const saved = text.length - marker.length;
+    elidedChars += saved;
+    events.push({
+      event: "context.dedup", sessionID, requestIndex, tool: r.tool, callID: r.callID, duplicateOf: first.callID,
+      duplicateOfMessageIndex: first.messageIndex, originalChars: text.length, markerChars: marker.length, elidedChars: saved,
+      outputSha256: outputHash.slice(0, 16), argsSha256: argsHash.slice(0, 16),
+      checks: { same_tool: true, same_canonical_inputs: true, same_exact_output: true, earlier_result_still_present: true, verification_preserved: false, failure_preserved: false },
+    });
+  }
+  return { messages: changed ? msgCopy : messages, changed, elidedChars, events, skipped, duplicateGroups: events.filter((e) => e.event === "context.dedup").length };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Component 5: Prefix cache optimization / measurement
+// ------------------------------------------------------------------------------------------------
+function isDynamicSystemPart(part) {
+  const t = typeof part === "string" ? part : String((part && part.text) || "");
+  return t.startsWith(TASK_MEMORY_MARKER) || t.startsWith(FAILURE_HINT_PREFIX);
+}
+function splitSystemParts(system) {
+  const arr = Array.isArray(system) ? system : [];
+  const baseParts = [], dynamicParts = [];
+  for (const part of arr) (isDynamicSystemPart(part) ? dynamicParts : baseParts).push(part);
+  return { baseParts, dynamicParts };
+}
+function optimizeSystemOrder(system) {
+  const arr = Array.isArray(system) ? system : [];
+  const { baseParts, dynamicParts } = splitSystemParts(arr);
+  const out = [...baseParts, ...dynamicParts];
+  const already = arr.length === out.length && arr.every((p, i) => p === out[i]);
+  if (already || dynamicParts.length === 0) return { system: arr, changed: false };
+  return { system: out, changed: true, movedDynamicParts: dynamicParts.length };
+}
+function computePrefixMetrics({ system, tools, messages, previous = null, tokenizerMode = "auto" }) {
+  const { baseParts, dynamicParts } = splitSystemParts(system);
+  const baseSystemText = baseParts.map((p) => (typeof p === "string" ? p : String((p && p.text) || ""))).join("\n");
+  const dynamicSystemText = dynamicParts.map((p) => (typeof p === "string" ? p : String((p && p.text) || ""))).join("\n");
+  const fullSystemText = [...baseParts, ...dynamicParts].map((p) => (typeof p === "string" ? p : String((p && p.text) || ""))).join("\n");
+  const toolsText = canonicalStringify(tools === undefined ? null : tools);
+  const msgArr = Array.isArray(messages) ? messages : [];
+  const messagesText = canonicalStringify(msgArr);
+  const messagesPrefixText = msgArr.map((m) => canonicalStringify(m)).join("\n");
+  const current = {
+    baseSystemText, dynamicSystemText, fullSystemText, toolsText, messagesText, messagesPrefixText,
+    baseSystemSha256: sha256(baseSystemText), fullSystemSha256: sha256(fullSystemText),
+    toolsSha256: sha256(toolsText), messagesSha256: sha256(messagesText),
+    stablePrefixSha256: sha256(baseSystemText + "\n---TOOLS---\n" + toolsText),
+    stablePrefixCanonicalChars: baseSystemText.length + toolsText.length,
+    baseSystemChars: baseSystemText.length, dynamicSystemChars: dynamicSystemText.length,
+    fullSystemChars: fullSystemText.length, toolsChars: toolsText.length, messagesChars: messagesText.length,
+    messageCount: Array.isArray(messages) ? messages.length : 0,
+  };
+  const metrics = {
+    requestIndex: null,
+    first_request: !previous,
+    canonical_serialization: "sorted-key JSON for tools/messages; system part text joined by newline; message prefix retention compares newline-joined canonical per-message strings",
+    tokenizer_mode: "metadata_only_not_provider_tokenizer",
+    system_base_chars: current.baseSystemChars,
+    system_dynamic_chars: current.dynamicSystemChars,
+    system_full_chars: current.fullSystemChars,
+    tools_chars: current.toolsChars,
+    messages_chars: current.messagesChars,
+    stable_prefix_canonical_chars: current.stablePrefixCanonicalChars,
+    system_base_sha256: current.baseSystemSha256,
+    system_full_sha256: current.fullSystemSha256,
+    tools_sha256: current.toolsSha256,
+    messages_sha256: current.messagesSha256,
+    stable_prefix_sha256: current.stablePrefixSha256,
+    stable_system_byte_identical_to_previous: null,
+    tools_byte_identical_to_previous: null,
+    stable_prefix_byte_identical_to_previous: null,
+    messages_prefix_byte_identical_to_previous: null,
+    message_prefix_identical_chars: null,
+    previous_messages_chars: null,
+    message_prefix_retention_ratio: null,
+    previous_request_retained_prefix_chars: null,
+    byte_identical_prefix_retention: null,
+    provider_cache_hit: {
+      status: "unavailable", value: null,
+      reason: "no_provider_cache_evidence_in_context_hook",
+      note: "Prefix stability is a local byte-identical serialization measurement; it is not a provider cache hit.",
+    },
+  };
+  if (previous) {
+    const prevPrefix = previous.messagesPrefixText !== undefined ? previous.messagesPrefixText : previous.messagesText;
+    const lcp = longestCommonPrefixLen(prevPrefix, current.messagesPrefixText);
+    const prevLen = prevPrefix.length;
+    metrics.stable_system_byte_identical_to_previous = previous.baseSystemSha256 === current.baseSystemSha256;
+    metrics.tools_byte_identical_to_previous = previous.toolsSha256 === current.toolsSha256;
+    metrics.stable_prefix_byte_identical_to_previous = metrics.stable_system_byte_identical_to_previous && metrics.tools_byte_identical_to_previous;
+    metrics.messages_prefix_byte_identical_to_previous = current.messagesPrefixText.startsWith(prevPrefix);
+    metrics.message_prefix_identical_chars = lcp;
+    metrics.previous_messages_chars = prevLen;
+    metrics.message_prefix_retention_ratio = prevLen > 0 ? lcp / prevLen : null;
+    metrics.previous_request_retained_prefix_chars = lcp;
+    metrics.byte_identical_prefix_retention = {
+      stable_system: metrics.stable_system_byte_identical_to_previous,
+      tools: metrics.tools_byte_identical_to_previous,
+      stable_prefix: metrics.stable_prefix_byte_identical_to_previous,
+      messages_previous_is_exact_prefix: metrics.messages_prefix_byte_identical_to_previous,
+      messages_prefix_retained_chars: lcp,
+      previous_messages_chars: prevLen,
+      ratio: metrics.message_prefix_retention_ratio,
+    };
+  }
+  return { metrics, snapshot: current };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Component 6: Structured task memory (observed facts distinct from model interpretations)
+// ------------------------------------------------------------------------------------------------
+function textOfMessage(m) {
+  const content = m && Array.isArray(m.content) ? m.content : (typeof (m && m.content) === "string" ? [{ type: "text", text: m.content }] : []);
+  const texts = [];
+  for (const part of content) {
+    if (typeof part === "string") texts.push(part);
+    else if (part && part.type === "text" && typeof part.text === "string") texts.push(part.text);
+  }
+  return texts.join("\n").trim();
+}
+function extractConstraints(text) {
+  const out = [];
+  const s = String(text || "");
+  for (const raw of s.split(/(?<=[.!?;])\s+|\r?\n+/)) {
+    const line = raw.trim();
+    if (!line || line.length > 500) continue;
+    if (/\b(must|must not|never|do not|don't|only|keep|preserve|without|avoid|should|shall|required|exactly|not\s+change|unchanged)\b/i.test(line)) {
+      if (!out.includes(line)) out.push(line);
+    }
+  }
+  return out.slice(0, 20);
+}
+function parseVerificationSummary(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  const picked = [];
+  for (const l of lines) {
+    if (isTestSummaryLine(l)) picked.push(l.trim());
+    if (picked.length >= 8) break;
+  }
+  return picked.length ? picked.join(" | ") : (lines.find((l) => l.trim()) || "").trim().slice(0, 200);
+}
+function excerptError(text, error) {
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const e = lines.find(isErrorLine) || lines[lines.length - 1] || String(error || "tool failed");
+  return clip(redact(e), 240);
+}
+function parseAppliedPath(tool, input, resultText) {
+  const paths = extractPathsFromInput(tool, input);
+  if (paths.length) return paths;
+  const m = /(?:Edited|Wrote|Patched|Updated)\s+([^\s(]+)/i.exec(String(resultText || ""));
+  return m ? [m[1].replace(/["']/g, "")] : [];
+}
+
+class StructuredTaskMemory {
+  constructor({ sessionID = null, workspaceRoot = null, maxChars = 1800, includeModelInterpretations = true } = {}) {
+    this.schema = TASK_MEMORY_SCHEMA;
+    this.sessionID = sessionID;
+    this.workspaceRoot = workspaceRoot;
+    this.maxChars = Math.max(400, Number(maxChars) || 1800);
+    this.includeModelInterpretations = includeModelInterpretations !== false;
+    this.state = {
+      objective: null,
+      user_constraints: [],
+      relevant_files: [],
+      established_facts: [],
+      applied_changes: [],
+      remaining_work: [],
+      verification_status: { status: "not_run", observed: true, source: "no_verification_observed", command: null, exit_code: null, summary: null },
+      unresolved_failures: [],
+      evidence_refs: [],
+      important_decisions: [],
+      model_interpretations: [],
+      metadata: { observed_policy: "every observed fact carries observed:true and its source; model interpretations are isolated in model_interpretations with observed:false", compaction_count: 0, request_index: 0 },
+    };
+  }
+  _addUnique(list, item, keyFn, cap = 40) {
+    const k = keyFn(item);
+    const idx = list.findIndex((x) => keyFn(x) === k);
+    if (idx >= 0) list[idx] = { ...list[idx], ...item };
+    else list.push(item);
+    while (list.length > cap) list.shift();
+  }
+  updateFromContext(event, requestIndex = null) {
+    if (requestIndex !== null) this.state.metadata.request_index = requestIndex;
+    const messages = Array.isArray(event && event.messages) ? event.messages : [];
+    for (const m of messages) {
+      const role = String((m && m.role) || "");
+      if (role === "user") {
+        const txt = textOfMessage(m);
+        if (!txt) continue;
+        if (!this.state.objective) this.state.objective = { text: clip(txt, 600), source: "observed_user_request", observed: true };
+        let constraints = extractConstraints(txt);
+        // Always preserve user instructions: if no explicit constraint keyword was detected, retain the
+        // user request itself as an observed requirement so compaction can never drop it.
+        if (!constraints.length) constraints = [clip(txt, 500)];
+        for (const c of constraints) {
+          this._addUnique(this.state.user_constraints, { text: c, source: "observed_user_request", observed: true }, (x) => x.text, 20);
+          this._addUnique(this.state.important_decisions, { text: c, source: "observed_user_request", observed: true }, (x) => x.text, 20);
+        }
+      } else if (role === "assistant") {
+        const txt = textOfMessage(m);
+        if (txt && this.includeModelInterpretations && !isSummaryText(txt)) {
+          const clipText = clip(txt, 400);
+          this._addUnique(this.state.model_interpretations, { text: clipText, source: "model_generated", observed: false, interpretation: true }, (x) => x.text, 6);
+        }
+      }
+    }
+    return this.state;
+  }
+  recordToolResult(info = {}) {
+    const tool = String(info.tool || "");
+    const callID = info.callID || null;
+    const input = info.input && typeof info.input === "object" ? info.input : {};
+    const rawText = String(info.rawText || "");
+    const failed = !!info.failed;
+    const exitCode = isNum(info.exitCode) ? info.exitCode : null;
+    const command = typeof input.command === "string" ? input.command : null;
+    if (failed) {
+      const failure = {
+        tool, callID, command: command ? clip(command, 200) : null,
+        excerpt: excerptError(rawText, info.error), status: info.status || "failed",
+        observed: true, source: "observed_tool_result", resolved: false, at: nowMs(),
+      };
+      this._addUnique(this.state.unresolved_failures, failure, (x) => `${x.tool}|${x.callID}|${x.excerpt}`, 12);
+    }
+    if (READ_TOOLS.has(tool) && !failed) {
+      const paths = extractPathsFromInput(tool, input);
+      const header = parseReadResultHeader(rawText);
+      if (header && header.path && !paths.length) paths.push(header.path);
+      for (const p of paths) {
+        const existing = this.state.relevant_files.find((f) => f.path === p);
+        const range = header ? `lines ${header.startLine}-${header.endLine}` : null;
+        const item = {
+          path: p, revision: info.revision ? `sha256:${info.revision.sha256}` : (existing && existing.revision) || null,
+          lastRange: range, source: "observed_tool_read", observed: true, callID,
+        };
+        this._addUnique(this.state.relevant_files, item, (x) => x.path, 20);
+      }
+      this._addUnique(this.state.established_facts, {
+        text: `read ${paths.join(", ") || "file"}${header ? ` (lines ${header.startLine}-${header.endLine})` : ""}`,
+        source: "observed_tool_result", observed: true, callID,
+      }, (x) => x.text, 30);
+    }
+    if (MUTATION_TOOLS.has(tool)) {
+      const paths = parseAppliedPath(tool, input, rawText);
+      if (!failed) {
+        for (const p of paths) {
+          this._addUnique(this.state.applied_changes, {
+            path: p, tool, callID, observed: true, source: "observed_tool_result",
+            evidenceRef: info.evidenceRef || null,
+          }, (x) => `${x.path}|${x.callID}`, 30);
+          const existing = this.state.relevant_files.find((f) => f.path === p);
+          this._addUnique(this.state.relevant_files, {
+            path: p, revision: info.revision ? `sha256:${info.revision.sha256}` : (existing && existing.revision) || null,
+            lastRange: null, source: "observed_tool_result", observed: true, callID,
+          }, (x) => x.path, 20);
+        }
+        if (this.state.verification_status.status === "passed" || this.state.verification_status.status === "failed") {
+          this.state.verification_status = {
+            ...this.state.verification_status, status: "stale_after_changes", observed: true, source: "derived_from_observed_change",
+            staleReason: "workspace changed after last verification evidence",
+          };
+        }
+        this._addUnique(this.state.established_facts, {
+          text: `${tool} ${failed ? "failed" : "completed"}${paths.length ? ` for ${paths.join(", ")}` : ""}`,
+          source: "observed_tool_result", observed: true, callID,
+        }, (x) => x.text, 30);
+      }
+    }
+    if (SEARCH_TOOLS.has(tool) && !failed) {
+      const pat = input.pattern || input.query || "";
+      const count = rawText ? rawText.split(/\r?\n/).filter((l) => l.trim()).length : 0;
+      this._addUnique(this.state.established_facts, {
+        text: `${tool}(${clip(String(pat), 80)}) returned ${count} line(s)`,
+        source: "observed_tool_result", observed: true, callID,
+      }, (x) => x.text, 30);
+    }
+    if (SHELL_TOOLS.has(tool)) {
+      const verification = isVerificationCommand(command);
+      if (verification) {
+        const status = failed || (exitCode !== null && exitCode !== 0) ? "failed" : "passed";
+        this.state.verification_status = {
+          status, command: command ? clip(command, 240) : null, exit_code: exitCode,
+          summary: clip(parseVerificationSummary(rawText), 400), callID, observed: true, source: "observed_tool_result",
+        };
+        if (status === "passed") {
+          for (const f of this.state.unresolved_failures) {
+            if (f.command && command && f.command === clip(command, 200)) f.resolved = true;
+          }
+          this.state.unresolved_failures = this.state.unresolved_failures.filter((f) => !f.resolved);
+        }
+        this._addUnique(this.state.established_facts, {
+          text: `verification ${status}: ${clip(command || "command", 120)}${exitCode !== null ? ` (exit ${exitCode})` : ""}`,
+          source: "observed_tool_result", observed: true, callID,
+        }, (x) => x.text, 30);
+      } else if (!failed) {
+        this._addUnique(this.state.established_facts, {
+          text: `shell exited ${exitCode === null ? "0?" : exitCode}: ${clip(command || "", 120)}`,
+          source: "observed_tool_result", observed: true, callID,
+        }, (x) => x.text, 30);
+      }
+    }
+    if (info.evidenceRef) {
+      this._addUnique(this.state.evidence_refs, {
+        ref: info.evidenceRef, kind: "tool_output_evidence", callID, tool,
+        sha256: info.evidenceSha256 || null, bytes: info.evidenceBytes ?? null, observed: true, source: "observed_tool_result",
+      }, (x) => `${x.ref}|${x.callID}`, 20);
+    }
+    this._deriveRemainingWork();
+    return this.state;
+  }
+  _deriveRemainingWork() {
+    const work = [];
+    const vs = this.state.verification_status;
+    if (vs.status === "not_run") work.push({ text: "run verification for applied changes", source: "derived_from_observed_state", observed: true });
+    else if (vs.status === "failed") work.push({ text: `fix verification failure${vs.command ? ` (${clip(vs.command, 100)})` : ""}`, source: "derived_from_observed_state", observed: true });
+    else if (vs.status === "stale_after_changes") work.push({ text: "re-run verification after workspace changes", source: "derived_from_observed_state", observed: true });
+    for (const f of this.state.unresolved_failures.slice(0, 5)) {
+      if (!f.resolved) work.push({ text: `resolve ${f.tool} failure: ${clip(f.excerpt, 140)}`, source: "derived_from_observed_state", observed: true });
+    }
+    if (this.state.applied_changes.length && vs.status === "passed") {
+      work.push({ text: "verification passed for current observed state; confirm task requirements", source: "derived_from_observed_state", observed: true });
+    }
+    this.state.remaining_work = work.slice(0, 10);
+  }
+  onCompaction() {
+    this.state.metadata.compaction_count += 1;
+    return { compactionCount: this.state.metadata.compaction_count, block: this.render() };
+  }
+  snapshot() {
+    return JSON.parse(JSON.stringify(this.state));
+  }
+  render(maxCharsOverride = null) {
+    const budget = Math.max(400, Number(maxCharsOverride) || this.maxChars);
+    const s = this.state;
+    const lines = [];
+    lines.push(`<athelia_ief_task_memory version="1" observed_facts_first="true">`);
+    lines.push(`schema: ${this.schema}`);
+    if (s.objective) lines.push(`objective (observed user request): ${s.objective.text}`);
+    if (s.user_constraints.length) {
+      lines.push("user_constraints (observed user request):");
+      for (const c of s.user_constraints) lines.push(`- ${c.text}`);
+    }
+    if (s.relevant_files.length) {
+      lines.push("relevant_files (observed):");
+      for (const f of s.relevant_files) lines.push(`- ${f.path}${f.revision ? ` [${f.revision.slice(0, 23)}]` : ""}${f.lastRange ? ` (${f.lastRange})` : ""}`);
+    }
+    if (s.established_facts.length) {
+      lines.push("established_facts (observed):");
+      for (const f of s.established_facts) lines.push(`- ${f.text}`);
+    }
+    if (s.applied_changes.length) {
+      lines.push("applied_changes (observed):");
+      for (const c of s.applied_changes) lines.push(`- ${c.path} via ${c.tool}${c.callID ? ` [${c.callID}]` : ""}`);
+    }
+    lines.push(`verification_status (observed): ${s.verification_status.status}${s.verification_status.command ? ` — ${clip(s.verification_status.command, 120)}` : ""}${s.verification_status.exit_code !== null && s.verification_status.exit_code !== undefined ? ` exit=${s.verification_status.exit_code}` : ""}${s.verification_status.summary ? ` :: ${clip(s.verification_status.summary, 200)}` : ""}`);
+    if (s.unresolved_failures.length) {
+      lines.push("unresolved_failures (observed):");
+      for (const f of s.unresolved_failures) lines.push(`- ${f.tool}${f.command ? ` (${f.command})` : ""}: ${f.excerpt}`);
+    }
+    if (s.remaining_work.length) {
+      lines.push("remaining_work (derived from observed state):");
+      for (const w of s.remaining_work) lines.push(`- ${w.text}`);
+    }
+    if (s.evidence_refs.length) {
+      lines.push("evidence_refs (observed):");
+      for (const e of s.evidence_refs) lines.push(`- ${e.ref}${e.sha256 ? ` sha256:${String(e.sha256).slice(0, 12)}` : ""}${e.callID ? ` [${e.callID}]` : ""}`);
+    }
+    if (s.important_decisions.length) {
+      lines.push("important_decisions:");
+      for (const d of s.important_decisions.slice(0, 10)) lines.push(`- ${d.text} [${d.observed ? "observed" : "model_generated"}]`);
+    }
+    if (this.includeModelInterpretations && s.model_interpretations.length) {
+      lines.push("model_interpretations (NOT observed facts; model-generated):");
+      for (const m of s.model_interpretations) lines.push(`- ${m.text}`);
+    }
+    lines.push("</athelia_ief_task_memory>");
+    let out = lines.join("\n");
+    if (out.length <= budget) return out;
+    // Trim lowest-priority sections first, preserving objective/user constraints/verification/failures.
+    let trimmed = { interpretations: false, facts: false, refs: false, files: false, decisions: false, changes: false };
+    const rebuild = () => {
+      const ls = [];
+      ls.push(`<athelia_ief_task_memory version="1" observed_facts_first="true">`, `schema: ${this.schema}`);
+      if (s.objective) ls.push(`objective (observed user request): ${s.objective.text}`);
+      if (s.user_constraints.length) { ls.push("user_constraints (observed user request):"); for (const c of s.user_constraints) ls.push(`- ${c.text}`); }
+      if (!trimmed.files && s.relevant_files.length) { ls.push("relevant_files (observed):"); for (const f of s.relevant_files.slice(0, trimmed.changes ? 6 : 20)) ls.push(`- ${f.path}${f.revision ? ` [${f.revision.slice(0, 23)}]` : ""}`); }
+      if (!trimmed.facts && s.established_facts.length) { ls.push("established_facts (observed):"); for (const f of s.established_facts.slice(-(trimmed.interpretations ? 8 : 30))) ls.push(`- ${f.text}`); }
+      if (!trimmed.changes && s.applied_changes.length) { ls.push("applied_changes (observed):"); for (const c of s.applied_changes.slice(-10)) ls.push(`- ${c.path} via ${c.tool}${c.callID ? ` [${c.callID}]` : ""}`); }
+      ls.push(`verification_status (observed): ${s.verification_status.status}${s.verification_status.command ? ` — ${clip(s.verification_status.command, 120)}` : ""}${s.verification_status.exit_code !== null && s.verification_status.exit_code !== undefined ? ` exit=${s.verification_status.exit_code}` : ""}${s.verification_status.summary ? ` :: ${clip(s.verification_status.summary, 200)}` : ""}`);
+      if (s.unresolved_failures.length) { ls.push("unresolved_failures (observed):"); for (const f of s.unresolved_failures) ls.push(`- ${f.tool}${f.command ? ` (${f.command})` : ""}: ${f.excerpt}`); }
+      if (s.remaining_work.length) { ls.push("remaining_work (derived from observed state):"); for (const w of s.remaining_work) ls.push(`- ${w.text}`); }
+      if (!trimmed.refs && s.evidence_refs.length) { ls.push("evidence_refs (observed):"); for (const e of s.evidence_refs) ls.push(`- ${e.ref}${e.callID ? ` [${e.callID}]` : ""}`); }
+      if (!trimmed.decisions && s.important_decisions.length) { ls.push("important_decisions:"); for (const d of s.important_decisions.slice(0, 10)) ls.push(`- ${d.text} [${d.observed ? "observed" : "model_generated"}]`); }
+      if (this.includeModelInterpretations && !trimmed.interpretations && s.model_interpretations.length) { ls.push("model_interpretations (NOT observed facts; model-generated):"); for (const m of s.model_interpretations) ls.push(`- ${m.text}`); }
+      return ls.join("\n");
+    };
+    for (const key of ["interpretations", "facts", "refs", "files", "changes", "decisions"]) {
+      trimmed[key] = true;
+      out = rebuild();
+      if (out.length <= budget) break;
+    }
+    if (!out.includes("</athelia_ief_task_memory>")) {
+      const marker = `\n[ief: task_memory truncated to ${budget} chars; preserved objective/constraints/verification/failures]...\n</athelia_ief_task_memory>`;
+      out = out.slice(0, Math.max(0, budget - marker.length)) + marker;
+    }
+    return out;
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Evidence storage + on-demand retrieval
+// ------------------------------------------------------------------------------------------------
+function baseEvidenceDir() {
+  if (EVIDENCE_DIR_ENV) return EVIDENCE_DIR_ENV;
+  try { return path.join(os.tmpdir(), "athelia-ief-evidence"); } catch { return ""; }
+}
+function sanitizeFilePart(s) {
+  return String(s || "item").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 80) || "item";
+}
+function writeEvidence({ sessionID = null, callID = null, rawText = "", maxBytes = 2000000 }) {
+  try {
+    const dir = baseEvidenceDir();
+    if (!dir) return { error: "evidence_dir_unavailable" };
+    fs.mkdirSync(dir, { recursive: true });
+    const rawSha = sha256(rawText);
+    // Deterministic per-call filename so truncation markers and the on-demand retrieval tool can
+    // reference the same local evidence file without exposing content in the filename.
+    const filename = `${sanitizeFilePart(callID || "call")}.txt`;
+    const fullPath = path.join(dir, filename);
+    const buf = Buffer.from(String(rawText), "utf8");
+    let stored = buf;
+    let truncated = false;
+    if (maxBytes > 0 && buf.length > maxBytes) {
+      stored = buf.subarray(0, maxBytes);
+      truncated = true;
+    }
+    if (!fs.existsSync(fullPath)) fs.writeFileSync(fullPath, stored);
+    return {
+      ref: `ief-evidence/${filename}`, filename, dir, sha256: rawSha,
+      bytes: buf.length, storedBytes: stored.length, truncated,
+    };
+  } catch (e) {
+    return { error: e && e.message ? String(e.message) : "evidence_write_failed" };
+  }
+}
+function retrieveEvidence({ ref, startLine = null, endLine = null, maxChars = 8000 }) {
+  const base = String(ref || "").replace(/^ief-evidence\//, "").trim();
+  if (!/^[A-Za-z0-9._-]+$/.test(base)) throw new Error("invalid evidence ref: must be a single filename under ief-evidence/");
+  const dir = baseEvidenceDir();
+  if (!dir) throw new Error("evidence directory unavailable");
+  const full = path.resolve(dir, base);
+  if (!isInsideRoot(path.resolve(dir), full) && full !== path.resolve(dir)) throw new Error("evidence ref escapes evidence directory");
+  if (!fs.existsSync(full)) throw new Error(`evidence not found: ief-evidence/${base}`);
+  const text = fs.readFileSync(full, "utf8");
+  const lines = text.split(/\r?\n/);
+  const totalLines = lines.length;
+  const s = Math.max(1, Math.floor(Number(startLine) || 1));
+  const e = Math.min(totalLines, Math.floor(Number(endLine) || totalLines));
+  const cap = Math.max(200, Math.min(50000, Math.floor(Number(maxChars) || 8000)));
+  let out = lines.slice(s - 1, e).join("\n");
+  let truncated = false;
+  if (out.length > cap) { out = out.slice(0, cap); truncated = true; }
+  const header = `[ief_evidence_get ref=ief-evidence/${base} lines=${s}-${e}/${totalLines}${truncated ? ` truncated_to=${cap}_chars` : ""}]\n`;
+  return { text: header + out, ref: `ief-evidence/${base}`, startLine: s, endLine: e, totalLines, chars: out.length, truncated };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Session state and legacy helpers
+// ------------------------------------------------------------------------------------------------
+const STATES = new Map();
+function workspaceRootDir() {
+  try { return realpathOrResolve(process.cwd()); } catch { return process.cwd(); }
+}
 function sessionState(sessionID) {
   const key = String(sessionID || "unknown");
   let st = STATES.get(key);
   if (!st) {
-    st = { requestIndex: 0, seenOutputs: new Map(), pendingFailure: null, lastFailure: null };
+    st = {
+      requestIndex: 0, seenOutputs: new Map(), pendingFailure: null, lastFailure: null,
+      fileCache: null, taskMemory: null, prefixPrev: null, hookStats: { contextCalls: 0, contextMs: 0, toolCalls: 0, toolMs: 0, beforeCalls: 0, beforeMs: 0, maxRssBytes: 0 },
+    };
     STATES.set(key, st);
   }
   return st;
 }
-const STATES = new Map();
-
 function compactText(text, maxChars) {
   if (text.length <= maxChars) return { text, changed: false };
   const headLen = Math.max(80, Math.floor(maxChars * 0.6));
@@ -105,118 +1557,508 @@ function compactText(text, maxChars) {
   const marker = `\n...[ief: tool_output_compaction omitted ${omitted} chars (${text.length} -> ${maxChars})]...\n`;
   return { text: text.slice(0, headLen) + marker + text.slice(text.length - tailLen), changed: true };
 }
-
 function normalizeFailure(tool, message) {
   const excerpt = clip(redact(message || "tool failed"), 240);
   return { tool: String(tool || "tool"), excerpt, excerptSha256: sha256(excerpt).slice(0, 16) };
 }
+function recordHookTiming(st, field, ms) {
+  const msField = field + "Ms";
+  st.hookStats[field] = (st.hookStats[field] || 0) + 1;
+  st.hookStats[msField] = Math.round(((st.hookStats[msField] || 0) + ms) * 1000) / 1000;
+}
+function trackMemory(st, mem) {
+  if (mem && isNum(mem.rssBytes) && mem.rssBytes > (st.hookStats.maxRssBytes || 0)) st.hookStats.maxRssBytes = mem.rssBytes;
+}
+function fileCacheFor(st, sessionID) {
+  if (!st.fileCache) {
+    const p = params("revision_file_cache");
+    st.fileCache = new FileKnowledgeCache({
+      workspaceRoot: workspaceRootDir(), maxEntries: p.max_entries, maxCachedBytes: p.max_cached_bytes,
+    });
+  }
+  return st.fileCache;
+}
+function taskMemoryFor(st, sessionID) {
+  if (!st.taskMemory) {
+    const p = params("structured_task_memory");
+    st.taskMemory = new StructuredTaskMemory({
+      sessionID, workspaceRoot: workspaceRootDir(), maxChars: p.max_chars, includeModelInterpretations: p.include_model_interpretations,
+    });
+  }
+  return st.taskMemory;
+}
 
+// ------------------------------------------------------------------------------------------------
+// Plugin setup
+// ------------------------------------------------------------------------------------------------
 export default {
   id: "athelia.lab.ief",
   async setup(ctx) {
-    log({ event: "ief.ready", components: CONFIG.components.map((c) => c.id), engine: ctx.app && ctx.app.version ? ctx.app.version : null });
+    const readyMem = memorySnapshot();
+    log({
+      event: "ief.ready", components: CONFIG.components.map((c) => c.id), engine: ctx.app && ctx.app.version ? ctx.app.version : null,
+      plugin_version: VERSION, node_version: process.version, workspace_root: workspaceRootDir(),
+      evidence_dir_configured: !!EVIDENCE_DIR_ENV, memory: readyMem,
+      feature_flags: Object.fromEntries(CONFIG.components.map((c) => [c.id, true])),
+      capabilities: { context_hook: true, tool_after_hook: true, tool_before_hook: true, compaction_hook: true, tool_transform: !!(ctx.tool && typeof ctx.tool.transform === "function") },
+    });
     if (!COMPONENTS.size) return;
 
-    const needsToolHook = has("tool_output_compaction") || has("observation_dedup") || has("failure_hint");
-    const needsContextHook = has("adaptive_effort") || has("failure_hint") || COMPONENTS.size > 0;
+    // ---- On-demand evidence retrieval tool (Component 3) --------------------------------------
+    if (has("tool_output_reduction") && params("tool_output_reduction").retrieval_tool !== false && ctx.tool && typeof ctx.tool.transform === "function") {
+      try {
+        await ctx.tool.transform((tools) => {
+          tools.add({
+            name: "ief_evidence_get",
+            description: "Retrieve full or line-range evidence saved locally by IEF tool_output_reduction when a tool result was truncated. Use the ref from an [ief: tool_output_reduction ... evidence_ref=ief-evidence/...] marker. Read-only; restricted to the local authorized IEF evidence store.",
+            input: {
+              type: "object",
+              properties: {
+                ref: { type: "string", description: "evidence ref from a truncation marker, e.g. ief-evidence/call_x_abc123.txt" },
+                start_line: { type: "integer", description: "optional 1-based first line" },
+                end_line: { type: "integer", description: "optional 1-based last line" },
+                max_chars: { type: "integer", description: "optional max chars to return (default 8000)" },
+              },
+              required: ["ref"],
+            },
+            output: { type: "string" },
+            options: { codemode: false },
+            execute: async (args) => {
+              const t0 = hrMs();
+              const r = retrieveEvidence({ ref: args && args.ref, startLine: args && args.start_line, endLine: args && args.end_line, maxChars: args && args.max_chars });
+              log({ event: "evidence.retrieved", ref: r.ref, startLine: r.startLine, endLine: r.endLine, totalLines: r.totalLines, chars: r.chars, truncated: r.truncated, processingMs: durationMs(t0) });
+              return { output: r.text };
+            },
+          });
+        });
+        log({ event: "tool_output_reduction.retrieval_tool_registered", tool: "ief_evidence_get" });
+      } catch (err) {
+        log({ event: "tool_output_reduction.retrieval_tool_error", error: clip(redact(err), 300) });
+      }
+    }
 
+    // ---- Compaction hook (Component 6 task memory survival) -----------------------------------
+    if (has("structured_task_memory")) {
+      try {
+        await ctx.session.hook("compaction", (event) => {
+          try {
+            const t0 = hrMs();
+            const sessionID = event.sessionID || "unknown";
+            const st = sessionState(sessionID);
+            const mem = taskMemoryFor(st, sessionID);
+            mem.updateFromContext(event, st.requestIndex);
+            const comp = mem.onCompaction();
+            // Preserve memory in the compaction summarization context (stable base + dynamic tail).
+            const sys = Array.isArray(event.system) ? event.system.slice() : [];
+            const filtered = sys.filter((p) => !(typeof p === "string" || (p && typeof p.text === "string")) || !String((p && p.text) || p).startsWith(TASK_MEMORY_MARKER));
+            filtered.push({ type: "text", text: comp.block });
+            event.system = filtered;
+            log({
+              event: "task_memory.compaction_preserved", sessionID, compactionCount: comp.compactionCount,
+              memoryChars: comp.block.length, memorySha256: sha256(comp.block).slice(0, 16),
+              injectedIntoCompactionContext: true, observedFirst: true, snapshot: mem.snapshot(),
+              processingMs: durationMs(t0), memory: memorySnapshot(),
+            });
+          } catch (err) { log({ event: "ief.error", where: "compaction", error: clip(redact(err), 300) }); }
+        });
+      } catch (err) { log({ event: "ief.error", where: "compaction.register", error: clip(redact(err), 300) }); }
+    }
+
+    // ---- Tool execute.before hook (Component 2 mutation invalidation) -------------------------
+    if (has("revision_file_cache")) {
+      await ctx.tool.hook("execute.before", (event) => {
+        try {
+          const t0 = hrMs();
+          const sessionID = event.sessionID || "unknown";
+          const st = sessionState(sessionID);
+          const tool = String(event.tool || "tool");
+          const input = event.input && typeof event.input === "object" ? event.input : {};
+          const mem = memorySnapshot(); trackMemory(st, mem);
+          if (MUTATION_TOOLS.has(tool)) {
+            const cache = fileCacheFor(st, sessionID);
+            const paths = extractPathsFromInput(tool, input);
+            if (!paths.length) {
+              const n = cache.invalidateAll("write_edit_unknown_path_pending");
+              if (n > 0) log({ event: "file_cache.invalidated", sessionID, tool, callID: event.id || null, paths: [], scope: "all", reason: "write_edit_unknown_path_pending", entriesInvalidated: n });
+            } else {
+              for (const p of paths) {
+                const r = cache.invalidate(p, "write_edit_pending", event.id || null);
+                log({ event: "file_cache.invalidated", sessionID, tool, callID: event.id || null, path: r.path || p, invalidated: !!r.invalidated, reason: "write_edit_pending", phase: "before" });
+              }
+            }
+          }
+          recordHookTiming(st, "beforeCalls", durationMs(t0));
+        } catch (err) { log({ event: "ief.error", where: "tool.before", error: clip(redact(err), 300) }); }
+      });
+    }
+
+    // ---- Tool execute.after hook --------------------------------------------------------------
+    const needsToolHook = has("tool_output_compaction") || has("observation_dedup") || has("failure_hint") || has("tool_output_reduction") || has("revision_file_cache") || has("structured_task_memory");
     if (needsToolHook) {
       await ctx.tool.hook("execute.after", (event) => {
+        const t0 = hrMs();
         try {
-          const st = sessionState(event.sessionID);
+          const sessionID = event.sessionID || "unknown";
+          const st = sessionState(sessionID);
           const tool = String(event.tool || "tool");
-          const failed = event.status === "error" ||
-            (event.status === "completed" && event.result && event.result.metadata && typeof event.result.metadata.exit === "number" && event.result.metadata.exit !== 0);
+          const input = toolInput(event);
+          const callID = event.id || null;
+          const failed = event.status === "error" || (event.status === "completed" && event.result && event.result.metadata && isNum(event.result.metadata.exit) && event.result.metadata.exit !== 0);
+          const exitCode = event.result && event.result.metadata && isNum(event.result.metadata.exit) ? event.result.metadata.exit : null;
+          const rawText = contentText(event.result);
+          let currentText = rawText;
+          let result = event.result;
+          let changed = false;
+
+          // ---- Legacy failure_hint observation (preserve old behavior) -------------------------
           if (failed) {
             if (has("failure_hint")) {
               const message = event.error ? (event.error.message || String(event.error)) :
                 (event.result && event.result.metadata && `exit code ${event.result.metadata.exit}`) || "tool failed";
               st.pendingFailure = normalizeFailure(tool, message);
               st.lastFailure = { ...st.pendingFailure, callID: event.id || null };
-              log({ event: "failure.observed", sessionID: event.sessionID || null, tool, callID: event.id || null, excerptSha256: st.pendingFailure.excerptSha256, excerptChars: st.pendingFailure.excerpt.length });
-            }
-            return;
-          }
-          if (event.status !== "completed" || !event.result) return;
-          let result = event.result;
-          let text = contentText(result);
-          if (!text) return;
-          let changed = false;
-
-          if (has("observation_dedup")) {
-            const p = params("observation_dedup");
-            const minChars = Number.isFinite(Number(p.min_chars)) ? Number(p.min_chars) : 400;
-            const key = tool + ":" + sha256(text);
-            const seen = st.seenOutputs.get(key) || 0;
-            if (text.length >= minChars && seen >= 1) {
-              const marker = `[ief: observation_dedup elided repeated ${tool} output; identical to an earlier result in this session; chars=${text.length}; sha256=${sha256(text).slice(0, 16)}]`;
-              const saved = Math.max(0, text.length - marker.length);
-              result = setContent(result, marker);
-              text = marker;
-              changed = true;
-              log({ event: "observation.dedup", sessionID: event.sessionID || null, tool, callID: event.id || null, originalChars: marker.length + saved, elidedChars: saved, outputSha256: sha256(marker).slice(0, 16), occurrences: seen + 1 });
-            } else if (text.length >= minChars) {
-              st.seenOutputs.set(key, seen + 1);
+              log({ event: "failure.observed", sessionID, tool, callID, excerptSha256: st.pendingFailure.excerptSha256, excerptChars: st.pendingFailure.excerpt.length });
+            } else {
+              st.lastFailure = { tool, excerpt: clip(redact(event.error ? (event.error.message || String(event.error)) : "tool failed"), 240), callID };
             }
           }
 
-          if (has("tool_output_compaction") && !changed) {
-            const p = params("tool_output_compaction");
-            const maxChars = Number.isFinite(Number(p.max_chars)) ? Number(p.max_chars) : 1200;
-            const before = text.length;
-            const compacted = compactText(text, maxChars);
-            if (compacted.changed) {
-              result = setContent(result, compacted.text);
+          // ---- Component 2: revision-aware file cache ------------------------------------------
+          let cacheInfo = null;
+          let observedRevision = null;
+          if (has("revision_file_cache")) {
+            const cache = fileCacheFor(st, sessionID);
+            if (MUTATION_TOOLS.has(tool)) {
+              const paths = extractPathsFromInput(tool, input);
+              if (!paths.length) {
+                const n = cache.invalidateAll("write_edit_unknown_path_completed");
+                if (n > 0) log({ event: "file_cache.invalidated", sessionID, tool, callID, paths: [], scope: "all", reason: "write_edit_unknown_path_completed", entriesInvalidated: n });
+              } else {
+                for (const p of paths) {
+                  const r = cache.invalidate(p, "write_edit_completed", callID);
+                  if (r.invalidated) log({ event: "file_cache.invalidated", sessionID, tool, callID, path: r.path, invalidated: true, reason: "write_edit_completed", phase: "after" });
+                }
+              }
+            } else if (SHELL_TOOLS.has(tool)) {
+              const command = input && typeof input.command === "string" ? input.command : "";
+              if (shellMayMutate(command)) {
+                const n = cache.invalidateAll("shell_command_may_mutate_or_uncertain");
+                if (n > 0) log({ event: "file_cache.invalidated", sessionID, tool, callID, scope: "all", reason: "shell_command_may_mutate_or_uncertain", entriesInvalidated: n, command: clip(command, 160) });
+              }
+            } else if (READ_TOOLS.has(tool) && !failed && rawText) {
+              const paths = extractPathsFromInput(tool, input);
+              for (const p of paths) {
+                const rec = cache.recordRead({ inputPath: p, input, resultText: rawText, callID, tool });
+                observedRevision = rec.revision || null;
+                if (rec.invalidation) {
+                  log({ event: "file_cache.invalidated", sessionID, tool, callID, ...rec.invalidation, phase: "after_read" });
+                }
+                const cacheParams = params("revision_file_cache");
+                const minChars = Math.max(20, Number.isFinite(Number(cacheParams.min_chars)) ? Number(cacheParams.min_chars) : 120);
+                let markerApplied = false, savedChars = 0;
+                if (rec.status === "hit" && rawText.length >= minChars) {
+                  const marker = `[ief: revision_file_cache hit; path=${rec.path}; revision=sha256:${rec.revision.sha256.slice(0, 16)}; range=lines ${rec.range.startLine}-${rec.range.endLine}; identical content already loaded by call=${rec.earlierCallID || "unknown"}; fresh read verified current revision; original_chars=${rawText.length}; elided_chars=${Math.max(0, rawText.length - 220)}]`;
+                  if (marker.length < rawText.length) {
+                    result = setContent(event.result, marker);
+                    currentText = marker;
+                    changed = true;
+                    markerApplied = true;
+                    savedChars = rawText.length - marker.length;
+                  }
+                }
+                cacheInfo = { status: rec.status, reason: rec.reason || null, path: rec.path, revisionSha256: rec.revision ? rec.revision.sha256 : null, range: rec.range || null, markerApplied, originalChars: rawText.length, elidedChars: savedChars, earlierCallID: rec.earlierCallID || null };
+                log({ event: "file_cache.read", sessionID, tool, callID, ...cacheInfo, cacheStats: cache.snapshot().stats });
+              }
+            }
+          }
+
+          // ---- Legacy observation_dedup + tool_output_compaction (preserve old behavior) -------
+          if (!failed && event.status === "completed" && result) {
+            if (!cacheInfo || !cacheInfo.markerApplied) {
+              if (has("observation_dedup")) {
+                const p = params("observation_dedup");
+                const minChars = Number.isFinite(Number(p.min_chars)) ? Number(p.min_chars) : 400;
+                const key = tool + ":" + sha256(currentText);
+                const seen = st.seenOutputs.get(key) || 0;
+                if (currentText.length >= minChars && seen >= 1) {
+                  const marker = `[ief: observation_dedup elided repeated ${tool} output; identical to an earlier result in this session; chars=${currentText.length}; sha256=${sha256(currentText).slice(0, 16)}]`;
+                  const saved = Math.max(0, currentText.length - marker.length);
+                  result = setContent(result, marker);
+                  currentText = marker;
+                  changed = true;
+                  log({ event: "observation.dedup", sessionID, tool, callID, originalChars: marker.length + saved, elidedChars: saved, outputSha256: sha256(marker).slice(0, 16), occurrences: seen + 1 });
+                } else if (currentText.length >= minChars) {
+                  st.seenOutputs.set(key, seen + 1);
+                }
+              }
+              if (has("tool_output_compaction")) {
+                const p = params("tool_output_compaction");
+                const maxChars = Number.isFinite(Number(p.max_chars)) ? Number(p.max_chars) : 1200;
+                const before = currentText.length;
+                const compacted = compactText(currentText, maxChars);
+                if (compacted.changed) {
+                  result = setContent(result, compacted.text);
+                  currentText = compacted.text;
+                  changed = true;
+                  log({ event: "tool_output.compacted", sessionID, tool, callID, originalChars: before, compactedChars: compacted.text.length, savedChars: before - compacted.text.length, maxChars, clock: Date.now() });
+                }
+              }
+            }
+          }
+
+          // ---- Component 3: tool output reduction ---------------------------------------------
+          let reductionInfo = null;
+          if (has("tool_output_reduction") && rawText) {
+            const p = params("tool_output_reduction");
+            const strategyPreview = chooseReductionStrategy(tool, input, currentText);
+            const maxChars = Number.isFinite(Number(p.max_chars)) ? Number(p.max_chars) : 1600;
+            const maxLines = Number.isFinite(Number(p.max_lines)) ? Number(p.max_lines) : 60;
+            const minChars = Number.isFinite(Number(p.min_chars)) ? Number(p.min_chars) : 200;
+            const likelyReduce = currentText.length > maxChars || currentText.split(/\r?\n/).length > maxLines || (strategyPreview === "test_output" && currentText.length >= minChars);
+            let evidence = null;
+            if (likelyReduce && p.evidence !== false) {
+              const ev = writeEvidence({ sessionID, callID, rawText, maxBytes: Number.isFinite(Number(p.evidence_max_bytes)) ? Number(p.evidence_max_bytes) : 2000000 });
+              evidence = ev.error ? { error: ev.error } : { ref: ev.ref, sha256: ev.sha256, bytes: ev.bytes, storedBytes: ev.storedBytes, truncated: ev.truncated, dir: ev.dir, filename: ev.filename };
+              if (evidence) evidence.metadata = event.result && event.result.metadata ? event.result.metadata : {};
+            }
+            const red = reduceToolOutput({ tool, input, text: currentText, params: p, evidence });
+            if (!red.changed && evidence && evidence.dir && evidence.filename) {
+              // Evidence was written speculatively; remove it when no reduction was applied so no
+              // unreferenced evidence artifact is left behind.
+              try { fs.unlinkSync(path.join(evidence.dir, evidence.filename)); } catch {}
+            }
+            if (red.changed) {
+              result = setContent(result, red.text);
+              currentText = red.text;
               changed = true;
-              log({ event: "tool_output.compacted", sessionID: event.sessionID || null, tool, callID: event.id || null, originalChars: before, compactedChars: compacted.text.length, savedChars: before - compacted.text.length, maxChars, clock: Date.now() });
+              reductionInfo = {
+                strategy: red.strategy, originalChars: red.originalChars, reducedChars: red.reducedChars, savedChars: red.savedChars,
+                originalLines: red.originalLines, reducedLines: red.reducedLines, preserved: red.preserved,
+                evidenceRef: evidence && evidence.ref ? evidence.ref : null, evidenceSha256: evidence && evidence.sha256 ? evidence.sha256 : null,
+                evidenceBytes: evidence && evidence.bytes ? evidence.bytes : null, evidenceError: evidence && evidence.error ? evidence.error : null,
+              };
+              log({
+                event: "tool_reduction.applied", sessionID, tool, callID, ...reductionInfo,
+                preservedErrorLines: red.preserved.error_lines, preservedErrorLinesTotal: red.preserved.error_lines_total,
+                preservedExitCode: red.preserved.exit_code, preservedLocations: red.preserved.locations,
+                evidenceAvailable: !!(evidence && evidence.ref),
+              });
             }
           }
 
           if (changed) event.result = result;
+
+          // ---- Component 6: structured task memory observation --------------------------------
+          if (has("structured_task_memory")) {
+            const mem = taskMemoryFor(st, sessionID);
+            mem.recordToolResult({
+              tool, callID, input, status: event.status, failed, exitCode,
+              rawText: rawText || (event.error ? (event.error.message || String(event.error)) : ""),
+              error: event.error, evidenceRef: reductionInfo && reductionInfo.evidenceRef ? reductionInfo.evidenceRef : null,
+              evidenceSha256: reductionInfo && reductionInfo.evidenceSha256 ? reductionInfo.evidenceSha256 : null,
+              evidenceBytes: reductionInfo && reductionInfo.evidenceBytes ? reductionInfo.evidenceBytes : null,
+              revision: observedRevision,
+            });
+          }
+
+          const processingMs = durationMs(t0);
+          recordHookTiming(st, "toolCalls", processingMs);
+          if (hasAnyNew()) {
+            const mem = memorySnapshot(); trackMemory(st, mem);
+            log({
+              event: "tool.processed", sessionID, tool, callID, status: event.status || null, failed,
+              originalChars: rawText.length, finalChars: currentText.length, modified: changed,
+              cacheStatus: cacheInfo ? cacheInfo.status : null, reductionStrategy: reductionInfo ? reductionInfo.strategy : null,
+              savedChars: Math.max(0, rawText.length - currentText.length), processingMs, memory: mem,
+            });
+          }
         } catch (err) {
           log({ event: "ief.error", where: "tool.after", error: clip(redact(err), 300) });
         }
       });
     }
 
-    if (needsContextHook) {
+    // ---- Session context hook (all components orchestrated in deterministic order) ------------
+    if (hasAny()) {
       await ctx.session.hook("context", (event) => {
+        const t0 = hrMs();
         try {
-          const st = sessionState(event.sessionID);
+          const sessionID = event.sessionID || "unknown";
+          const st = sessionState(sessionID);
           st.requestIndex += 1;
           const idx = st.requestIndex;
+          const tokenizerMode = params("context_accounting").tokenizer || "auto";
+          let rawAccounting = null;
           const beforeSystemChars = (event.system || []).reduce((n, p) => n + String((p && p.text) || "").length, 0);
+          let beforeToolsChars = 0, beforeMessagesChars = 0;
+          try { beforeToolsChars = canonicalStringify(event.tools === undefined ? null : event.tools).length; } catch {}
+          try { beforeMessagesChars = (Array.isArray(event.messages) ? event.messages : []).reduce((n, m) => n + canonicalStringify(m).length, 0); } catch {}
+          if (has("context_accounting")) rawAccounting = categorizeContext({ system: event.system, tools: event.tools, messages: event.messages }, tokenizerMode);
+
+          // Legacy adaptive_effort (preserved)
           if (has("adaptive_effort")) {
             const p = params("adaptive_effort");
             const initial = p.initial || "low";
             const escalated = p.escalated || "high";
             const escalateAfter = Number.isFinite(Number(p.escalate_after_steps)) ? Number(p.escalate_after_steps) : 1;
             const onFailure = p.on_failure !== false;
-            const failed = !!(st.lastFailure && st.pendingFailure);
-            let chosen = initial;
-            let reason = "initial";
-            if ((onFailure && failed) || idx > escalateAfter) {
-              chosen = escalated;
-              reason = failed ? "tool_failure" : "step_budget";
-            }
+            const failedNow = !!(st.lastFailure && st.pendingFailure);
+            let chosen = initial, reason = "initial";
+            if ((onFailure && failedNow) || idx > escalateAfter) { chosen = escalated; reason = failedNow ? "tool_failure" : "step_budget"; }
             event.options = event.options || {};
             event.options.reasoningEffort = chosen;
-            log({ event: "adaptive_effort.selected", sessionID: event.sessionID || null, requestIndex: idx, effort: chosen, reason, initial, escalated, lastRequest: idx > 1 });
+            log({ event: "adaptive_effort.selected", sessionID, requestIndex: idx, effort: chosen, reason, initial, escalated, lastRequest: idx > 1 });
           }
+
+          // Component 2: revalidate cache + resolve cache references whose earlier message may be gone
+          if (has("revision_file_cache")) {
+            const cache = fileCacheFor(st, sessionID);
+            const invalidated = cache.revalidateAll();
+            if (invalidated.length) {
+              log({ event: "file_cache.revalidation", sessionID, requestIndex: idx, invalidated, stats: cache.snapshot().stats });
+            }
+            const messages = Array.isArray(event.messages) ? event.messages : [];
+            const presentCallIDs = new Set();
+            for (const m of messages) for (const part of (m && Array.isArray(m.content) ? m.content : [])) if (part && part.type === "tool-result" && part.id) presentCallIDs.add(part.id);
+            for (const m of messages) {
+              if (!m || !Array.isArray(m.content)) continue;
+              for (const part of m.content) {
+                if (!part || part.type !== "tool-result") continue;
+                const txt = flattenToolResultPart(part);
+                if (!txt.startsWith("[ief: revision_file_cache hit;")) continue;
+                const refCall = /call=([^;\]]+)/.exec(txt);
+                const earlierCallID = refCall ? refCall[1].trim() : null;
+                if (earlierCallID && presentCallIDs.has(earlierCallID)) continue;
+                const resolved = cache.resolveReferenceMarker(txt, { earlierCallID });
+                if (resolved.status === "rehydrated") {
+                  part.result = { ...(part.result && typeof part.result === "object" ? part.result : {}), type: "text", value: resolved.resultText };
+                  log({ event: "file_cache.rehydrated", sessionID, requestIndex: idx, callID: part.id || null, path: resolved.path, revisionSha256: resolved.revision.sha256, chars: resolved.resultText.length, reason: "earlier_result_not_in_context_verified_current_revision" });
+                } else {
+                  const msg = `[ief: revision_file_cache reference unavailable; earlier result ${earlierCallID || "unknown"} not in context; reason=${resolved.reason}; no stale content substituted; re-read required]`;
+                  part.result = { ...(part.result && typeof part.result === "object" ? part.result : {}), type: "text", value: msg };
+                  log({ event: "file_cache.reference_unavailable", sessionID, requestIndex: idx, callID: part.id || null, path: resolved.path || null, reason: resolved.reason || "unknown" });
+                }
+              }
+            }
+          }
+
+          // Component 6: update task memory from observed messages before transforms
+          if (has("structured_task_memory")) {
+            taskMemoryFor(st, sessionID).updateFromContext(event, idx);
+          }
+
+          // Component 4: safe context deduplication
+          let dedupSummary = null;
+          if (has("context_deduplication")) {
+            const p = params("context_deduplication");
+            const ded = dedupeContextMessages({ messages: event.messages, params: p, requestIndex: idx, sessionID });
+            if (ded.changed) event.messages = ded.messages;
+            for (const ev of ded.events) log(ev);
+            dedupSummary = { changed: ded.changed, elidedChars: ded.elidedChars, duplicateGroups: ded.duplicateGroups, skipped: ded.skipped.length };
+          }
+
+          // Component 5: stable-base / dynamic-tail system ordering + deterministic tools order
+          let prefixTransform = null;
+          if (has("prefix_cache_optimization")) {
+            const p = params("prefix_cache_optimization");
+            const opt = optimizeSystemOrder(event.system);
+            if (opt.changed) {
+              event.system = opt.system;
+              prefixTransform = { reorderedDynamicSystemParts: opt.movedDynamicParts || 0 };
+            }
+            if (p.canonical_tools_order === true && event.tools && typeof event.tools === "object" && !Array.isArray(event.tools)) {
+              const keys = Object.keys(event.tools);
+              const sorted = [...keys].sort();
+              if (sorted.some((k, i) => k !== keys[i])) {
+                const next = {};
+                for (const k of sorted) next[k] = event.tools[k];
+                event.tools = next;
+                prefixTransform = { ...(prefixTransform || {}), toolsReorderedDeterministically: true };
+              }
+            }
+            if (prefixTransform) log({ event: "prefix.reordered", sessionID, requestIndex: idx, ...prefixTransform });
+          }
+
+          // Component 6: inject rendered task memory as trailing dynamic system part
+          let memoryBlock = null;
+          if (has("structured_task_memory")) {
+            const mem = taskMemoryFor(st, sessionID);
+            memoryBlock = mem.render();
+            const sys = Array.isArray(event.system) ? event.system.filter((part) => !(typeof part === "string" ? part : String((part && part.text) || "")).startsWith(TASK_MEMORY_MARKER)) : [];
+            sys.push({ type: "text", text: memoryBlock });
+            event.system = sys;
+            log({
+              event: "task_memory.snapshot", sessionID, requestIndex: idx, injected: true, memoryChars: memoryBlock.length,
+              memorySha256: sha256(memoryBlock).slice(0, 16), compactionCount: mem.state.metadata.compaction_count,
+              observedCounts: {
+                user_constraints: mem.state.user_constraints.length, relevant_files: mem.state.relevant_files.length,
+                established_facts: mem.state.established_facts.length, applied_changes: mem.state.applied_changes.length,
+                unresolved_failures: mem.state.unresolved_failures.length, evidence_refs: mem.state.evidence_refs.length,
+                model_interpretations: mem.state.model_interpretations.length,
+              },
+              verification_status: mem.state.verification_status.status,
+              observed_vs_inferred_separated: true, snapshot: mem.snapshot(), processingMs: durationMs(t0), memory: memorySnapshot(),
+            });
+          }
+
+          // Legacy failure_hint injection (after dynamic memory; still a trailing system-level hint)
           if (has("failure_hint") && st.pendingFailure) {
             const hint = st.pendingFailure;
-            const text = `IEF failure_hint: The previous ${hint.tool} call failed (${hint.excerpt}). Change the approach before repeating the identical call.`;
+            const text = `${FAILURE_HINT_PREFIX} The previous ${hint.tool} call failed (${hint.excerpt}). Change the approach before repeating the identical call.`;
             event.system = Array.isArray(event.system) ? event.system : [];
             event.system.push({ type: "text", text });
-            log({ event: "failure_hint.injected", sessionID: event.sessionID || null, requestIndex: idx, tool: hint.tool, excerptSha256: hint.excerptSha256, hintChars: text.length });
+            log({ event: "failure_hint.injected", sessionID, requestIndex: idx, tool: hint.tool, excerptSha256: hint.excerptSha256, hintChars: text.length });
             st.pendingFailure = null;
           }
+
+          // Component 1: final context accounting (estimated vs provider-confirmed separated)
+          if (has("context_accounting")) {
+            const finalAccounting = categorizeContext({ system: event.system, tools: event.tools, messages: event.messages }, tokenizerMode);
+            log({
+              event: "context.accounting", sessionID, requestIndex: idx,
+              token_kind: "estimated_not_provider_confirmed",
+              estimate_method: finalAccounting.estimate_method,
+              estimate_methods: finalAccounting.estimate_methods,
+              provider_confirmed_tokens: finalAccounting.provider_confirmed_tokens,
+              raw: rawAccounting, final: finalAccounting,
+              saved_chars_estimated: rawAccounting.total_chars - finalAccounting.total_chars,
+              saved_tokens_estimated: rawAccounting.total_tokens_estimated - finalAccounting.total_tokens_estimated,
+              processingMs: durationMs(t0), memory: memorySnapshot(),
+            });
+          }
+
+          // Component 5: prefix stats (measured on actual post-transform context; deterministic serialization)
+          let prefixMetrics = null;
+          if (has("prefix_cache_optimization")) {
+            const pm = computePrefixMetrics({ system: event.system, tools: event.tools, messages: event.messages, previous: st.prefixPrev, tokenizerMode });
+            prefixMetrics = pm.metrics;
+            prefixMetrics.requestIndex = idx;
+            prefixMetrics.processingMs = durationMs(t0);
+            prefixMetrics.memory = memorySnapshot();
+            if (prefixTransform) prefixMetrics.transform = prefixTransform;
+            log({ event: "prefix.stats", sessionID, ...prefixMetrics });
+            st.prefixPrev = pm.snapshot;
+          }
+
+          const memNow = memorySnapshot(); trackMemory(st, memNow);
+          const processingMs = durationMs(t0);
+          recordHookTiming(st, "contextCalls", processingMs);
           const afterSystemChars = (event.system || []).reduce((n, p) => n + String((p && p.text) || "").length, 0);
+          let afterToolsChars = 0, afterMessagesChars = 0;
+          try { afterToolsChars = canonicalStringify(event.tools === undefined ? null : event.tools).length; } catch {}
+          try { afterMessagesChars = (Array.isArray(event.messages) ? event.messages : []).reduce((n, m) => n + canonicalStringify(m).length, 0); } catch {}
+          const messageCountNow = Array.isArray(event.messages) ? event.messages.length : 0;
           log({
-            event: "context.applied", sessionID: event.sessionID || null, requestIndex: idx,
+            event: "context.applied", sessionID, requestIndex: idx,
             systemChars: afterSystemChars, systemCharsAdded: Math.max(0, afterSystemChars - beforeSystemChars),
-            messageCount: Array.isArray(event.messages) ? event.messages.length : 0,
+            messageCount: messageCountNow,
+            rawSystemChars: beforeSystemChars, rawToolsChars: beforeToolsChars, rawMessagesChars: beforeMessagesChars,
+            rawContextChars: beforeSystemChars + beforeToolsChars + beforeMessagesChars,
+            finalSystemChars: afterSystemChars, finalToolsChars: afterToolsChars, finalMessagesChars: afterMessagesChars,
+            finalContextChars: afterSystemChars + afterToolsChars + afterMessagesChars,
             components: CONFIG.components.map((c) => c.id),
+            dedupSummary, memoryBlockChars: memoryBlock ? memoryBlock.length : 0, prefixMetrics,
+            pluginHookStats: { ...st.hookStats }, processingMs, memory: memNow,
           });
         } catch (err) {
           log({ event: "ief.error", where: "context", error: clip(redact(err), 300) });
@@ -224,4 +2066,14 @@ export default {
       });
     }
   },
+};
+
+// Named exports for component-level / adversarial self-tests (Node) and documentation.
+export {
+  VERSION, CONTEXT_CATEGORIES, LEGACY_COMPONENTS, NEW_COMPONENTS,
+  estimateTokens, canonicalStringify, sha256, isVerificationCommand, shellMayMutate,
+  categorizeContext, parseReadResultHeader, FileKnowledgeCache,
+  chooseReductionStrategy, reduceToolOutput, isErrorLine, isLocationLine, dedupeRepeatedLines,
+  dedupeContextMessages, splitSystemParts, optimizeSystemOrder, computePrefixMetrics,
+  StructuredTaskMemory, extractConstraints, writeEvidence, retrieveEvidence, longestCommonPrefixLen,
 };

@@ -105,10 +105,34 @@ def _validate_ief_params(component_id: str, params: dict[str, Any]) -> dict[str,
         _require(_is_int(merged["escalate_after_steps"]) and 0 <= merged["escalate_after_steps"] <= 1000,
                  "adaptive_effort.params.escalate_after_steps must be an integer in [0, 1000]")
         _require(isinstance(merged["on_failure"], bool), "adaptive_effort.params.on_failure must be a boolean")
+    elif component_id == "context_accounting":
+        _require(merged["tokenizer"] in ("auto", "heuristic_v1"), "context_accounting.params.tokenizer must be 'auto' or 'heuristic_v1'")
+    elif component_id == "revision_file_cache":
+        _require(_is_int(merged["min_chars"]) and 20 <= merged["min_chars"] <= 20000, "revision_file_cache.params.min_chars must be an integer in [20, 20000]")
+        _require(_is_int(merged["max_entries"]) and 8 <= merged["max_entries"] <= 10000, "revision_file_cache.params.max_entries must be an integer in [8, 10000]")
+        _require(_is_int(merged["max_cached_bytes"]) and 1024 <= merged["max_cached_bytes"] <= 268435456, "revision_file_cache.params.max_cached_bytes must be an integer in [1024, 268435456]")
+    elif component_id == "tool_output_reduction":
+        _require(_is_int(merged["max_chars"]) and 120 <= merged["max_chars"] <= 200000, "tool_output_reduction.params.max_chars must be an integer in [120, 200000]")
+        _require(_is_int(merged["max_lines"]) and 4 <= merged["max_lines"] <= 10000, "tool_output_reduction.params.max_lines must be an integer in [4, 10000]")
+        _require(_is_int(merged["head_lines"]) and 1 <= merged["head_lines"] <= merged["max_lines"], "tool_output_reduction.params.head_lines must be in [1, max_lines]")
+        _require(_is_int(merged["tail_lines"]) and 1 <= merged["tail_lines"] <= merged["max_lines"], "tool_output_reduction.params.tail_lines must be in [1, max_lines]")
+        _require(_is_int(merged["min_chars"]) and 20 <= merged["min_chars"] <= 20000, "tool_output_reduction.params.min_chars must be an integer in [20, 20000]")
+        for k in ("dedupe_repeated_lines", "evidence", "retrieval_tool"):
+            _require(isinstance(merged[k], bool), f"tool_output_reduction.params.{k} must be a boolean")
+        _require(_is_int(merged["evidence_max_bytes"]) and 1024 <= merged["evidence_max_bytes"] <= 100000000, "tool_output_reduction.params.evidence_max_bytes must be an integer in [1024, 100000000]")
+    elif component_id == "context_deduplication":
+        _require(_is_int(merged["min_chars"]) and 40 <= merged["min_chars"] <= 200000, "context_deduplication.params.min_chars must be an integer in [40, 200000]")
+        for k in ("preserve_verification", "preserve_failures"):
+            _require(isinstance(merged[k], bool), f"context_deduplication.params.{k} must be a boolean")
+    elif component_id == "prefix_cache_optimization":
+        _require(isinstance(merged["canonical_tools_order"], bool), "prefix_cache_optimization.params.canonical_tools_order must be a boolean")
+    elif component_id == "structured_task_memory":
+        _require(_is_int(merged["max_chars"]) and 400 <= merged["max_chars"] <= 50000, "structured_task_memory.params.max_chars must be an integer in [400, 50000]")
+        _require(isinstance(merged["include_model_interpretations"], bool), "structured_task_memory.params.include_model_interpretations must be a boolean")
     return merged
 
 
-def normalize_ief_components(raw: Any, harness: str) -> list[dict[str, Any]]:
+def normalize_ief_components(raw: Any, harness: str, feature_flags: Any = None) -> list[dict[str, Any]]:
     _require(isinstance(raw, list), "ief_components must be a list")
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -125,6 +149,20 @@ def normalize_ief_components(raw: Any, harness: str) -> list[dict[str, Any]]:
         _require(isinstance(params, dict), f"ief_components[{i}].params must be an object")
         seen.add(cid)
         out.append({"id": cid, "params": _validate_ief_params(cid, params)})
+    if feature_flags is not None:
+        _require(isinstance(feature_flags, dict), "ief_feature_flags must be an object mapping component ids to booleans")
+        for cid, enabled in feature_flags.items():
+            _require(isinstance(cid, str) and cid in IEF_COMPONENTS, f"ief_feature_flags: unknown IEF component {cid!r}; available: {sorted(IEF_COMPONENTS)}")
+            _require(isinstance(enabled, bool), f"ief_feature_flags.{cid} must be a boolean")
+        for cid in IEF_COMPONENTS:
+            if cid not in feature_flags:
+                continue
+            enabled = feature_flags[cid]
+            if enabled and cid not in seen:
+                seen.add(cid)
+                out.append({"id": cid, "params": _validate_ief_params(cid, {})})
+            elif not enabled and cid in seen:
+                raise ConfigError(f"IEF feature flag conflict: {cid!r} is listed in ief_components but disabled by ief_feature_flags")
     if harness == "opencode":
         _require(not out, "harness 'opencode' is the baseline and must not enable IEF components")
     return out
@@ -277,7 +315,7 @@ def all_suites() -> list[Suite]:
 EXP_ALLOWED = {
     "schema_version", "id", "version", "title", "description", "task_suite", "task_suite_version", "tasks",
     "repository_fixture_revision", "harness_revision", "harness", "provider", "model", "ief_components",
-    "tool_permissions", "limits", "repetitions", "seed", "evaluation", "retention",
+    "ief_feature_flags", "tool_permissions", "limits", "repetitions", "seed", "evaluation", "retention",
 }
 EXP_REQUIRED = {
     "schema_version", "id", "version", "title", "task_suite", "task_suite_version", "repository_fixture_revision",
@@ -383,7 +421,15 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
             "cache_read_usd_per_million": float(cost_raw.get("cache_read_usd_per_million", 0.0)),
             "cache_write_usd_per_million": float(cost_raw.get("cache_write_usd_per_million", 0.0)),
         }
-    ief = normalize_ief_components(doc["ief_components"], doc["harness"])
+    raw_flags = doc.get("ief_feature_flags")
+    flags_norm: dict[str, bool] = {}
+    if raw_flags is not None:
+        _require(isinstance(raw_flags, dict), "ief_feature_flags must be an object")
+        for cid, enabled in raw_flags.items():
+            _require(isinstance(cid, str) and cid in IEF_COMPONENTS, f"ief_feature_flags: unknown IEF component {cid!r}; available: {sorted(IEF_COMPONENTS)}")
+            _require(isinstance(enabled, bool), f"ief_feature_flags.{cid} must be a boolean")
+            flags_norm[cid] = enabled
+    ief = normalize_ief_components(doc["ief_components"], doc["harness"], feature_flags=flags_norm if raw_flags is not None else None)
 
     tp = doc["tool_permissions"]
     _check_keys(tp, {"trusted", "read_only", "require_approval", "grants", "allow_network_tools", "shell_timeout_ms", "auto_approve_prompts"},
@@ -488,6 +534,7 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
         "provider": provider_norm,
         "model": model_norm,
         "ief_components": ief,
+        "ief_feature_flags": flags_norm,
         "tool_permissions": tp_norm,
         "limits": limits_norm,
         "repetitions": reps,
@@ -660,6 +707,7 @@ def list_experiments() -> list[dict[str, Any]]:
             out.append({
                 "id": exp["id"], "version": exp["version"], "title": exp["title"], "mode": exp["_meta_mode"],
                 "harness": exp["harness"], "ief_components": [c["id"] for c in exp["ief_components"]],
+                "ief_feature_flags": exp.get("ief_feature_flags", {}),
                 "tasks": exp["tasks"] if exp["tasks"] is not None else [t["id"] for t in suite.doc["tasks"]],
                 "task_suite": f"{exp['task_suite']}@{exp['task_suite_version']}", "repetitions": exp["repetitions"],
                 "seed": exp["seed"], "path": str(f),

@@ -42,6 +42,13 @@ python runtime/athelia/lab/lab.py bench-list --profile smoke
 python runtime/athelia/lab/lab.py bench-validate --out bench-validation.json
 python runtime/athelia/lab/lab.py bench-run --profile smoke --offline-mock --runs-dir .lab-runs
 
+# Experimental IEF context intelligence components (ATH-ELIA-IEF-01; see ief/README.md)
+node runtime/athelia/lab/ief/ief_selftest.mjs
+python runtime/athelia/lab/lab.py run example-runtime-audit --offline-mock --runs-dir .lab-runs --run-id ief-baseline
+python runtime/athelia/lab/lab.py run example-ief-combined --offline-mock --runs-dir .lab-runs --run-id ief-combined
+python runtime/athelia/lab/lab.py ief-compare ief-baseline ief-combined --runs-dir .lab-runs --out-json ief-compare.json --out-md ief-compare.md
+python runtime/athelia/lab/lab.py ief-evidence ief-combined t000-pricing_audit-r1 ief-evidence/call_chatcmpl-scripted1_1.txt --runs-dir .lab-runs
+
 # Inference telemetry, pricing registry, unit economics analysis and subscription simulator (ATH-ELIA-ECON-01)
 python runtime/athelia/lab/lab.py econ-pricing-list
 python runtime/athelia/lab/lab.py econ-pricing-show synthetic-basic-standard
@@ -83,6 +90,13 @@ run and trial results.
 
 ### Experimental IEF components (implemented as real OpenCode 2.4.2 plugin hooks)
 
+IEF is disabled by default everywhere outside explicitly configured lab experiments; the
+`opencode` baseline and `athelia` runtime with `ief_components: []` remain available unchanged.
+See **`ief/README.md`** for full component semantics, feature flags, telemetry events, evidence
+labels and adversarial correctness coverage.
+
+Legacy LAB-01 components (behavior preserved):
+
 | Component | Hook | Effect | Params (defaults) |
 |---|---|---|---|
 | `tool_output_compaction` | `tool.execute.after` | Caps large tool outputs head/tail with an explicit omission marker before the next model request | `max_chars` (1200) |
@@ -90,11 +104,33 @@ run and trial results.
 | `adaptive_effort` | `session.context` | Chooses reasoning effort per request (initial low, escalated high after a tool failure or after N requests) via request options | `initial` (`low`), `escalated` (`high`), `escalate_after_steps` (1), `on_failure` (true) |
 | `failure_hint` | `tool.execute.after` + `session.context` | Injects a concise system reminder after a failed tool call naming the failed tool and error excerpt | none |
 
-Every transformation appends an event to the trial's `ief.jsonl` telemetry (ready, compaction
-bytes saved, dedup bytes elided, effort decisions, failure hints) which is stored in the trial
-result and summarized in `summary.json`. `adaptive_effort`/`failure_hint` are observable in the
-scripted mock request log (`reasoning_effort`); compaction/dedup reduce mock-reported prompt
-tokens. These are laboratory experimental components, not the full future IEF system.
+ATH-ELIA-IEF-01 context intelligence components (all independently toggleable via
+`ief_components` and/or `ief_feature_flags`):
+
+| Component | Hook(s) | Effect | Params (defaults) |
+|---|---|---|---|
+| `context_accounting` | `session.context` | Accounts context consumption across 11 categories with estimated tokens clearly separated from provider-confirmed usage | `tokenizer` (`auto`/`heuristic_v1`) |
+| `revision_file_cache` | `tool.execute.before/after` + `session.context` | Workspace-scoped canonical-path/revision/range file cache; verified cache references on repeated reads; explicit invalidation on writes/edits/external changes/uncertain shell state; never serves stale content silently | `min_chars` (120), `max_entries` (256), `max_cached_bytes` (4194304) |
+| `tool_output_reduction` | `tool.execute.after` + retrieval tool | Strategy-based reduction for terminal/test/search/listing/read/diff/repeated-log outputs preserving errors/commands/exit codes/locations, explicit markers, local full evidence artifacts and `ief_evidence_get` on-demand retrieval | `max_chars` (1600), `max_lines` (60), `head_lines` (12), `tail_lines` (12), `min_chars` (200), `dedupe_repeated_lines` (true), `evidence` (true), `evidence_max_bytes` (2000000), `retrieval_tool` (true) |
+| `context_deduplication` | `session.context` | Safe semantic dedup keyed by tool + canonical inputs + exact output; preserves verification, failures, meaningful repeated observations, user/policy text and tool-call protocol consistency | `min_chars` (200), `preserve_verification` (true), `preserve_failures` (true) |
+| `prefix_cache_optimization` | `session.context` | Stable-base/dynamic-tail separation, deterministic serialization and byte-identical prefix retention measurement; never claims provider cache hits without provider evidence | `canonical_tools_order` (false) |
+| `structured_task_memory` | `tool.execute.after` + `session.context` + `session.compaction` | Compact observed-first task state (objective, constraints, files, facts, changes, remaining work, verification, failures, evidence, decisions) with model interpretations isolated; survives context compaction | `max_chars` (1800), `include_model_interpretations` (true) |
+
+Experimental comparison: `lab.py ief-compare <baseline-run> <variant-run>...` reads wire context
+metrics from the scripted mock, IEF telemetry events and trial outcomes/artifacts to report raw vs
+reduced context sizes, estimated token difference (offline heuristic, separate from provider-
+confirmed mock usage), prefix stability, duplicate retrieval reduction, information preservation,
+CPU/memory overhead and tool-result/evidence availability, as JSON and Markdown. `lab.py
+ief-evidence` retrieves persisted local evidence. All offline measurements validate component
+mechanics and safety only; offline context reduction is not real inference savings or quality
+improvement evidence.
+
+Every transformation appends an event to the trial's `ief.jsonl` telemetry (stored in the trial
+result, summarized in `summary.json` and persisted as an artifact when IEF is enabled; full reduced
+tool evidence is saved under `artifacts/ief-evidence/`). `adaptive_effort`/`failure_hint` are
+observable in the scripted mock request log (`reasoning_effort`); compaction/dedup/cache/reduction
+reduce mock-reported prompt tokens. These are laboratory experimental components, not production
+IEF and not installed in the default desktop path.
 
 ## Experiment definitions (`athelia.lab.experiment.v1`)
 
@@ -431,9 +467,13 @@ performed during this assignment.
   but unverified against a real provider tonight by assignment.
 - **Mock evidence scope:** scripted-mock outcomes only validate laboratory mechanics. They are not
   evidence of real model intelligence, provider quality or real economics.
-- **IEF scope:** the four IEF components are experimental hook transformations for laboratory
-  evaluation; default Athelia runtime behaviour (prompts/context/tools/providers) is unchanged and
-  IEF stays outside the default path.
+- **IEF scope:** the IEF components (legacy LAB-01 plus ATH-ELIA-IEF-01 context accounting, file
+  cache, tool output reduction, context deduplication, prefix cache optimization and structured
+  task memory) are experimental hook transformations for laboratory evaluation only; default
+  Athelia runtime behaviour (prompts/context/tools/providers) is unchanged and IEF stays disabled
+  outside explicitly configured experiments. Estimated tokens are heuristic chars/4 estimates,
+  provider-confirmed usage is reported separately, and no provider cache hits or real inference
+  savings are claimed from offline scripted-mock measurements.
 - **Isolation:** each trial has a fresh workspace, engine config/DB/runtime dir and processes, but
   the runtime provides tool-level boundaries, not an OS sandbox; approved shell code in a trial
   retains host-user authority. Trials should still run on a controlled development machine/CI

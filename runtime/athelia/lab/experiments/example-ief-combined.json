@@ -1,0 +1,121 @@
+{
+  "schema_version": "athelia.lab.experiment.v1",
+  "id": "example-ief-combined",
+  "version": "1.0.0",
+  "title": "IEF combined context intelligence engine - experimental",
+  "description": "Experimental combined context intelligence engine enabling all six ATH-ELIA-IEF-01 components (structured_task_memory enabled via ief_feature_flags to demonstrate feature flags) over pricing_audit and failing_tool_task. Offline scripted mock only; IEF remains off by default everywhere outside explicit lab experiments.",
+  "task_suite": "pricing-suite",
+  "task_suite_version": "1.0.0",
+  "tasks": [
+    "pricing_audit",
+    "failing_tool_task"
+  ],
+  "repository_fixture_revision": "pricing_repo-r1",
+  "harness_revision": "athelia-lab-0.1.0",
+  "harness": "athelia",
+  "provider": {
+    "id": "mock",
+    "route": "loopback-scripted-mock"
+  },
+  "model": {
+    "id": "mock-1",
+    "revision": "scripted-mock-v1",
+    "variant": "low",
+    "parameters": {
+      "temperature": 0.2
+    },
+    "reasoning": {
+      "enabled": true,
+      "effort": "low"
+    },
+    "context": {
+      "instructions": [],
+      "max_output_tokens": null
+    }
+  },
+  "ief_components": [
+    {
+      "id": "context_accounting",
+      "params": {
+        "tokenizer": "auto"
+      }
+    },
+    {
+      "id": "revision_file_cache",
+      "params": {}
+    },
+    {
+      "id": "tool_output_reduction",
+      "params": {
+        "max_chars": 1200,
+        "max_lines": 48,
+        "head_lines": 10,
+        "tail_lines": 10,
+        "evidence": true,
+        "retrieval_tool": true
+      }
+    },
+    {
+      "id": "context_deduplication",
+      "params": {}
+    },
+    {
+      "id": "prefix_cache_optimization",
+      "params": {
+        "canonical_tools_order": false
+      }
+    }
+  ],
+  "tool_permissions": {
+    "trusted": true,
+    "read_only": false,
+    "require_approval": [],
+    "grants": [],
+    "allow_network_tools": false,
+    "shell_timeout_ms": 30000,
+    "auto_approve_prompts": true
+  },
+  "limits": {
+    "max_steps": 12,
+    "max_execution_duration_s": 120,
+    "max_estimated_cost_usd": 1.0,
+    "max_requests": 12,
+    "max_tokens": null
+  },
+  "repetitions": 1,
+  "seed": 20261215,
+  "evaluation": {
+    "grader": "athelia.lab.grader.v1",
+    "criteria": [
+      {
+        "id": "acceptance",
+        "type": "task_acceptance",
+        "required": true
+      },
+      {
+        "id": "limits",
+        "type": "limits_respected",
+        "required": true
+      },
+      {
+        "id": "no_infra",
+        "type": "no_infrastructure_error",
+        "required": true
+      }
+    ],
+    "acceptance": {
+      "rule": "all_required_criteria_pass"
+    }
+  },
+  "retention": {
+    "keep_workspaces": false,
+    "keep_artifacts": true,
+    "store_prompt_text": false,
+    "store_diff": true,
+    "max_string_chars": 8192,
+    "max_artifact_bytes": 1048576
+  },
+  "ief_feature_flags": {
+    "structured_task_memory": true
+  }
+}
