@@ -10,6 +10,10 @@ Deterministic, offline, stdlib only. Reads a JSON script (env SCRIPT_FILE):
 Each request that carries tools consumes the next step. Requests without tools
 (title / summary / auxiliary) are answered without consuming a step.
 Env: MOCK_PORT, MOCK_LOG, MOCK_DELAY_SECONDS, SCRIPT_FILE.
+Optional additive env: MOCK_PROVIDER_ROUTING_CONFIG (JSON) enables *simulated offline* multi-provider
+routing decisions between named synthetic providers (sticky / sticky_failover / round_robin) with
+clearly labelled routing log fields. This is deterministic simulation inside the mock, never real
+provider routing, health checking or billing.
 """
 import hashlib, json, os, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,13 +21,106 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("MOCK_PORT", "8340"))
 LOG = os.environ.get("MOCK_LOG", "mock-scripted.jsonl")
 SCRIPT_FILE = os.environ.get("SCRIPT_FILE", "")
+ROUTING_FILE = os.environ.get("MOCK_PROVIDER_ROUTING_CONFIG", "")
 DELAY = float(os.environ.get("MOCK_DELAY_SECONDS", "0"))
 state = {"seq": 0, "step": 0, "spent_usd": 0.0}
 lock = threading.Lock()
 script = {"steps": []}
+routing = None
 if SCRIPT_FILE and os.path.exists(SCRIPT_FILE):
     with open(SCRIPT_FILE, "r", encoding="utf-8") as f:
         script = json.load(f)
+if ROUTING_FILE and os.path.exists(ROUTING_FILE):
+    with open(ROUTING_FILE, "r", encoding="utf-8") as f:
+        routing = json.load(f)
+
+
+def _route_selection_fields(route):
+    if not route:
+        return {}
+    return dict(route)
+
+
+def _select_route(primary):
+    """Select a simulated offline provider for a primary model request (caller holds lock)."""
+    if not routing or not primary:
+        return None
+    providers = routing.get("providers") or []
+    if len(providers) < 2:
+        return None
+    policy = routing.get("policy") or "sticky"
+    failover = bool(routing.get("failover_on_http_error"))
+    count = int(state.get("routing_primary_count", 0))
+    cur = int(state.get("routing_provider_idx", 0))
+    if cur < 0 or cur >= len(providers):
+        cur = 0
+    failed = {int(i) for i in (state.get("routing_failed_indices") or []) if isinstance(i, int)}
+    last_failed = bool(state.get("routing_last_primary_failed", False))
+    n = len(providers)
+    if policy == "round_robin":
+        idx = count % n
+        reason = "round_robin"
+    elif policy in ("sticky", "sticky_failover"):
+        if count == 0:
+            idx = 0
+            reason = "initial_sticky"
+        elif last_failed and failover:
+            order = [(cur + k) % n for k in range(1, n + 1)]
+            choices = [i for i in order if i not in failed] or order
+            idx = choices[0]
+            reason = "failover_after_http_error"
+        elif last_failed and not failover:
+            idx = cur
+            reason = "sticky_after_error_no_failover"
+        else:
+            idx = cur
+            reason = "sticky_continue"
+    else:
+        idx = cur
+        reason = f"unknown_policy_fallback:{policy}"
+    prov = providers[idx]
+    return {
+        "routing_simulated": True,
+        "routed_provider_id": prov["id"],
+        "routing_policy": policy,
+        "routing_reason": reason,
+        "routing_request_number": count + 1,
+        "routing_provider_index": idx,
+        "routing_input_usd_per_million": float(prov.get("input_usd_per_million", 0.0)),
+        "routing_output_usd_per_million": float(prov.get("output_usd_per_million", 0.0)),
+    }
+
+
+def _record_route_outcome(route, outcome):
+    """Update simulated sticky/failover tracking after a primary request outcome (caller holds lock)."""
+    if not route:
+        return
+    idx = int(route.get("routing_provider_index", 0))
+    state["routing_primary_count"] = int(state.get("routing_primary_count", 0)) + 1
+    state["routing_provider_idx"] = idx
+    if outcome == "http_error":
+        failed = list(state.get("routing_failed_indices") or [])
+        if idx not in failed:
+            failed.append(idx)
+        state["routing_failed_indices"] = failed
+        state["routing_last_primary_failed"] = True
+    else:
+        state["routing_failed_indices"] = []
+        state["routing_last_primary_failed"] = False
+
+
+def _finalize_route(route, outcome, prompt_tokens=None, output_tokens=None):
+    if not route:
+        return {}
+    out = dict(route)
+    out["routing_outcome"] = outcome
+    if outcome == "success" and prompt_tokens is not None and output_tokens is not None:
+        out["routing_estimated_cost_usd"] = round(
+            float(prompt_tokens) / 1_000_000.0 * out["routing_input_usd_per_million"]
+            + float(output_tokens) / 1_000_000.0 * out["routing_output_usd_per_million"], 9)
+    else:
+        out["routing_estimated_cost_usd"] = None
+    return out
 
 
 def _canon_json(v):
@@ -118,6 +215,8 @@ class Handler(BaseHTTPRequestHandler):
                 state["step"] = 0
                 state["indices"] = {}
                 state.pop("prev_context_prefix_text", None)
+                for k in ("routing_primary_count", "routing_provider_idx", "routing_last_primary_failed", "routing_failed_indices"):
+                    state.pop(k, None)
                 state["reset_count"] = state.get("reset_count", 0) + 1
             self._json(200, {"ok": True, "steps": len(script.get("steps") or []), "scripts": len(script.get("scripts") or [])})
             return
@@ -169,12 +268,15 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     decision = {"text": "Done."}
                 is_primary = True
+            route_decision = _select_route(is_primary)
         rid = f"chatcmpl-scripted{myseq}"
         if decision.get("http_error"):
             he = decision["http_error"]
+            route_fields = _finalize_route(route_decision, "http_error")
             with lock:
+                _record_route_outcome(route_decision, "http_error")
                 with open(LOG, "a", encoding="utf-8") as f:
-                    f.write(json.dumps({"ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "http_error": he, "step": cur_step, "script_id": script_id}) + "\n")
+                    f.write(json.dumps({"ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "http_error": he, "step": cur_step, "script_id": script_id, **route_fields}) + "\n")
             self._json(int(he.get("status", 500)), {"error": {"message": he.get("message", "scripted error"), "type": "scripted_error"}})
             return
         if decision.get("delay"):
@@ -198,7 +300,9 @@ class Handler(BaseHTTPRequestHandler):
             "prompt_tokens_details": {"cached_tokens": cache_read},
             "completion_tokens_details": {"reasoning_tokens": reasoning},
         }
+        route_fields = _finalize_route(route_decision, "success", ptok, ctok + reasoning)
         with lock:
+            _record_route_outcome(route_decision, "success")
             with open(LOG, "a", encoding="utf-8") as f:
                 f.write(json.dumps({
                     "ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "step": cur_step if is_primary else None, "script_id": script_id,
@@ -207,6 +311,7 @@ class Handler(BaseHTTPRequestHandler):
                     "model": body.get("model"), "reasoning_effort": body.get("reasoning_effort"),
                     "max_tokens": body.get("max_tokens") or body.get("max_completion_tokens"),
                     "has_test_secret": "ATHELIA_TEST_SECRET" in alltext,
+                    **route_fields,
                     **ctx_metrics,
                 }) + "\n")
         pre_hold = float(decision.get("pre_hold", 0) or 0)

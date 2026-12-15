@@ -145,6 +145,13 @@ legacy LAB-01 experimental hooks. See `runtime/athelia/lab/ief/README.md` and th
 offline context reduction/prefix/overhead measurements are offline scripted-mock measurements, not
 real inference savings, provider cache hits or quality claims.
 
+`runtime/athelia/lab/run_overnight_campaign.py` runs the ATH-ELIA-EXPERIMENT-01 offline
+integration campaign (configurations A-F, benchmark smoke, bounded stress scenarios) and
+`runtime/athelia/lab/plan_genuine_experiment.py` computes budget-configurable plans for a future
+separately authorized genuine model experiment without executing inference. Real provider routing
+and ATH-ELIA-IEF-02 execution optimization remain unimplemented; the optional `provider_routing`
+field is a clearly labelled simulated-offline mock feature only.
+
 ## Verification (offline, loopback only)
 
 ```powershell

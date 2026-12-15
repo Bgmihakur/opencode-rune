@@ -40,7 +40,13 @@ forms can be combined:
   `experiments/example-ief-{accounting,file-cache,tool-reduction,dedup,prefix,task-memory,combined}.json`.
 
 The legacy LAB-01 components (`tool_output_compaction`, `observation_dedup`, `adaptive_effort`,
-`failure_hint`) remain available and behavior-compatible.
+`failure_hint`) remain available and behavior-compatible. When legacy `tool_output_compaction` is
+combined with the new `tool_output_reduction`, the evidence-backed reducer runs first and legacy
+compaction is skipped for outputs already transformed by the new reducer or revision cache, so
+explicit markers, evidence references and retrieval are never pre-empted (legacy-only behavior is
+unchanged). Optional `provider_routing` in `experiments/example-ief-routed-simulated.json` enables
+clearly labelled **simulated offline** routing decisions inside the scripted mock only; it is not
+real provider routing or billing.
 
 ## Components
 

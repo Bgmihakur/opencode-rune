@@ -56,6 +56,16 @@ python runtime/athelia/lab/lab.py econ-pricing-calculate synthetic-basic-standar
 python runtime/athelia/lab/lab.py econ-analyze <run-id-or-dir> --out-json analysis.json --out-jsonl analysis.jsonl --out-csv analysis-csv --out-md analysis.md
 python runtime/athelia/lab/lab.py econ-simulate --out-json simulation.json --out-md simulation.md
 
+# ATH-ELIA-EXPERIMENT-01 overnight integration campaign (offline only; configs A-F + bounded stress)
+python runtime/athelia/lab/run_overnight_campaign.py --out <evidence-dir> --stage all
+# Optional simulated offline multi-provider routing on a benchmark smoke run (JSON provider_routing object):
+python runtime/athelia/lab/lab.py bench-run --profile smoke --offline-mock \
+  --ief-component context_accounting --ief-component tool_output_reduction \
+  --provider-routing-file <provider-routing.json> --runs-dir .lab-runs
+
+# Genuine (live provider) experiment planning only - NEVER executes inference or spends money:
+python runtime/athelia/lab/plan_genuine_experiment.py --out-json plan.json --out-md plan.md
+
 # Automated tests (unit + real offline engine integration + benchmark validation + economics)
 python runtime/athelia/lab/run_tests.py
 python runtime/athelia/lab/run_tests.py --unit-only
@@ -124,6 +134,18 @@ CPU/memory overhead and tool-result/evidence availability, as JSON and Markdown.
 ief-evidence` retrieves persisted local evidence. All offline measurements validate component
 mechanics and safety only; offline context reduction is not real inference savings or quality
 improvement evidence.
+
+### Simulated offline multi-provider routing (optional, NOT real provider routing)
+
+Experiments may include an optional top-level `provider_routing` object only with `provider.id =
+"mock"`: `{mode: "simulated_offline", policy: "sticky"|"sticky_failover"|"round_robin",
+providers: [{id, input_usd_per_million, output_usd_per_million}, ...], failover_on_http_error:
+bool}`. The deterministic scripted mock records clearly labelled `routing_simulated` / provider /
+reason / outcome / synthetic cost-estimate fields per primary request; `ief-compare` reports them
+under `routing` and `bench-run --provider-routing-file` accepts the object. This validates routing
+plumbing and failover accounting only inside the offline mock. It is **not** real provider routing,
+provider qualification, availability or billing; real multi-provider routing (ATH-ELIA-INFERENCE-01)
+is not implemented in this repository. See `experiments/example-ief-routed-simulated.json`.
 
 Every transformation appends an event to the trial's `ief.jsonl` telemetry (stored in the trial
 result, summarized in `summary.json` and persisted as an artifact when IEF is enabled; full reduced

@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import LAB_ROOT, LAB_VERSION, RESULT_FORMAT
-from .config import ConfigError, load_suite, normalize_ief_components, resolve_experiment
+from .config import ConfigError, load_suite, normalize_experiment, normalize_ief_components, resolve_experiment
 from .runner import run_experiment
 from .storage import (
     StorageError,
@@ -555,11 +555,12 @@ def format_profiles_text() -> str:
 # ------------------------------------------------------------------------------------------------
 # Benchmark runner integrated with ATH-ELIA-LAB-01
 # ------------------------------------------------------------------------------------------------
-def _bench_experiment(task: dict[str, Any], *, harness: str, ief_components: list[Any], repetitions: int, seed: int) -> dict[str, Any]:
+def _bench_experiment(task: dict[str, Any], *, harness: str, ief_components: list[Any], repetitions: int, seed: int,
+                      provider_routing: dict[str, Any] | None = None) -> dict[str, Any]:
     tp = dict(task["tool_permissions"])
     max_steps = int(task.get("max_steps", 24))
     timeout_s = float(task["timeout_s"])
-    return {
+    doc = {
         "schema_version": "athelia.lab.experiment.v1",
         "id": f"bench-{task['id'].lower()}"[:80],
         "version": "1.0.0",
@@ -603,6 +604,9 @@ def _bench_experiment(task: dict[str, Any], *, harness: str, ief_components: lis
             "max_string_chars": 8192, "max_artifact_bytes": 1048576,
         },
     }
+    if provider_routing is not None:
+        doc["provider_routing"] = provider_routing
+    return doc
 
 
 def run_benchmark(
@@ -611,6 +615,7 @@ def run_benchmark(
     task_filter: list[str] | None = None,
     harness: str = "athelia",
     ief_components: list[Any] | None = None,
+    provider_routing: dict[str, Any] | None = None,
     repetitions: int = 1,
     seed: int = 20261215,
     runs_dir: Path | None = None,
@@ -637,6 +642,10 @@ def run_benchmark(
         raise BenchmarkError("harness must be 'athelia' or 'opencode'")
     ief_norm = normalize_ief_components(ief_components or [], harness)
     ief_ids = [c["id"] for c in ief_norm]
+    if provider_routing is not None and task_ids:
+        normalize_experiment(_bench_experiment(_task_by_id(manifest, task_ids[0]), harness=harness,
+                                                ief_components=list(ief_components or []), repetitions=repetitions,
+                                                seed=seed, provider_routing=provider_routing))
     rd = Path(runs_dir).expanduser().resolve() if runs_dir else default_runs_dir()
     rid = bench_run_id or f"bench-{profile}-{utc_stamp().lower()}-{secrets.token_hex(3)}"
     validate_run_id(rid)
@@ -652,7 +661,8 @@ def run_benchmark(
     for tid in task_ids:
         task = _task_by_id(manifest, tid)
         lab_run_id = f"{rid}--{tid}"
-        exp_doc = _bench_experiment(task, harness=harness, ief_components=list(ief_components or []), repetitions=repetitions, seed=seed)
+        exp_doc = _bench_experiment(task, harness=harness, ief_components=list(ief_components or []), repetitions=repetitions, seed=seed,
+                                    provider_routing=provider_routing)
         print(f"[bench:{profile}] {tid}", file=sys.stderr, flush=True)
         task_entry: dict[str, Any] = {
             "task_id": tid, "category": task["category"], "language": task["language"],
@@ -755,6 +765,7 @@ def run_benchmark(
         "config": {
             "harness": harness, "ief_components": ief_ids, "repetitions": repetitions, "seed": seed,
             "provider": "mock", "route": "loopback-scripted-mock", "offline_mock": True,
+            "provider_routing": provider_routing,
         },
         "started_at": started_at,
         "completed_at": now_iso(),

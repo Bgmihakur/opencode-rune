@@ -314,9 +314,59 @@ def all_suites() -> list[Suite]:
 # ------------------------------------------------------------------------------------------------
 EXP_ALLOWED = {
     "schema_version", "id", "version", "title", "description", "task_suite", "task_suite_version", "tasks",
-    "repository_fixture_revision", "harness_revision", "harness", "provider", "model", "ief_components",
-    "ief_feature_flags", "tool_permissions", "limits", "repetitions", "seed", "evaluation", "retention",
+    "repository_fixture_revision", "harness_revision", "harness", "provider", "provider_routing", "model",
+    "ief_components", "ief_feature_flags", "tool_permissions", "limits", "repetitions", "seed", "evaluation",
+    "retention",
 }
+
+ROUTING_POLICIES = ("sticky", "sticky_failover", "round_robin")
+ROUTING_MAX_PROVIDERS = 8
+
+
+def _normalize_provider_routing(raw: Any, provider_id: str) -> dict[str, Any] | None:
+    """Validate optional offline-only simulated multi-provider routing configuration.
+
+    This is a *simulation* inside the deterministic scripted mock: it records routing decisions and
+    optional failover between named synthetic providers. It is not real provider routing,
+    qualification, health checking or billing. Live providers are rejected here; real multi-provider
+    routing remains unimplemented/blocked pending separate authorization and provider work.
+    """
+    if raw is None:
+        return None
+    _require(provider_id == "mock", "provider_routing is only supported with provider.id 'mock' (offline simulated routing); real multi-provider routing is not implemented")
+    _require(isinstance(raw, dict), "provider_routing must be an object")
+    _check_keys(raw, {"mode", "policy", "providers", "failover_on_http_error"}, "provider_routing",
+                {"mode", "policy", "providers", "failover_on_http_error"})
+    _require(raw["mode"] == "simulated_offline", "provider_routing.mode must be 'simulated_offline'")
+    _require(raw["policy"] in ROUTING_POLICIES, f"provider_routing.policy must be one of {list(ROUTING_POLICIES)}")
+    _require(isinstance(raw["failover_on_http_error"], bool), "provider_routing.failover_on_http_error must be a boolean")
+    providers_raw = raw["providers"]
+    _require(isinstance(providers_raw, list) and 2 <= len(providers_raw) <= ROUTING_MAX_PROVIDERS,
+             f"provider_routing.providers must contain between 2 and {ROUTING_MAX_PROVIDERS} simulated providers")
+    providers = []
+    seen_ids: set[str] = set()
+    for i, p in enumerate(providers_raw):
+        _require(isinstance(p, dict), f"provider_routing.providers[{i}] must be an object")
+        _check_keys(p, {"id", "input_usd_per_million", "output_usd_per_million"}, f"provider_routing.providers[{i}]",
+                    {"id", "input_usd_per_million", "output_usd_per_million"})
+        pid = p["id"]
+        _require(isinstance(pid, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,40}", pid) is not None,
+                 f"provider_routing.providers[{i}].id must be 2-41 chars of [A-Za-z0-9._-]")
+        _require(pid not in seen_ids, f"provider_routing.providers: duplicate provider id {pid!r}")
+        seen_ids.add(pid)
+        for k in ("input_usd_per_million", "output_usd_per_million"):
+            _require(_is_num(p[k]) and float(p[k]) >= 0.0, f"provider_routing.providers[{i}].{k} must be a non-negative number")
+        providers.append({
+            "id": pid,
+            "input_usd_per_million": float(p["input_usd_per_million"]),
+            "output_usd_per_million": float(p["output_usd_per_million"]),
+        })
+    return {
+        "mode": "simulated_offline",
+        "policy": raw["policy"],
+        "providers": providers,
+        "failover_on_http_error": bool(raw["failover_on_http_error"]),
+    }
 EXP_REQUIRED = {
     "schema_version", "id", "version", "title", "task_suite", "task_suite_version", "repository_fixture_revision",
     "harness_revision", "harness", "provider", "model", "ief_components", "tool_permissions", "limits",
@@ -361,6 +411,7 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
         is_live = True
     else:
         raise ConfigError("provider.id must be 'mock' (offline scripted loopback mock) or 'openai-compatible' (live provider, requires separate authorization)")
+    provider_routing_norm = _normalize_provider_routing(doc.get("provider_routing"), provider_id)
     model = doc["model"]
     _check_keys(model, {"id", "revision", "variant", "parameters", "reasoning", "context", "cost"}, "model",
                 {"id", "revision", "variant", "parameters", "reasoning", "context"})
@@ -532,6 +583,7 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
         "harness_revision": doc["harness_revision"],
         "harness": doc["harness"],
         "provider": provider_norm,
+        "provider_routing": provider_routing_norm,
         "model": model_norm,
         "ief_components": ief,
         "ief_feature_flags": flags_norm,
@@ -708,6 +760,7 @@ def list_experiments() -> list[dict[str, Any]]:
                 "id": exp["id"], "version": exp["version"], "title": exp["title"], "mode": exp["_meta_mode"],
                 "harness": exp["harness"], "ief_components": [c["id"] for c in exp["ief_components"]],
                 "ief_feature_flags": exp.get("ief_feature_flags", {}),
+                "provider_routing": exp.get("provider_routing"),
                 "tasks": exp["tasks"] if exp["tasks"] is not None else [t["id"] for t in suite.doc["tasks"]],
                 "task_suite": f"{exp['task_suite']}@{exp['task_suite_version']}", "repetitions": exp["repetitions"],
                 "seed": exp["seed"], "path": str(f),

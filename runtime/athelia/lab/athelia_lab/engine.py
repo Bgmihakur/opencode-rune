@@ -177,6 +177,7 @@ class EngineTrial:
         self.mock_log = self.engine_dir / "mock.jsonl"
         self.ief_log = self.engine_dir / "ief.jsonl"
         self.ief_config = self.engine_dir / "ief-config.json"
+        self.provider_routing_file = self.engine_dir / "provider-routing.json"
         self.serve_log = self.engine_dir / "serve.out"
         self.mock_out = self.engine_dir / "mock.out"
         self.mock_err = self.engine_dir / "mock.err"
@@ -326,13 +327,19 @@ class EngineTrial:
                 env.pop(k, None)
         self.env = env
 
-        mock_env = sanitized_process_env({
+        mock_env_values = {
             "MOCK_PORT": str(self.mock_port),
             "MOCK_LOG": str(self.mock_log),
             "SCRIPT_FILE": str(self.script_file),
             "PYTHONUNBUFFERED": "1",
             "MOCK_DELAY_SECONDS": "0",
-        })
+        }
+        if exp.get("provider_routing"):
+            # Offline simulated multi-provider routing lives inside the scripted mock; clearly
+            # labelled simulated decisions, never real provider traffic or billing.
+            atomic_write_json(self.provider_routing_file, exp["provider_routing"])
+            mock_env_values["MOCK_PROVIDER_ROUTING_CONFIG"] = str(self.provider_routing_file)
+        mock_env = sanitized_process_env(mock_env_values)
         self.mock_out_f = open(self.mock_out, "w", encoding="utf-8")
         self.mock_err_f = open(self.mock_err, "w", encoding="utf-8")
         self.mock = subprocess.Popen([sys.executable, str(SCRIPTED_MOCK)], env=mock_env, stdout=self.mock_out_f, stderr=self.mock_err_f, creationflags=CREATE_FLAGS)
@@ -614,6 +621,7 @@ class EngineTrial:
         runtime_state = self.build_runtime_state()
         ief_events = read_jsonl(self.ief_log) if self.ief_log.exists() else []
         mock_requests = read_jsonl(self.mock_log) if self.mock_log.exists() else []
+        provider_routing = read_json(self.provider_routing_file) if self.provider_routing_file.exists() else None
         serve_log_tail = _read_text_tail(self.serve_log, 4000)
         mock_err_tail = _read_text_tail(self.mock_err, 2000)
         idle_msgs = []
@@ -637,6 +645,7 @@ class EngineTrial:
             "runtime_wait": runtime_wait,
             "ief_events": ief_events,
             "mock_requests": mock_requests,
+            "provider_routing": provider_routing,
             "serve_log_tail": serve_log_tail,
             "mock_err_tail": mock_err_tail,
             "session_done": session_done,

@@ -38,7 +38,7 @@ from .storage import (
     load_run,
     resolve_run_dir,
 )
-from .util import atomic_write_json, atomic_write_text, now_iso, sha256_file
+from .util import atomic_write_json, atomic_write_text, now_iso, read_json, sha256_file
 
 
 def _print_json(obj: Any) -> None:
@@ -302,10 +302,19 @@ def cmd_bench_validate(args: argparse.Namespace) -> int:
 
 def cmd_bench_run(args: argparse.Namespace) -> int:
     rd = Path(args.runs_dir).expanduser().resolve() if args.runs_dir else default_runs_dir()
+    provider_routing = None
+    if getattr(args, "provider_routing_file", None):
+        try:
+            provider_routing = read_json(Path(args.provider_routing_file))
+        except Exception as e:  # noqa: BLE001
+            raise ConfigError(f"could not read --provider-routing-file: {type(e).__name__}: {e}")
+        if not isinstance(provider_routing, dict):
+            raise ConfigError("--provider-routing-file must contain a JSON object")
     agg_path, doc = run_benchmark(
         args.profile, task_filter=args.task or None, harness=args.harness,
-        ief_components=args.ief_component or [], repetitions=args.repetitions,
-        seed=args.seed, runs_dir=rd, bench_run_id=args.bench_run_id, keep_workspaces=args.keep_workspaces,
+        ief_components=args.ief_component or [], provider_routing=provider_routing,
+        repetitions=args.repetitions, seed=args.seed, runs_dir=rd, bench_run_id=args.bench_run_id,
+        keep_workspaces=args.keep_workspaces,
     )
     if args.out:
         p = Path(args.out)
@@ -558,6 +567,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--offline-mock", action="store_true", help="explicitly confirm offline scripted-mock benchmark execution (only mode enabled)")
     sp.add_argument("--harness", choices=["athelia", "opencode"], default="athelia")
     sp.add_argument("--ief-component", action="append", help="experimental IEF component id (repeatable; requires harness=athelia)")
+    sp.add_argument("--provider-routing-file", help="JSON file containing an offline simulated provider_routing object (mock provider only)")
     sp.add_argument("--repetitions", type=int, default=1)
     sp.add_argument("--seed", type=int, default=20261215)
     sp.add_argument("--runs-dir")

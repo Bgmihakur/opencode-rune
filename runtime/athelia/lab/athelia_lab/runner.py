@@ -294,6 +294,9 @@ def sanitize_mock_requests(raw_reqs: list[dict[str, Any]]) -> list[dict[str, Any
             "request_chars", "context_chars", "system_chars", "tools_chars", "messages_chars", "static_prefix_chars", "message_count",
             "system_sha256", "tools_sha256", "static_prefix_sha256", "messages_sha256", "request_sha256",
             "message_hashes", "message_sizes", "context_prefix_lcp_chars", "previous_context_prefix_chars",
+            "routing_simulated", "routed_provider_id", "routing_policy", "routing_reason",
+            "routing_request_number", "routing_provider_index", "routing_outcome",
+            "routing_estimated_cost_usd", "routing_input_usd_per_million", "routing_output_usd_per_million",
         ] if k in r}
         if isinstance(r.get("usage"), dict):
             item["usage"] = r["usage"]
@@ -650,6 +653,13 @@ class LabRunner:
             lines = ief_p.read_text(encoding="utf-8", errors="replace").splitlines()
             clean = redactor.redact_lines(lines, max_bytes=max_bytes)
             put("ief.jsonl", "\n".join(clean) + ("\n" if clean else ""))
+        routing_p = engine_dir / "provider-routing.json"
+        if routing_p.is_file():
+            try:
+                rdoc = redactor.value(read_json(routing_p))
+                put("provider-routing.json", json.dumps(rdoc, indent=1, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
         if raw is not None:
             reqs = sanitize_mock_requests(raw.get("mock_requests") or [])
             clean_reqs = [redactor.value(r) for r in reqs]
@@ -708,6 +718,7 @@ class LabRunner:
             "mode": self.run_doc["mode"],
             "harness": exp["harness"],
             "ief_components": [c["id"] for c in exp["ief_components"]],
+            "provider_routing": exp.get("provider_routing"),
             "config_fingerprint": self.run_doc["config_fingerprint"],
             "repetition": entry["repetition"],
             "seed": entry["seed"],

@@ -1772,41 +1772,9 @@ export default {
             }
           }
 
-          // ---- Legacy observation_dedup + tool_output_compaction (preserve old behavior) -------
-          if (!failed && event.status === "completed" && result) {
-            if (!cacheInfo || !cacheInfo.markerApplied) {
-              if (has("observation_dedup")) {
-                const p = params("observation_dedup");
-                const minChars = Number.isFinite(Number(p.min_chars)) ? Number(p.min_chars) : 400;
-                const key = tool + ":" + sha256(currentText);
-                const seen = st.seenOutputs.get(key) || 0;
-                if (currentText.length >= minChars && seen >= 1) {
-                  const marker = `[ief: observation_dedup elided repeated ${tool} output; identical to an earlier result in this session; chars=${currentText.length}; sha256=${sha256(currentText).slice(0, 16)}]`;
-                  const saved = Math.max(0, currentText.length - marker.length);
-                  result = setContent(result, marker);
-                  currentText = marker;
-                  changed = true;
-                  log({ event: "observation.dedup", sessionID, tool, callID, originalChars: marker.length + saved, elidedChars: saved, outputSha256: sha256(marker).slice(0, 16), occurrences: seen + 1 });
-                } else if (currentText.length >= minChars) {
-                  st.seenOutputs.set(key, seen + 1);
-                }
-              }
-              if (has("tool_output_compaction")) {
-                const p = params("tool_output_compaction");
-                const maxChars = Number.isFinite(Number(p.max_chars)) ? Number(p.max_chars) : 1200;
-                const before = currentText.length;
-                const compacted = compactText(currentText, maxChars);
-                if (compacted.changed) {
-                  result = setContent(result, compacted.text);
-                  currentText = compacted.text;
-                  changed = true;
-                  log({ event: "tool_output.compacted", sessionID, tool, callID, originalChars: before, compactedChars: compacted.text.length, savedChars: before - compacted.text.length, maxChars, clock: Date.now() });
-                }
-              }
-            }
-          }
-
           // ---- Component 3: tool output reduction ---------------------------------------------
+          // Runs before legacy compaction so evidence-backed markers/retrieval are not pre-empted
+          // when legacy and new components are combined. Legacy-only behavior is unchanged below.
           let reductionInfo = null;
           if (has("tool_output_reduction") && rawText) {
             const p = params("tool_output_reduction");
@@ -1843,6 +1811,42 @@ export default {
                 preservedExitCode: red.preserved.exit_code, preservedLocations: red.preserved.locations,
                 evidenceAvailable: !!(evidence && evidence.ref),
               });
+            }
+          }
+
+          // ---- Legacy observation_dedup + tool_output_compaction (preserve old behavior) -------
+          // Skipped when the new evidence-backed reducer or the revision cache already transformed
+          // this output, so combined configs never lose the new explicit marker/evidence ref.
+          if (!reductionInfo && !failed && event.status === "completed" && result) {
+            if (!cacheInfo || !cacheInfo.markerApplied) {
+              if (has("observation_dedup")) {
+                const p = params("observation_dedup");
+                const minChars = Number.isFinite(Number(p.min_chars)) ? Number(p.min_chars) : 400;
+                const key = tool + ":" + sha256(currentText);
+                const seen = st.seenOutputs.get(key) || 0;
+                if (currentText.length >= minChars && seen >= 1) {
+                  const marker = `[ief: observation_dedup elided repeated ${tool} output; identical to an earlier result in this session; chars=${currentText.length}; sha256=${sha256(currentText).slice(0, 16)}]`;
+                  const saved = Math.max(0, currentText.length - marker.length);
+                  result = setContent(result, marker);
+                  currentText = marker;
+                  changed = true;
+                  log({ event: "observation.dedup", sessionID, tool, callID, originalChars: marker.length + saved, elidedChars: saved, outputSha256: sha256(marker).slice(0, 16), occurrences: seen + 1 });
+                } else if (currentText.length >= minChars) {
+                  st.seenOutputs.set(key, seen + 1);
+                }
+              }
+              if (has("tool_output_compaction")) {
+                const p = params("tool_output_compaction");
+                const maxChars = Number.isFinite(Number(p.max_chars)) ? Number(p.max_chars) : 1200;
+                const before = currentText.length;
+                const compacted = compactText(currentText, maxChars);
+                if (compacted.changed) {
+                  result = setContent(result, compacted.text);
+                  currentText = compacted.text;
+                  changed = true;
+                  log({ event: "tool_output.compacted", sessionID, tool, callID, originalChars: before, compactedChars: compacted.text.length, savedChars: before - compacted.text.length, maxChars, clock: Date.now() });
+                }
+              }
             }
           }
 

@@ -174,6 +174,37 @@ def _trial_mock_requests(trial: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _routing_summary(primary_requests: list[dict[str, Any]]) -> dict[str, Any]:
+    """Simulated offline provider-routing decisions recorded by the scripted mock (never real routing)."""
+    routed = [r for r in primary_requests if r.get("routing_simulated") is True and isinstance(r.get("routed_provider_id"), str)]
+    if not routed:
+        return {
+            "status": "unavailable",
+            "reason": "provider_routing_not_enabled_or_no_routed_requests",
+            "simulated": False,
+            "requests_routed": 0,
+        }
+    provider_counts = Counter(str(r["routed_provider_id"]) for r in routed)
+    reason_counts = Counter(str(r.get("routing_reason") or "unknown") for r in routed)
+    outcome_counts = Counter(str(r.get("routing_outcome") or "unknown") for r in routed)
+    costs = [float(r["routing_estimated_cost_usd"]) for r in routed if _is_num(r.get("routing_estimated_cost_usd"))]
+    policies = sorted({str(r.get("routing_policy")) for r in routed if r.get("routing_policy")})
+    return {
+        "status": "measured_simulated_offline_routing",
+        "simulated": True,
+        "requests_routed": len(routed),
+        "policies": policies,
+        "provider_request_counts": dict(sorted(provider_counts.items())),
+        "reason_counts": dict(sorted(reason_counts.items())),
+        "outcome_counts": dict(sorted(outcome_counts.items())),
+        "failover_events": sum(v for k, v in reason_counts.items() if k.startswith("failover_after_http_error")),
+        "http_error_responses": sum(v for k, v in outcome_counts.items() if k == "http_error"),
+        "requests_with_routing_cost_estimate": len(costs),
+        "simulated_routed_cost_usd_estimate_total": sum(costs) if costs else None,
+        "note": "Simulated routing decisions recorded by the deterministic offline scripted mock; not real provider routing, availability, qualification or billing. Estimated routed cost uses mock usage counters and synthetic per-provider rate assumptions.",
+    }
+
+
 def _prefix_wire_metrics(requests: list[dict[str, Any]]) -> dict[str, Any]:
     """Byte-identical prefix retention across successive primary requests (wire-level fields)."""
     stats = {
@@ -708,6 +739,7 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
         "observation_dedup_saved_chars": sum(int(e.get("elidedChars") or 0) for e in all_events if e.get("event") == "observation.dedup"),
         "tool_output_compaction_saved_chars": sum(int(e.get("savedChars") or 0) for e in all_events if e.get("event") == "tool_output.compacted"),
     }
+    routing = _routing_summary(primary_requests)
 
     return {
         "run_id": source["run_id"],
@@ -741,6 +773,7 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
         "tool_result_availability": tool_result_availability,
         "information_preservation": information_preservation,
         "overhead": overhead,
+        "routing": routing,
         "legacy_components": legacy,
         "telemetry_event_counts": dict(sorted(Counter(str(e.get("event") or "unknown") for e in all_events).items())),
         "total_ief_events": len(all_events),
@@ -819,6 +852,7 @@ def compare_runs(sources: list[dict[str, Any]]) -> dict[str, Any]:
             "task_memory": run["task_memory"],
             "tool_result_availability": run["tool_result_availability"],
             "overhead": run["overhead"],
+            "routing": run.get("routing") or _routing_summary([]),
             "information_preservation": run["information_preservation"],
             "legacy_components": run["legacy_components"],
             "telemetry_event_counts": run["telemetry_event_counts"],
@@ -840,6 +874,7 @@ def compare_runs(sources: list[dict[str, Any]]) -> dict[str, Any]:
             "Byte-identical prefix retention is measured on actual wire request hashes/chars and on plugin canonical serialization; no provider cache hits are reported without provider evidence.",
             "Per-request dedup applications repeat each request; unique duplicate calls and max chars elided in a single request are reported instead of summing repeated applications.",
             "Component overhead is plugin hook processing time plus shared engine-process memory samples; baseline has no IEF plugin installed, so plugin overhead is not applicable rather than zero.",
+            "Optional simulated provider routing decisions are logged by the scripted mock and labelled simulated_offline; they are not real provider selection, availability or billing evidence.",
         ],
     }
     return {
@@ -858,6 +893,7 @@ def compare_runs(sources: list[dict[str, Any]]) -> dict[str, Any]:
             "duplicate_retrieval_reduction": "file cache hits/marker elisions, context dedup unique duplicate calls/max elided chars per request, repeated read operations",
             "information_preservation": "trial acceptance/verification outcomes, explicit error/exit/location preservation in reductions, dedup skips for verification/failures, evidence backing and observed-vs-inferred task memory separation",
             "overhead": "plugin hook processingMs (Date/process.hrtime around hook work) and process.memoryUsage() samples of the shared engine process; not an isolated per-component profile",
+            "provider_routing": "optional simulated_offline routing decisions recorded inside the deterministic scripted mock (sticky/sticky_failover/round_robin between named synthetic providers); never real provider routing or billing",
         },
         "limitations": [
             "Offline scripted mock only; no genuine model inference, provider tokenization, provider cache hits or real expenditure.",
@@ -986,6 +1022,9 @@ def render_markdown(analysis: dict[str, Any]) -> str:
         lines.append(f"- Tool-result availability/evidence: truncation markers={av['truncation_markers_events']} evidence refs={av['evidence_refs']} present in artifacts={av['evidence_refs_present_in_artifacts']} artifacts={av['evidence_artifact_files_count']} files/{av['evidence_artifact_bytes']} B retrieval tool available={av['retrieval_tool_available']} calls={av['retrieval_tool_calls']}")
         ov = r["overhead"]
         lines.append(f"- Overhead: status={ov['status']} hook total={_fmt(ov.get('hook_processing_ms_total'), 3)} ms mean={_fmt(ov.get('hook_processing_ms_mean'), 3)} ms max={_fmt(ov.get('hook_processing_ms_max'), 3)} ms; process RSS last={_fmt(ov.get('plugin_process_rss_bytes_last'), 0)} B max={_fmt(ov.get('plugin_process_rss_bytes_max'), 0)} B; IEF telemetry artifacts={ov.get('ief_telemetry_artifact_bytes')} B; mean trial duration={_fmt(ov.get('mean_trial_duration_ms'), 1)} ms")
+        rt = r.get("routing") or {}
+        if rt.get("status") == "measured_simulated_offline_routing":
+            lines.append(f"- Simulated provider routing (offline mock, NOT real routing/billing): requests={rt['requests_routed']} providers={rt['provider_request_counts']} reasons={rt['reason_counts']} outcomes={rt['outcome_counts']} failovers={rt['failover_events']} synthetic routed cost est=${_fmt(rt.get('simulated_routed_cost_usd_estimate_total'), 6)}")
         lines.append("")
     lines += [
         "## Notes and limitations",
