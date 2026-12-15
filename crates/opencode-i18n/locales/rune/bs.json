@@ -397,5 +397,22 @@
   "rune.athelia.execution.tool": "{{tool}} {{target}}",
   "rune.athelia.execution.waiting": "Waiting for approval",
   "rune.athelia.execution.command_failed": "Command failed: {{target}}",
-  "rune.athelia.execution.operations": "{{count}} operations"
+  "rune.athelia.execution.operations": "{{count}} operations",
+  "rune.athelia.execution.open_evidence": "Open {{target}}",
+  "rune.athelia.execution.hide": "Hide detailed activity",
+  "rune.athelia.execution.hide_help": "Keep only the essential execution status visible.",
+  "rune.athelia.execution.show": "Show live activity",
+  "rune.athelia.execution.show_help": "Show detailed live engineering operations.",
+  "rune.athelia.execution.follow": "Follow",
+  "rune.athelia.execution.following": "Following",
+  "rune.athelia.execution.follow_help": "Open files as they are read or changed, without taking focus from the conversation.",
+  "rune.athelia.execution.pin": "Pin active file",
+  "rune.athelia.execution.pin_help": "Keep the current file open while Athelia continues working.",
+  "rune.athelia.execution.unpin_help": "Allow follow mode to show the active file again.",
+  "rune.athelia.execution.conversation": "Conversation",
+  "rune.athelia.execution.conversation_help": "Return focus to the conversation without closing the file.",
+  "rune.athelia.execution.history": "Operation history",
+  "rune.athelia.execution.history_open": "Show all operations from this turn.",
+  "rune.athelia.execution.history_close": "Hide operation history.",
+  "rune.athelia.execution.operations_title": "Operations"
 }

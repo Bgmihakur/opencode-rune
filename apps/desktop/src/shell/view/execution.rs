@@ -4,20 +4,31 @@
 //! - the Athelia state glyph reflects Idle / Processing / Executing / Waiting / Completed / Failed;
 //! - the activity strip lists the latest turn's actual tool operations, their observed status,
 //!   and durations only when both start and end timestamps exist in the transcript;
+//! - operation history expands the same real operations, and hobbyist-follow only opens files
+//!   that an actual read/edit touched, through the existing side-pane file infrastructure;
 //! - no progress percentages, fabricated steps, reasoning text, or artificial delays are used.
 //!
-//! The strip sits under the session header and reserves a fixed top inset in the timeline while
-//! its region rebuilds independently (1 Hz only while an operation is live).
+//! The strip sits under the session header and reserves a variable top inset in the timeline
+//! (compact when Live activity is off) while its region rebuilds independently (1 Hz only while
+//! an operation is live).
 
 use opencode_i18n::t;
 use opencode_kit::model::{Message, Part, ToolStatus, Transcript};
 use rune::{AnimRate, LoopSpec};
+use serde_json::json;
 
 use super::*;
 
-/// Height reserved below the 48 pt header while the execution strip is present.
+/// Height reserved below the 48 pt header while detailed Live activity is present.
 pub(super) const INSET: f32 = 104.0;
+/// Height reserved when Live activity is off: essential status only.
+pub(super) const COMPACT_INSET: f32 = 62.0;
 const CARD_H: f32 = 74.0;
+const COMPACT_CARD_H: f32 = 40.0;
+const HISTORY_MAX_H: f32 = 210.0;
+
+const GLOBAL: &str = "opencode.global.dat";
+const VISIBILITY_KEY: &str = "athelia.execution.visibility";
 
 const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(18.0).tracking(-0.05);
 const OP_FONT: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).tracking(-0.01);
@@ -26,6 +37,7 @@ const META: TextStyle = TextStyle::new(11.0, 440.0)
     .lh(16.0)
     .tracking(0.02)
     .features("\"tnum\"");
+const HISTORY_TITLE: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0).tracking(-0.02);
 
 /// Athelia's restrained intelligence mark: a fine ring, radial ticks, and a warm center point.
 static ATHELIA_RING: Icon = Icon {
@@ -64,6 +76,107 @@ static ATHELIA_BANG: Icon = Icon {
     view: 32.0,
     body: r##"<path d="M16 11.4L16 16.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="20.4" r="1.25" fill="currentColor"/>"##,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Visibility {
+    pub live: bool,
+    pub follow: bool,
+    /// The active file is held while set; auto-follow will not replace the side tab.
+    pub pinned: bool,
+    /// The operation-history card below the strip is expanded.
+    pub history: bool,
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Self::load()
+    }
+}
+
+impl Visibility {
+    fn load() -> Self {
+        let value = crate::storage::json(GLOBAL, VISIBILITY_KEY);
+        let live = value
+            .as_ref()
+            .and_then(|v| v["live"].as_bool())
+            .unwrap_or(true);
+        let follow = value
+            .as_ref()
+            .and_then(|v| v["follow"].as_bool())
+            .unwrap_or(false);
+        Self {
+            live,
+            follow,
+            pinned: false,
+            history: false,
+        }
+    }
+
+    fn persist(self, s: &App) {
+        if s.persists() {
+            crate::storage::set_json(
+                GLOBAL,
+                VISIBILITY_KEY,
+                &json!({ "live": self.live, "follow": self.follow }),
+            );
+        }
+    }
+}
+
+/// Per-window guard: the operation last auto-followed into the side pane.
+#[derive(Default)]
+pub(crate) struct FollowState {
+    pub last: Option<String>,
+}
+
+fn mutate_visibility(s: &mut App, f: impl FnOnce(&mut Visibility)) {
+    let mut value = *s.execution_visibility;
+    f(&mut value);
+    *s.execution_visibility = value;
+    value.persist(s);
+}
+
+fn toggle_live(s: &mut App, tx: &mut Tx) {
+    mutate_visibility(s, |v| {
+        v.live = !v.live;
+        if !v.live {
+            v.history = false;
+        }
+    });
+    tx.instant();
+}
+
+fn toggle_follow(s: &mut App, tx: &mut Tx) {
+    mutate_visibility(s, |v| {
+        v.follow = !v.follow;
+        v.pinned = false;
+    });
+    s.execution_follow.last = None;
+    tx.instant();
+}
+
+fn toggle_pin(s: &mut App, tx: &mut Tx) {
+    mutate_visibility(s, |v| v.pinned = !v.pinned);
+    tx.instant();
+}
+
+fn toggle_history(s: &mut App, tx: &mut Tx) {
+    mutate_visibility(s, |v| v.history = !v.history);
+    tx.instant();
+}
+
+fn return_to_conversation(s: &mut App, tx: &mut Tx) {
+    s.focus_composer(tx);
+}
+
+/// Height the timeline must reserve for the strip: detailed or compact essential status.
+pub(super) fn inset(s: &App) -> f32 {
+    if s.execution_visibility.live {
+        INSET
+    } else {
+        COMPACT_INSET
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -141,11 +254,19 @@ pub(super) fn glyph(state: ExecState, size: f32, reduced_motion: bool, p: &Pal) 
     mark
 }
 
+#[derive(Clone, Debug)]
+struct FollowTarget {
+    op: String,
+    path: String,
+    lines: Option<(u32, u32)>,
+}
+
 struct RawOp {
     label: String,
     status: ToolStatus,
     start: Option<i64>,
     step_completed: Option<i64>,
+    follow: Option<FollowTarget>,
 }
 
 struct Op {
@@ -153,6 +274,7 @@ struct Op {
     status: ToolStatus,
     start: Option<i64>,
     end: Option<i64>,
+    follow: Option<FollowTarget>,
 }
 
 struct TurnView {
@@ -224,14 +346,41 @@ fn tool_operation(tool: &opencode_kit::model::ToolPart) -> String {
     }
 }
 
+fn follow_target(tool: &opencode_kit::model::ToolPart, directory: &str) -> Option<FollowTarget> {
+    let name = tool.name.as_str();
+    if !matches!(name, "read" | "write" | "edit" | "multiedit") {
+        return None;
+    }
+    let summary = tool.payload.summary();
+    let raw = summary.input.raw_file_or_path()?;
+    let path = crate::tool_open::relative(raw, directory)?;
+    let lines = if name == "read" {
+        let start = summary.input.offset()?.max(1) as u32;
+        let limit = summary.input.limit().unwrap_or(1).max(1) as u32;
+        Some((start, start.saturating_add(limit - 1)))
+    } else {
+        None
+    };
+    Some(FollowTarget {
+        op: tool.id.to_string(),
+        path,
+        lines,
+    })
+}
+
+fn open_follow(s: &mut App, session: &str, target: &FollowTarget, tx: &mut Tx) {
+    // Existing files-panel infrastructure: it preserves an already-open buffer/unsaved edits,
+    // keeps the conversation's focus (steal_focus=false) and does not scroll the conversation.
+    s.open_workspace_file_for_session(session, &target.path, false, target.lines, false, tx);
+}
+
 fn turn_transcript<'a>(s: &'a App, session: &str) -> Option<&'a Transcript> {
     // Tracked read: the execution strip region subscribes to transcript updates so tool status
     // transitions (Pending -> Running -> Completed/Error) repaint immediately.
     s.transcripts.get(session)
 }
 
-/// Whether the latest turn of `session` contains real tool operations (so the strip has something
-/// truthful to show and the timeline must reserve its inset).
+/// Whether the latest turn of `session` contains something the strip should show.
 pub(super) fn reserves(s: &App, session: &str) -> bool {
     let Some(t) = turn_transcript(s, session) else {
         return false;
@@ -265,6 +414,11 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
         Message::User { id, .. } => opencode_kit::model::user_created(id),
         _ => None,
     };
+    let directory = s
+        .session_untracked(session)
+        .map(|i| i.directory.as_str())
+        .unwrap_or("")
+        .to_owned();
     let mut raw: Vec<RawOp> = Vec::new();
     let mut turn_start: Option<i64> = user_start;
     let mut turn_end: Option<i64> = None;
@@ -293,6 +447,7 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
                 status: tool.status.clone(),
                 start: op_start,
                 step_completed: completed,
+                follow: follow_target(tool, &directory),
             });
         }
     }
@@ -315,8 +470,6 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
     if raw.is_empty() && !state.active() {
         return None;
     }
-    // Pair each operation's actual start timestamp with the next observed timestamp (next
-    // operation's start or its assistant step's completion). Missing bounds stay unshown.
     let mut ops: Vec<Op> = Vec::with_capacity(raw.len());
     for i in 0..raw.len() {
         let next_start = raw.get(i + 1).and_then(|o| o.start);
@@ -330,6 +483,7 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
             status: raw[i].status.clone(),
             start: raw[i].start,
             end,
+            follow: raw[i].follow.clone(),
         });
     }
     let title = match state {
@@ -404,7 +558,7 @@ fn op_mark(p: &Pal, op: &Op, active: bool) -> El {
     }
 }
 
-fn op_chip(p: &Pal, op: &Op, index: usize, highlight: bool) -> El {
+fn op_chip(p: &Pal, session: &str, op: &Op, index: usize, highlight: bool) -> El {
     let ink = if highlight {
         p.text
     } else if op.status == ToolStatus::Error {
@@ -418,27 +572,272 @@ fn op_chip(p: &Pal, op: &Op, index: usize, highlight: bool) -> El {
         .map(|(s, e)| e - s)
         .filter(|ms| *ms >= 50)
         .map(format_duration);
-    row()
+    let mut chip = row()
         .key(format!("exec-op-{index}"))
         .gap(5.0)
         .center_y()
         .shrink()
-        .min_w(0.0)
-        .child(op_mark(p, op, highlight))
+        .min_w(0.0);
+    if let Some(target) = &op.follow {
+        let sid = session.to_owned();
+        let target = target.clone();
+        chip = chip
+            .role("button")
+            .label(op.label.clone())
+            .help(t!(
+                "rune.athelia.execution.open_evidence",
+                target = target.path.clone()
+            ))
+            .focusable(true)
+            .h(20.0)
+            .px(3.0)
+            .radius(4.0)
+            .focus_inset(p)
+            .hover(p.hover)
+            .press(p.pressed)
+            .on_press(move |s: &mut App, tx: &mut Tx| open_follow(s, &sid, &target, tx));
+    }
+    chip = chip.child(op_mark(p, op, highlight)).child(
+        text(op.label.clone())
+            .font(if highlight { OP_ACTIVE } else { OP_FONT })
+            .color(ink)
+            .truncate(),
+    );
+    chip.children(duration.map(|d| text(d).font(META).color(p.faint).shrink()))
+}
+
+fn control_button(
+    p: &Pal,
+    key: &str,
+    glyph: &'static Icon,
+    label: String,
+    help: String,
+    active: bool,
+) -> El {
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .help(help)
+        .focusable(true)
+        .h(24.0)
+        .px(5.0)
+        .center_y()
+        .radius(6.0)
+        .hover_motion(INSTANT, INSTANT)
+        .focus_inset(p)
+        .child(icon(glyph, 14.0).color(if active { p.accent } else { p.icon_muted }));
+    if active {
+        button = button.fill(p.layer2);
+    } else {
+        button = button.hover(p.hover).press(p.pressed);
+    }
+    button
+}
+
+fn follow_button(p: &Pal, following: bool) -> El {
+    let label = if following {
+        t!("rune.athelia.execution.following").to_owned()
+    } else {
+        t!("rune.athelia.execution.follow").to_owned()
+    };
+    let mut button = row()
+        .key("exec-follow")
+        .role("button")
+        .label(label.clone())
+        .help(t!("rune.athelia.execution.follow_help"))
+        .focusable(true)
+        .h(24.0)
+        .px(6.0)
+        .gap(4.0)
+        .center_y()
+        .radius(6.0)
+        .hover_motion(INSTANT, INSTANT)
+        .focus_inset(p)
+        .child(el().size(5.0, 5.0).radius(2.5).fill(if following {
+            p.accent
+        } else {
+            p.icon_faint
+        }))
         .child(
-            text(op.label.clone())
-                .font(if highlight { OP_ACTIVE } else { OP_FONT })
-                .color(ink)
-                .truncate(),
+            text(label)
+                .font(META)
+                .color(if following { p.accent } else { p.muted }),
         )
-        .children(duration.map(|d| text(d).font(META).color(p.faint).shrink()))
+        .on_press(|s: &mut App, tx: &mut Tx| toggle_follow(s, tx));
+    if following {
+        button = button.fill(p.layer2);
+    } else {
+        button = button.hover(p.hover).press(p.pressed);
+    }
+    button
+}
+
+fn controls(s: &App, p: &Pal) -> El {
+    let following = s.execution_visibility.follow;
+    let pinned = s.execution_visibility.pinned;
+    let history = s.execution_visibility.history;
+    let mut c = row().key("exec-controls").gap(3.0).center_y().shrink();
+    c = c.child(
+        control_button(
+            p,
+            "exec-live",
+            &ic::OUTLINE_EYE,
+            t!("rune.athelia.execution.hide").to_owned(),
+            t!("rune.athelia.execution.hide_help").to_owned(),
+            true,
+        )
+        .on_press(|s: &mut App, tx: &mut Tx| toggle_live(s, tx)),
+    );
+    c = c.child(follow_button(p, following));
+    if following {
+        c = c.child(
+            control_button(
+                p,
+                "exec-pin",
+                &ic::LOCK,
+                t!("rune.athelia.execution.pin").to_owned(),
+                if pinned {
+                    t!("rune.athelia.execution.unpin_help").to_owned()
+                } else {
+                    t!("rune.athelia.execution.pin_help").to_owned()
+                },
+                pinned,
+            )
+            .on_press(|s: &mut App, tx: &mut Tx| toggle_pin(s, tx)),
+        );
+        c = c.child(
+            control_button(
+                p,
+                "exec-return",
+                &ic::ARROW_LEFT,
+                t!("rune.athelia.execution.conversation").to_owned(),
+                t!("rune.athelia.execution.conversation_help").to_owned(),
+                false,
+            )
+            .on_press(|s: &mut App, tx: &mut Tx| return_to_conversation(s, tx)),
+        );
+    }
+    c.child(
+        control_button(
+            p,
+            "exec-history",
+            &ic::OUTLINE_DOTS,
+            t!("rune.athelia.execution.history").to_owned(),
+            if history {
+                t!("rune.athelia.execution.history_close").to_owned()
+            } else {
+                t!("rune.athelia.execution.history_open").to_owned()
+            },
+            history,
+        )
+        .on_press(|s: &mut App, tx: &mut Tx| toggle_history(s, tx)),
+    )
+}
+
+fn history_card(s: &App, p: &Pal, session: &str, view: &TurnView) -> El {
+    let mut rows = col().key("exec-history-rows").w_full().gap(1.0);
+    for (index, op) in view.ops.iter().enumerate() {
+        let duration = op
+            .start
+            .zip(op.end)
+            .map(|(s, e)| e - s)
+            .filter(|ms| *ms >= 50)
+            .map(format_duration);
+        let mut row_el = row()
+            .key(format!("exec-history-{index}"))
+            .w_full()
+            .h(28.0)
+            .px(4.0)
+            .gap(8.0)
+            .center_y()
+            .radius(5.0);
+        if let Some(target) = &op.follow {
+            let sid = session.to_owned();
+            let target = target.clone();
+            row_el = row_el
+                .role("button")
+                .label(op.label.clone())
+                .help(t!(
+                    "rune.athelia.execution.open_evidence",
+                    target = target.path.clone()
+                ))
+                .focusable(true)
+                .hover(p.hover)
+                .press(p.pressed)
+                .focus_inset(p)
+                .on_press(move |s: &mut App, tx: &mut Tx| open_follow(s, &sid, &target, tx));
+        }
+        row_el = row_el
+            .child(op_mark(p, op, false))
+            .child(
+                text(op.label.clone())
+                    .font(OP_FONT)
+                    .color(p.text)
+                    .truncate()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0),
+            )
+            .children(duration.map(|d| text(d).font(META).color(p.faint).shrink()));
+        rows = rows.child(row_el);
+    }
+    let list = session_view::scroller::scroller("execution-history-scroll").build::<App>(
+        p,
+        col().w_full().max_h(HISTORY_MAX_H).shrink().min_h(0.0),
+        rows,
+    );
+    col()
+        .key("execution-history")
+        .w_full()
+        .max_w(720.0)
+        .padding(12.0)
+        .gap(6.0)
+        .radius(12.0)
+        .fill(p.layer1)
+        .border(1.0, p.border_muted)
+        .box_shadow(Pal::ring_out(p.ring))
+        .child(
+            row()
+                .key("exec-history-head")
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(t!("rune.athelia.execution.operations_title"))
+                        .font(HISTORY_TITLE)
+                        .color(p.text)
+                        .grow(1.0),
+                )
+                .child(
+                    control_button(
+                        p,
+                        "exec-history-close",
+                        &ic::CLOSE,
+                        t!("rune.athelia.execution.history_close").to_owned(),
+                        t!("rune.athelia.execution.history_close").to_owned(),
+                        false,
+                    )
+                    .on_press(|s: &mut App, tx: &mut Tx| toggle_history(s, tx)),
+                ),
+        )
+        .child(list)
+}
+
+fn latest_follow(view: &TurnView) -> Option<FollowTarget> {
+    view.ops.iter().rev().find_map(|op| match op.status {
+        ToolStatus::Running | ToolStatus::Completed => op.follow.clone(),
+        _ => None,
+    })
 }
 
 /// The pinned live execution strip, mounted under the session header when the latest turn has
 /// real tool activity. Its `region_with` rebuilds independently from the timeline; active turns
 /// subscribe to the 1 Hz clock for elapsed time only.
 pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
-    let root = col()
+    let live = s.execution_visibility.live;
+    let inset = inset(s);
+    let mut root = col()
         .key(format!("execution-panel-{session}"))
         .pin(
             Some(0.0),
@@ -448,7 +847,7 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
         )
         .paint_order(2)
         .w_full()
-        .h(INSET)
+        .min_h(inset)
         .fill(p.bg_base)
         .items_center()
         .pt(8.0);
@@ -465,89 +864,152 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
             count = view.ops.len()
         ))
     };
-    let shown_ops: Vec<(usize, &Op)> = view
-        .ops
-        .iter()
-        .enumerate()
-        .skip(view.ops.len().saturating_sub(3))
-        .collect();
-    let earlier = view.ops.len().saturating_sub(shown_ops.len());
-    let last_idx = view.ops.len().saturating_sub(1);
-    let active_status = view.state.active();
-    let mut chips = row()
-        .key("exec-ops")
-        .gap(7.0)
-        .center_y()
-        .w_full()
-        .min_w(0.0)
-        .clip_x();
-    if earlier > 0 {
-        chips = chips.child(
-            text(t!("rune.athelia.execution.earlier", count = earlier))
-                .font(META)
-                .color(p.faint)
-                .shrink(),
-        );
-    }
-    for (pos, &(idx, op)) in shown_ops.iter().enumerate() {
-        if earlier > 0 || pos > 0 {
-            chips = chips.child(icon(&ic::CHEVRON_RIGHT, 11.0).color(p.icon_faint).shrink());
+    let strip = if live {
+        let shown_ops: Vec<(usize, &Op)> = view
+            .ops
+            .iter()
+            .enumerate()
+            .skip(view.ops.len().saturating_sub(3))
+            .collect();
+        let earlier = view.ops.len().saturating_sub(shown_ops.len());
+        let last_idx = view.ops.len().saturating_sub(1);
+        let active_status = view.state.active();
+        let mut chips = row()
+            .key("exec-ops")
+            .gap(7.0)
+            .center_y()
+            .w_full()
+            .min_w(0.0)
+            .clip_x();
+        if earlier > 0 {
+            chips = chips.child(
+                text(t!("rune.athelia.execution.earlier", count = earlier))
+                    .font(META)
+                    .color(p.faint)
+                    .shrink(),
+            );
         }
-        let highlight = idx == last_idx
-            && (active_status
-                || matches!(
-                    op.status,
-                    ToolStatus::Running | ToolStatus::Pending | ToolStatus::Error
-                ));
-        chips = chips.child(op_chip(p, op, idx, highlight));
-    }
-    let accessible = view
-        .ops
-        .iter()
-        .map(|o| o.label.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let card = row()
-        .key("execution-card")
-        .role("status")
-        .label(format!("{} — {}", view.title, accessible))
-        .w_full()
-        .max_w(720.0)
-        .h(CARD_H)
-        .px(14.0)
-        .py(10.0)
-        .gap(12.0)
-        .center_y()
-        .radius(12.0)
-        .fill(p.layer1)
-        .border(1.0, p.border_muted)
-        .box_shadow(Pal::ring_out(p.ring))
-        .child(glyph(view.state, 30.0, reduced, p))
-        .child(
-            col()
-                .key("exec-copy")
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(5.0)
-                .child(
-                    row()
-                        .key("exec-head")
-                        .w_full()
-                        .center_y()
-                        .gap(8.0)
-                        .child(
-                            text(view.title.clone())
-                                .font(TITLE)
-                                .color(p.text)
-                                .truncate()
-                                .grow(1.0)
-                                .shrink()
-                                .min_w(0.0),
-                        )
-                        .children(meta.map(|e| text(e).font(META).color(p.faint).shrink())),
+        for (pos, &(idx, op)) in shown_ops.iter().enumerate() {
+            if earlier > 0 || pos > 0 {
+                chips = chips.child(icon(&ic::CHEVRON_RIGHT, 11.0).color(p.icon_faint).shrink());
+            }
+            let highlight = idx == last_idx
+                && (active_status
+                    || matches!(
+                        op.status,
+                        ToolStatus::Running | ToolStatus::Pending | ToolStatus::Error
+                    ));
+            chips = chips.child(op_chip(p, session, op, idx, highlight));
+        }
+        let accessible = view
+            .ops
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        row()
+            .key("execution-card")
+            .role("status")
+            .label(format!("{} - {}", view.title, accessible))
+            .w_full()
+            .max_w(720.0)
+            .h(CARD_H)
+            .px(14.0)
+            .py(10.0)
+            .gap(12.0)
+            .center_y()
+            .radius(12.0)
+            .fill(p.layer1)
+            .border(1.0, p.border_muted)
+            .box_shadow(Pal::ring_out(p.ring))
+            .child(glyph(view.state, 30.0, reduced, p))
+            .child(
+                col()
+                    .key("exec-copy")
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(5.0)
+                    .child(
+                        row()
+                            .key("exec-head")
+                            .w_full()
+                            .center_y()
+                            .gap(5.0)
+                            .child(
+                                text(view.title.clone())
+                                    .font(TITLE)
+                                    .color(p.text)
+                                    .truncate()
+                                    .grow(1.0)
+                                    .shrink()
+                                    .min_w(0.0),
+                            )
+                            .children(meta.map(|e| text(e).font(META).color(p.faint).shrink()))
+                            .child(controls(s, p)),
+                    )
+                    .child(chips),
+            )
+    } else {
+        row()
+            .key("execution-card-compact")
+            .role("status")
+            .label(view.title.clone())
+            .w_full()
+            .max_w(720.0)
+            .h(COMPACT_CARD_H)
+            .px(14.0)
+            .py(6.0)
+            .gap(10.0)
+            .center_y()
+            .radius(10.0)
+            .fill(p.layer1)
+            .border(1.0, p.border_muted)
+            .box_shadow(Pal::ring_out(p.ring))
+            .child(glyph(view.state, 22.0, reduced, p))
+            .child(
+                text(view.title.clone())
+                    .font(TITLE)
+                    .color(p.text)
+                    .truncate()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0),
+            )
+            .children(meta.map(|e| text(e).font(META).color(p.faint).shrink()))
+            .child(
+                control_button(
+                    p,
+                    "exec-live-show",
+                    &ic::OUTLINE_EYE_SLASH,
+                    t!("rune.athelia.execution.show").to_owned(),
+                    t!("rune.athelia.execution.show_help").to_owned(),
+                    false,
                 )
-                .child(chips),
-        );
-    root.child(card)
+                .on_press(|s: &mut App, tx: &mut Tx| toggle_live(s, tx)),
+            )
+    };
+    root = root.child(strip);
+    if live && s.execution_visibility.history {
+        root = root.child(history_card(s, p, session, &view).mt(6.0));
+    }
+    let follow = latest_follow(&view);
+    let follow_session = session.to_owned();
+    root = root.on_layout_tx(move |s: &mut App, _rect, tx: &mut Tx| {
+        if !s.execution_visibility.follow || s.execution_visibility.pinned {
+            return;
+        }
+        let Some(target) = follow.as_ref() else {
+            return;
+        };
+        if s.active_session_id() != Some(follow_session.as_str()) {
+            return;
+        }
+        if s.execution_follow.last.as_deref() == Some(target.op.as_str()) {
+            return;
+        }
+        s.execution_follow.last = Some(target.op.clone());
+        open_follow(s, &follow_session, target, tx);
+    });
+    root
 }

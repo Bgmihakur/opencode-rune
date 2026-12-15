@@ -168,6 +168,11 @@ pub struct App {
     pub gestures: ShellGestures,
     /// Timeline presentation, animations, disclosures, hover state, plan drawer, find, and nav.
     pub timeline_fx: TimelineFx,
+    /// Observable Intelligence visibility preferences (`live` detail, `follow` changes) and
+    /// per-window ephemeral toggles (pin, expanded history), persisted in the global state store.
+    pub(crate) execution_visibility: rune::Tracked<crate::view::execution::Visibility>,
+    /// The last operation auto-followed into the side pane (guards against reopening every frame).
+    pub(crate) execution_follow: crate::view::execution::FollowState,
     /// Theme, motion, text rendering, background, locale, project icons, and window frame state.
     pub appearance_state: AppearanceState,
     /// Composer auxiliary inputs: history, attachments, quotes, comments, pickers, mentions, slash,

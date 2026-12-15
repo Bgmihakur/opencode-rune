@@ -19,7 +19,7 @@ use crate::pickers::Kind;
 mod athelia_home;
 mod chrome;
 mod composer;
-mod execution;
+pub(crate) mod execution;
 mod draft;
 pub(crate) mod draft_location;
 mod header;
