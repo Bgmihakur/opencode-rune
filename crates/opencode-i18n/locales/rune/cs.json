@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Proces serveru byl neočekávaně ukončen",
   "rune.sidecar.startTimedOut": "Vypršel časový limit při čekání na spuštění služby na pozadí",
   "rune.sidecar.competing": "O místní službu na pozadí možná soupeří jiná instance OpenCode.",
-  "rune.sidecar.retrying": "Opakování spuštění místní služby na pozadí (pokus č. {{attempt}}). Možná ji nahrazuje jiná instance OpenCode."
+  "rune.sidecar.retrying": "Opakování spuštění místní služby na pozadí (pokus č. {{attempt}}). Možná ji nahrazuje jiná instance OpenCode.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

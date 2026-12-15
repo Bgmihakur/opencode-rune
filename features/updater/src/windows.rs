@@ -57,7 +57,7 @@ pub const DLL: &str = win_install::DLL;
 /// `CertGetNameStringW` reads it (`CERT_NAME_SIMPLE_DISPLAY_TYPE`: the CN), the identity Azure
 /// Artifact Signing gives OpenCode's and Hex's Windows builds too. The release workflow's
 /// `verify-windows` job reads it from here.
-pub const EXPECTED_PUBLISHER: &str = "Anomaly Innovations, Inc https://anoma.ly/";
+pub const EXPECTED_PUBLISHER: &str = "RAI";
 
 pub use authenticode::ACCEPTED_PUBLISHERS;
 

@@ -674,5 +674,12 @@
   "rune.settings.server.stopped.title": "{{server}} is stopped",
   "rune.settings.server.stopped.description": "Start {{server}} to view and change its settings.",
   "rune.settings.server.starting.title": "Connecting to {{server}}…",
-  "rune.settings.server.starting.description": "{{server}} is starting. Its settings will appear here once it is ready."
+  "rune.settings.server.starting.description": "{{server}} is starting. Its settings will appear here once it is ready.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

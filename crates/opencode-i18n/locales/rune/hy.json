@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Սերվերի գործընթացն անսպասելիորեն դադարեցվեց",
   "rune.sidecar.startTimedOut": "Ֆոնային ծառայության գործարկման սպասման ժամանակը սպառվեց",
   "rune.sidecar.competing": "OpenCode-ի մեկ այլ օրինակ կարող է մրցակցել տեղական ֆոնային ծառայության համար։",
-  "rune.sidecar.retrying": "Տեղական ֆոնային ծառայության կրկնակի գործարկում (փորձ #{{attempt}})։ OpenCode-ի մեկ այլ օրինակ կարող է փոխարինել դրան։"
+  "rune.sidecar.retrying": "Տեղական ֆոնային ծառայության կրկնակի գործարկում (փորձ #{{attempt}})։ OpenCode-ի մեկ այլ օրինակ կարող է փոխարինել դրան։",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

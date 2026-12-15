@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Ambætaratilgongdin steðgaði óvæntað",
   "rune.sidecar.startTimedOut": "Tíðin rann út, meðan bíðað varð eftir, at bakgrundstænastan skuldi byrja",
   "rune.sidecar.competing": "Eitt annað eintak av OpenCode kappast møguliga um lokalu bakgrundstænastuna.",
-  "rune.sidecar.retrying": "Roynir aftur at byrja lokalu bakgrundstænastuna (roynd #{{attempt}}). Eitt annað eintak av OpenCode skiftir hana møguliga út."
+  "rune.sidecar.retrying": "Roynir aftur at byrja lokalu bakgrundstænastuna (roynd #{{attempt}}). Eitt annað eintak av OpenCode skiftir hana møguliga út.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

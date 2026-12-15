@@ -341,8 +341,9 @@ fn folder_of(id: &str) -> String {
     if id == win_install::STABLE_ID {
         return "athelia.stable".to_owned();
     }
-    match id.strip_prefix("anomaly.opencode-rune.") {
-        Some(own @ ("stable" | "beta")) => format!("athelia.{own}"),
+    match id.strip_prefix("RAI.Athelia.").or_else(|| id.strip_prefix("anomaly.opencode-rune.")) {
+        Some(own) if own.eq_ignore_ascii_case("beta") => "athelia.beta".to_owned(),
+        Some(own) if own.eq_ignore_ascii_case("stable") => "athelia.stable".to_owned(),
         Some(own) => own.strip_prefix("pr.").map_or_else(|| "athelia".to_owned(), |n| format!("athelia.pr-{n}")),
         None => "athelia".to_owned(),
     }

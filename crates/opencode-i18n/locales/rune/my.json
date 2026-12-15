@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "ဆာဗာ လုပ်ငန်းစဉ်သည် မမျှော်လင့်ဘဲ ရပ်တန့်သွားပါသည်",
   "rune.sidecar.startTimedOut": "နောက်ခံဝန်ဆောင်မှု စတင်ရန် စောင့်ဆိုင်းချိန် ကုန်ဆုံးသွားပါသည်",
   "rune.sidecar.competing": "အခြား OpenCode လုပ်ငန်းစဉ်တစ်ခုက စက်တွင်းနောက်ခံဝန်ဆောင်မှုကို အပြိုင်အသုံးပြုနေခြင်း ဖြစ်နိုင်ပါသည်။",
-  "rune.sidecar.retrying": "စက်တွင်းနောက်ခံဝန်ဆောင်မှု စတင်ခြင်းကို ထပ်မံကြိုးစားနေပါသည် (အကြိမ် #{{attempt}})။ အခြား OpenCode လုပ်ငန်းစဉ်တစ်ခုက ၎င်းကို အစားထိုးနေခြင်း ဖြစ်နိုင်ပါသည်။"
+  "rune.sidecar.retrying": "စက်တွင်းနောက်ခံဝန်ဆောင်မှု စတင်ခြင်းကို ထပ်မံကြိုးစားနေပါသည် (အကြိမ် #{{attempt}})။ အခြား OpenCode လုပ်ငန်းစဉ်တစ်ခုက ၎င်းကို အစားထိုးနေခြင်း ဖြစ်နိုင်ပါသည်။",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

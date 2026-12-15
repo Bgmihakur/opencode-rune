@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Сървърният процес беше прекратен неочаквано",
   "rune.sidecar.startTimedOut": "Времето за изчакване за стартиране на фоновата услуга изтече",
   "rune.sidecar.competing": "Друга инстанция на OpenCode може да се конкурира за локалната фонова услуга.",
-  "rune.sidecar.retrying": "Повторен опит за стартиране на локалната фонова услуга (опит №{{attempt}}). Друга инстанция на OpenCode може да я заменя."
+  "rune.sidecar.retrying": "Повторен опит за стартиране на локалната фонова услуга (опит №{{attempt}}). Друга инстанция на OpenCode може да я заменя.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

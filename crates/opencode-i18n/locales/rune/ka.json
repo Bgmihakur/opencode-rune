@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "სერვერის პროცესი მოულოდნელად შეწყდა",
   "rune.sidecar.startTimedOut": "ფონური სერვისის გაშვების მოლოდინის დრო ამოიწურა",
   "rune.sidecar.competing": "შესაძლოა, OpenCode-ის სხვა ეგზემპლარი ლოკალური ფონური სერვისის დაკავებას ცდილობდეს.",
-  "rune.sidecar.retrying": "ლოკალური ფონური სერვისის ხელახლა გაშვება (მცდელობა #{{attempt}}). შესაძლოა, OpenCode-ის სხვა ეგზემპლარი მას ანაცვლებდეს."
+  "rune.sidecar.retrying": "ლოკალური ფონური სერვისის ხელახლა გაშვება (მცდელობა #{{attempt}}). შესაძლოა, OpenCode-ის სხვა ეგზემპლარი მას ანაცვლებდეს.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

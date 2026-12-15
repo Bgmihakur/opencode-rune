@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Servera process negaidīti pārtrauca darbību",
   "rune.sidecar.startTimedOut": "Iestājās noildze, gaidot fona pakalpojuma palaišanu",
   "rune.sidecar.competing": "Cita OpenCode instance, iespējams, konkurē par vietējo fona pakalpojumu.",
-  "rune.sidecar.retrying": "Atkārtoti mēģina palaist vietējo fona pakalpojumu ({{attempt}}. mēģinājums). Cita OpenCode instance, iespējams, to aizstāj."
+  "rune.sidecar.retrying": "Atkārtoti mēģina palaist vietējo fona pakalpojumu ({{attempt}}. mēģinājums). Cita OpenCode instance, iespējams, to aizstāj.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

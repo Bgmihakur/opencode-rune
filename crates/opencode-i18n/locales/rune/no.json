@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Serverprosessen ble avsluttet uventet",
   "rune.sidecar.startTimedOut": "Tidsavbrudd under venting på at bakgrunnstjenesten skulle starte",
   "rune.sidecar.competing": "En annen OpenCode-instans konkurrerer kanskje om den lokale bakgrunnstjenesten.",
-  "rune.sidecar.retrying": "Prøver å starte den lokale bakgrunnstjenesten på nytt (forsøk nr. {{attempt}}). En annen OpenCode-instans erstatter den kanskje."
+  "rune.sidecar.retrying": "Prøver å starte den lokale bakgrunnstjenesten på nytt (forsøk nr. {{attempt}}). En annen OpenCode-instans erstatter den kanskje.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

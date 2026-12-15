@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "සේවාදායක ක්‍රියාවලිය අනපේක්ෂිත ලෙස අවසන් විය",
   "rune.sidecar.startTimedOut": "පසුබිම් සේවාව ආරම්භ වන තෙක් රැඳී සිටීමේ කාලය ඉකුත් විය",
   "rune.sidecar.competing": "වෙනත් OpenCode අවස්ථාවක් දේශීය පසුබිම් සේවාව සඳහා තරඟ කරමින් සිටිනවා විය හැකිය.",
-  "rune.sidecar.retrying": "දේශීය පසුබිම් සේවාව ආරම්භ කිරීමට නැවත උත්සාහ කරමින් සිටී (උත්සාහය #{{attempt}}). වෙනත් OpenCode අවස්ථාවක් එය ප්‍රතිස්ථාපනය කරමින් සිටිනවා විය හැකිය."
+  "rune.sidecar.retrying": "දේශීය පසුබිම් සේවාව ආරම්භ කිරීමට නැවත උත්සාහ කරමින් සිටී (උත්සාහය #{{attempt}}). වෙනත් OpenCode අවස්ථාවක් එය ප්‍රතිස්ථාපනය කරමින් සිටිනවා විය හැකිය.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

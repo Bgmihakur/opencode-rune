@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "انتهت عملية الخادم بشكل غير متوقع",
   "rune.sidecar.startTimedOut": "انتهت مهلة انتظار بدء تشغيل خدمة الخلفية",
   "rune.sidecar.competing": "قد تتنافس نسخة أخرى من OpenCode على خدمة الخلفية المحلية.",
-  "rune.sidecar.retrying": "جارٍ إعادة محاولة بدء تشغيل خدمة الخلفية المحلية (المحاولة رقم {{attempt}}). قد تحل نسخة أخرى من OpenCode محلها."
+  "rune.sidecar.retrying": "جارٍ إعادة محاولة بدء تشغيل خدمة الخلفية المحلية (المحاولة رقم {{attempt}}). قد تحل نسخة أخرى من OpenCode محلها.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

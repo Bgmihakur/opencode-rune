@@ -446,6 +446,10 @@ pub trait TimelineHost: Sized + 'static {
         false
     }
     fn switch_model(&mut self, _tx: &mut Tx) {}
+    /// Hard budget refusal card actions: review the turn's changes, open usage, end the session.
+    fn open_review(&mut self, _tx: &mut Tx) {}
+    fn open_usage(&mut self, _tx: &mut Tx) {}
+    fn end_session(&mut self, _tx: &mut Tx) {}
     /// Returns focus to the composer after a keyboard-triggered Jump to latest (`virtualizer.tsx:1171`).
     fn focus_composer(&mut self, _tx: &mut Tx) {}
     fn model_name(&self, model: &ModelRef) -> String {

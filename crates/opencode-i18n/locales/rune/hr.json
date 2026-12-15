@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Proces poslužitelja neočekivano je prekinut",
   "rune.sidecar.startTimedOut": "Isteklo je vrijeme čekanja na pokretanje pozadinske usluge",
   "rune.sidecar.competing": "Druga instanca aplikacije OpenCode možda se natječe za lokalnu pozadinsku uslugu.",
-  "rune.sidecar.retrying": "Ponovni pokušaj pokretanja lokalne pozadinske usluge (pokušaj br. {{attempt}}). Druga instanca aplikacije OpenCode možda je zamjenjuje."
+  "rune.sidecar.retrying": "Ponovni pokušaj pokretanja lokalne pozadinske usluge (pokušaj br. {{attempt}}). Druga instanca aplikacije OpenCode možda je zamjenjuje.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

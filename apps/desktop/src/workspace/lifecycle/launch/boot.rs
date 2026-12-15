@@ -221,8 +221,8 @@ pub fn apply_app_icon() { rune::set_app_icon_resource(1); }
 pub fn apply_app_icon() {
     #[cfg(target_os = "linux")]
     rune::set_app_id(match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some("stable") => "ai.opencode.desktop",
-        _ => "opencode-rune",
+        Some("stable") => "RAI.Athelia",
+        _ => "athelia",
     });
     #[cfg(all(target_os = "macos", not(bundle_assets)))]
     {

@@ -1,19 +1,19 @@
 //! The identity a build installs under: what people see, and the ids Windows keys it by.
 
 /// The app's executable in the install root.
-pub const EXE: &str = "opencode-desktop.exe";
+pub const EXE: &str = "athelia.exe";
 /// The app's packaged library beside [`EXE`] (`apps/desktop-thin` + `apps/desktop-library`).
-pub const DLL: &str = "opencode-desktop.dll";
+pub const DLL: &str = "athelia.dll";
 /// Who Apps & features and the exe's version resource (CompanyName) say made the app: `RAI`, the
 /// company behind Athelia. A display name only; the signature the updater trusts is the
 /// certificate's (`updater::windows::EXPECTED_PUBLISHER` in the app).
 pub const PUBLISHER: &str = "RAI";
 pub const HOMEPAGE: &str = "https://github.com/Bgmihakur/opencode-rune";
-/// The production scheme and app ID from `packages/desktop/electron-builder.config.ts`.
-pub const OPENCODE_SCHEME: &str = "opencode";
-pub const STABLE_ID: &str = "ai.opencode.desktop";
-/// The id prefix for Rune builds other than production.
-pub(crate) const FAMILY: &str = "anomaly.opencode-rune";
+/// Athelia's production scheme and app ID (ATH-ELIA-BRAND-01 §2 identity).
+pub const OPENCODE_SCHEME: &str = "athelia";
+pub const STABLE_ID: &str = "RAI.Athelia";
+/// The id prefix for Athelia builds other than production.
+pub(crate) const FAMILY: &str = "RAI.Athelia";
 
 /// The release channel `channel` names when it is an app of its own beside dev's: `stable` or
 /// `beta`, as OpenCode Desktop ships Dev, Beta and its production app side by side, each under
@@ -42,8 +42,8 @@ pub fn default_name(channel: Option<&str>) -> &'static str {
 fn default_id(channel: Option<&str>) -> &'static str {
     match channel {
         Some("stable") => STABLE_ID,
-        Some("beta") => "anomaly.opencode-rune.beta",
-        None | Some("" | "local") => "anomaly.opencode-rune.dev",
+        Some("beta") => "RAI.Athelia.Beta",
+        None | Some("" | "local") => "RAI.Athelia.Dev",
         _ => FAMILY,
     }
 }
@@ -51,9 +51,9 @@ fn default_id(channel: Option<&str>) -> &'static str {
 fn default_scheme(channel: Option<&str>) -> &'static str {
     match channel {
         Some("stable") => OPENCODE_SCHEME,
-        Some("beta") => "opencode-rune-beta",
-        None | Some("" | "local") => "opencode-rune-dev",
-        _ => "opencode-rune",
+        Some("beta") => "athelia-beta",
+        None | Some("" | "local") => "athelia-dev",
+        _ => "athelia",
     }
 }
 

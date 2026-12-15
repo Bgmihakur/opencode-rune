@@ -361,8 +361,13 @@ fn go_access_line(meta: &GoAccessMeta) -> String {
     }
 }
 
+const REVIEW_HREF: &str = "athelia-review";
+const USAGE_HREF: &str = "athelia-usage";
+const END_SESSION_HREF: &str = "athelia-end-session";
+
 enum InlineAction {
     SwitchModel(String),
+    Host { label: String, href: &'static str },
     External { label: String, url: String },
 }
 
@@ -377,9 +382,12 @@ fn status_line<S: TimelineHost>(p: &Pal, words: String, actions: Vec<InlineActio
         for action in actions {
             let (label, href, role) = match action {
                 InlineAction::SwitchModel(label) => (label, SWITCH_MODEL_HREF.to_owned(), "button"),
+                InlineAction::Host { label, href } => (label, href.to_owned(), "button"),
                 InlineAction::External { label, url } => (label, url, "link"),
             };
-            full.push_str(" · ");
+            if !full.is_empty() {
+                full.push_str(" · ");
+            }
             let at = full.len();
             full.push_str(&label);
             let end = full.len();
@@ -392,20 +400,31 @@ fn status_line<S: TimelineHost>(p: &Pal, words: String, actions: Vec<InlineActio
         }
         // A plain `<button>` or `<a>` (`timeline-next/row.tsx:1536,1720`, `base.css:84`): the arrow.
         t.cursor(rune::Cursor::Default).on_link(|s: &mut S, href: &str, tx: &mut Tx| {
-            if href == SWITCH_MODEL_HREF {
-                // A button: a middle click on it does nothing.
-                if tx.button() == rune::PointerButton::Middle {
-                    return;
-                }
-                tx.instant();
-                s.switch_model(tx);
-            } else {
-                tx.instant();
-                s.open_external(href, tx);
+            // A button: a middle click on it does nothing.
+            let button = matches!(href, SWITCH_MODEL_HREF | REVIEW_HREF | USAGE_HREF | END_SESSION_HREF);
+            if button && tx.button() == rune::PointerButton::Middle {
+                return;
+            }
+            tx.instant();
+            match href {
+                SWITCH_MODEL_HREF => s.switch_model(tx),
+                REVIEW_HREF => s.open_review(tx),
+                USAGE_HREF => s.open_usage(tx),
+                END_SESSION_HREF => s.end_session(tx),
+                _ => s.open_external(href, tx),
             }
         })
     };
     row().key("limit").w_full().role("status").label(words).child(readable(p, line))
+}
+
+/// A definitive hard-budget refusal from the Athelia/IEF gateway: HTTP 402 (or a quota/budget
+/// error) whose body carries our `budget_exhausted` marker. This is terminal: the gateway never
+/// retries after a definitive refusal, and the task shows the "Usage limit reached" card.
+fn hard_budget_refusal(a: &Assistant) -> Option<&StepError> {
+    let f = a.failure()?;
+    let body = f.body.as_deref().unwrap_or("");
+    (body.contains("budget_exhausted") && (f.status == Some(402) || f.kind == "provider.quota" || f.kind == "provider.budget-limit")).then_some(f)
 }
 
 /// The turn's error row: a limit or Go access notice, or the warning mark and the error.
@@ -463,6 +482,27 @@ pub fn error<S: TimelineHost>(s: &S, p: &Pal, a: &Assistant) -> El {
             url,
         });
         return status_line::<S>(p, words, action.into_iter().collect());
+    }
+    if let Some(f) = hard_budget_refusal(a) {
+        let title = opencode_i18n::t!("rune.budget.title");
+        let body_text = opencode_i18n::t!("rune.budget.body");
+        let detail = unwrap_error(&f.message);
+        let actions = vec![
+            InlineAction::Host { label: opencode_i18n::t!("rune.budget.reviewChanges").to_owned(), href: REVIEW_HREF },
+            InlineAction::Host { label: opencode_i18n::t!("rune.budget.viewUsage").to_owned(), href: USAGE_HREF },
+            InlineAction::Host { label: opencode_i18n::t!("rune.budget.endSession").to_owned(), href: END_SESSION_HREF },
+        ];
+        let links = status_line::<S>(p, String::new(), actions);
+        return col()
+            .key("budget-stop")
+            .w_full()
+            .gap(8.0)
+            .role("alert")
+            .label(format!("{title}. {body_text}"))
+            .child(row().gap(8.0).child(mark(p)).child(text(title.to_owned()).key("title").font(UI).color(p.text)))
+            .child(readable(p, text(body_text.to_owned()).key("body").font(UI).color(p.muted).wrap().w_full()))
+            .child(readable(p, text(detail).key("detail").font(UI).color(p.faint).wrap().w_full()))
+            .child(links);
     }
     let message = unwrap_error(a.failure().map_or(a.error().unwrap_or(""), |f| f.message.as_str()));
     row().key("error").w_full().gap(8.0).role("alert").label(message.clone()).child(mark(p)).child(titled(p, &message))

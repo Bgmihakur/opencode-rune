@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Η διεργασία του διακομιστή τερματίστηκε απροσδόκητα",
   "rune.sidecar.startTimedOut": "Έληξε το χρονικό όριο αναμονής για την εκκίνηση της υπηρεσίας παρασκηνίου",
   "rune.sidecar.competing": "Ένα άλλο στιγμιότυπο του OpenCode ενδέχεται να διεκδικεί την τοπική υπηρεσία παρασκηνίου.",
-  "rune.sidecar.retrying": "Επανάληψη εκκίνησης της τοπικής υπηρεσίας παρασκηνίου (προσπάθεια #{{attempt}}). Ένα άλλο στιγμιότυπο του OpenCode ενδέχεται να την αντικαθιστά."
+  "rune.sidecar.retrying": "Επανάληψη εκκίνησης της τοπικής υπηρεσίας παρασκηνίου (προσπάθεια #{{attempt}}). Ένα άλλο στιγμιότυπο του OpenCode ενδέχεται να την αντικαθιστά.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

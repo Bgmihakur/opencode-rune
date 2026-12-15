@@ -550,5 +550,12 @@
   "rune.sidecar.terminatedUnexpectedly": "服务器进程意外终止",
   "rune.sidecar.startTimedOut": "等待后台服务启动超时",
   "rune.sidecar.competing": "另一个 OpenCode 实例可能正在争用本地后台服务。",
-  "rune.sidecar.retrying": "正在重试启动本地后台服务（第 {{attempt}} 次尝试）。另一个 OpenCode 实例可能正在替换该服务。"
+  "rune.sidecar.retrying": "正在重试启动本地后台服务（第 {{attempt}} 次尝试）。另一个 OpenCode 实例可能正在替换该服务。",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

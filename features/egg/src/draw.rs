@@ -123,7 +123,7 @@ fn mid(out: &mut Vec<Shape>, live: &Live, p: &Pal, rect: [f32; 4], now: f64) {
         for &(x, y, w, h, counter) in &RECTS {
             let i = letter_of_x(x);
             let (opacity, m) = d.letters[i];
-            let a = opacity * 0.16;
+            let a = opacity * 0.28;
             let color = if counter { premul(weak, a * weak_a) } else { premul(stem, a) };
             out.push(axis_rect(stage.then(m), [x, y, w, h], color, RECT, [0.0; 4]));
         }

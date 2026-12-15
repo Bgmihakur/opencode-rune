@@ -165,5 +165,12 @@
   "rune.sidecar.terminatedUnexpectedly": "སར་བར་གྱི་ལས་སྦྱོར་འདི་རེ་བ་མེད་པར་མཚམས་འཇོག་འབད་ཡོད།",
   "rune.sidecar.startTimedOut": "རྒྱབ་གཞིའི་ཞབས་ཏོག་འགོ་བཙུགས་ནིའི་དོན་ལུ་བསྒུག་པའི་སྐབས་དུས་ཚོད་རྫོགས་ཡོད།",
   "rune.sidecar.competing": "OpenCode དཔེ་ཚད་གཞན་ཅིག་གིས་ཉེ་གནས་རྒྱབ་གཞིའི་ཞབས་ཏོག་གི་དོན་ལུ་འགྲན་བསྡུར་འབད་དོ་འོང་།",
-  "rune.sidecar.retrying": "ཉེ་གནས་རྒྱབ་གཞིའི་ཞབས་ཏོག་འགོ་བཙུགས་ནི་བསྐྱར་དུ་ཚོད་ལྟ་འབད་དོ་ (ཚོད་ལྟ་ #{{attempt}})། OpenCode དཔེ་ཚད་གཞན་ཅིག་གིས་དེ་གི་ཚབ་བཙུགས་དོ་འོང་།"
+  "rune.sidecar.retrying": "ཉེ་གནས་རྒྱབ་གཞིའི་ཞབས་ཏོག་འགོ་བཙུགས་ནི་བསྐྱར་དུ་ཚོད་ལྟ་འབད་དོ་ (ཚོད་ལྟ་ #{{attempt}})། OpenCode དཔེ་ཚད་གཞན་ཅིག་གིས་དེ་གི་ཚབ་བཙུགས་དོ་འོང་།",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "O processo do servidor foi encerrado inesperadamente",
   "rune.sidecar.startTimedOut": "Tempo esgotado aguardando a inicialização do serviço em segundo plano",
   "rune.sidecar.competing": "Outra instância do OpenCode pode estar disputando o serviço local em segundo plano.",
-  "rune.sidecar.retrying": "Tentando iniciar novamente o serviço local em segundo plano (tentativa #{{attempt}}). Outra instância do OpenCode pode estar substituindo-o."
+  "rune.sidecar.retrying": "Tentando iniciar novamente o serviço local em segundo plano (tentativa #{{attempt}}). Outra instância do OpenCode pode estar substituindo-o.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

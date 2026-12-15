@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Strežniški proces se je nepričakovano končal",
   "rune.sidecar.startTimedOut": "Čas čakanja na zagon storitve v ozadju je potekel",
   "rune.sidecar.competing": "Za lokalno storitev v ozadju se morda poteguje drug primerek aplikacije OpenCode.",
-  "rune.sidecar.retrying": "Ponovni poskus zagona lokalne storitve v ozadju (poskus št. {{attempt}}). Morda jo nadomešča drug primerek aplikacije OpenCode."
+  "rune.sidecar.retrying": "Ponovni poskus zagona lokalne storitve v ozadju (poskus št. {{attempt}}). Morda jo nadomešča drug primerek aplikacije OpenCode.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

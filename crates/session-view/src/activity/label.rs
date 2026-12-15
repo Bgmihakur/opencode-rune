@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 
+use opencode_kit::model::ToolStatus;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::events::{self, Event, Kind, Verb};
@@ -156,6 +157,9 @@ const PRIORITY: [Mode; 4] = [Mode::Edit, Mode::Run, Mode::Tool, Mode::Explore];
 #[derive(Default)]
 struct Counts<'s> {
     files: Vec<&'s str>,
+    /// Edit targets whose tool call has not completed successfully yet (pending permission,
+    /// running, denied/errored): shown as "Proposed edit to ..." instead of "Edited ...".
+    proposed: Vec<&'s str>,
     seen_files: HashSet<&'s str>,
     reads: HashSet<&'s str>,
     direct_namespaces: Vec<String>,
@@ -172,7 +176,7 @@ struct Counts<'s> {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<Counts<'_>>() <= 296);
+const _: () = assert!(std::mem::size_of::<Counts<'_>>() <= 328);
 
 impl<'s> Counts<'s> {
     const FLAG_EDIT: u8 = 1 << 0;
@@ -193,6 +197,12 @@ impl<'s> Counts<'s> {
         }
     }
 
+    fn add_proposed(&mut self, p: &'s str) {
+        if !self.proposed.contains(&p) {
+            self.proposed.push(p);
+        }
+    }
+
     /// Counts tool `title` as used, or as some other tool when it has no title of its own.
     fn use_tool(&mut self, title: &'s str, unknown: bool) {
         if unknown {
@@ -202,17 +212,20 @@ impl<'s> Counts<'s> {
         }
     }
 
-    fn record_summary(&mut self, raw_name: &'s str, summary: &'s opencode_kit::model::ToolSummary, rule: rules::Rule, script_steps: bool) {
+    fn record_summary(&mut self, raw_name: &'s str, summary: &'s opencode_kit::model::ToolSummary, rule: rules::Rule, script_steps: bool, status: ToolStatus) {
         match rule.mode {
             Mode::Edit => {
                 self.set_flag(Self::FLAG_EDIT);
+                // Only a completed edit has written the file: pending approval, running and
+                // denied/errored edit calls are proposals ("Proposed edit to ...").
+                let completed = status == ToolStatus::Completed;
                 let mut any = false;
                 for f in summary.files() {
-                    self.add_file(&f.file);
+                    if completed { self.add_file(&f.file); } else { self.add_proposed(&f.file); }
                     any = true;
                 }
                 if !any && let Some(p) = summary.input.path() {
-                    self.add_file(p);
+                    if completed { self.add_file(p); } else { self.add_proposed(p); }
                 }
             }
             Mode::Run => {
@@ -360,7 +373,7 @@ pub fn activity_with_work<'s>(steps: &[Step<'s>], work: &[Event], script_steps: 
             continue;
         }
         non_fallback_calls = true;
-        counts.record_summary(t.name, sum, rule, script_steps);
+        counts.record_summary(t.name, sum, rule, script_steps, t.status.clone());
     }
     let (buckets, _) = events::summarize_shells(work);
     let launched: Vec<String> = buckets.iter().map(|b| events::launch_count(b.verb, b.count)).collect();
@@ -382,8 +395,9 @@ pub fn activity_with_work<'s>(steps: &[Step<'s>], work: &[Event], script_steps: 
         bump(&mut counts.runs, fallback_scripts.len());
     }
     // Counting a script's steps, an edit step leads only once its files have landed
-    // (`packages/session-ui/src/timeline-next/tools/activity-label.ts:53-59`).
-    let edits = |m: Mode| m == Mode::Edit && !counts.files.is_empty();
+    // (`packages/session-ui/src/timeline-next/tools/activity-label.ts:53-59`). Direct edit calls
+    // that have not completed (e.g. waiting for permission) lead as "Proposed edit to ...".
+    let edits = |m: Mode| m == Mode::Edit && (!counts.files.is_empty() || (!script_steps && !counts.proposed.is_empty()));
     let Some(mode) = PRIORITY.into_iter().find(|&m| edits(m) || (!(m == Mode::Edit && script_steps) && counts.has_mode(m))) else {
         let first = buckets.first()?;
         let main = plural!("ui.timeline.event.shells", first.count);
@@ -433,6 +447,9 @@ pub fn activity_with_work<'s>(steps: &[Step<'s>], work: &[Event], script_steps: 
         match m {
             Mode::Explore => explore(false),
             Mode::Edit if !files.is_empty() => vec![clause("edit", Some(files.len()), plural!("ui.timeline.activity.editedFiles", files.len()))],
+            Mode::Edit if !counts.proposed.is_empty() => {
+                vec![clause("proposed-edit", Some(counts.proposed.len()), plural!("ui.timeline.activity.files", counts.proposed.len()))]
+            }
             Mode::Edit => Vec::new(),
             Mode::Run => commands.clone(),
             Mode::Tool => used.clone(),
@@ -451,7 +468,22 @@ pub fn activity_with_work<'s>(steps: &[Step<'s>], work: &[Event], script_steps: 
             })
             .collect()
     };
+    // Proposed edits (not yet approved, running, or denied) name up to two files the same way.
+    let proposed_clauses = || -> Vec<Clause> {
+        if counts.proposed.len() > 2 {
+            return vec![clause("proposed-edit", Some(counts.proposed.len()), plural!("ui.timeline.activity.files", counts.proposed.len()))];
+        }
+        counts
+            .proposed
+            .iter()
+            .map(|p| {
+                let name = crate::tools::file_name(p).to_owned();
+                clause(format!("proposed-edit-{name}"), None, name)
+            })
+            .collect()
+    };
     let main_clauses: Vec<Clause> = match mode {
+        Mode::Edit if files.is_empty() => proposed_clauses(),
         Mode::Edit => edit_clauses(),
         Mode::Run => commands.clone(),
         Mode::Tool => used.clone(),
@@ -472,6 +504,9 @@ pub fn activity_with_work<'s>(steps: &[Step<'s>], work: &[Event], script_steps: 
     if !files.is_empty() {
         cars.push(car("edit", mode_verb(Mode::Edit), Vec::new(), edit_clauses()));
     }
+    if !counts.proposed.is_empty() {
+        cars.push(car("proposed-edit", t!("rune.activity.proposedEdit"), Vec::new(), proposed_clauses()));
+    }
     if !commands.is_empty() {
         cars.push(car("run", mode_verb(Mode::Run), Vec::new(), commands.clone()));
     }
@@ -485,5 +520,10 @@ pub fn activity_with_work<'s>(steps: &[Step<'s>], work: &[Event], script_steps: 
         cars.push(car("explore", verb, Vec::new(), explore_clauses));
     }
     cars.extend(buckets.iter().map(shell_car));
-    Some(Activity { verb: mode_verb(mode).to_owned(), chips, main, main_clauses, others, other_clauses, other_chips, other_chips_verb, cars })
+    let verb = if mode == Mode::Edit && files.is_empty() && !counts.proposed.is_empty() {
+        t!("rune.activity.proposedEdit")
+    } else {
+        mode_verb(mode)
+    };
+    Some(Activity { verb: verb.to_owned(), chips, main, main_clauses, others, other_clauses, other_chips, other_chips_verb, cars })
 }

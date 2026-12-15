@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Proces serwera zakończył się nieoczekiwanie",
   "rune.sidecar.startTimedOut": "Upłynął limit czasu oczekiwania na uruchomienie usługi w tle",
   "rune.sidecar.competing": "Inna instancja OpenCode może konkurować o lokalną usługę w tle.",
-  "rune.sidecar.retrying": "Ponawianie uruchamiania lokalnej usługi w tle (próba nr {{attempt}}). Inna instancja OpenCode może ją zastępować."
+  "rune.sidecar.retrying": "Ponawianie uruchamiania lokalnej usługi w tle (próba nr {{attempt}}). Inna instancja OpenCode może ją zastępować.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

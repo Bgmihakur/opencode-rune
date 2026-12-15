@@ -173,10 +173,29 @@ mod enabled {
 
     // The playground.
 
-    /// Whether the storybook is enabled for this run (debug builds, headless tooling captures,
-    /// or the opt-in static browser playground `web-preview`).
+    /// Whether the storybook is enabled for this run. Athelia product builds hide the Playground
+    /// surface unless explicitly opted in (`--playground`, a scene flag, or `ATHELIA_STORYBOOK=1`);
+    /// headless tooling captures and the static `web-preview` build keep it.
     fn playground_enabled() -> bool {
-        cfg!(debug_assertions) || crate::headless() || cfg!(all(target_arch = "wasm32", feature = "web-preview"))
+        if crate::headless() || cfg!(all(target_arch = "wasm32", feature = "web-preview")) {
+            return true;
+        }
+        if std::env::var_os("ATHELIA_STORYBOOK").is_some_and(|v| v == "1") {
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::env::args().any(|a| {
+                matches!(a.as_str(), "--playground" | "--scene" | "--plan")
+                    || a.starts_with("--playground=")
+                    || a.starts_with("--scene=")
+                    || a.starts_with("--plan=")
+            })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
     }
 
     /// Whether this launch needs the collected scene/story tables (`--scene`, `--list-scenes`,

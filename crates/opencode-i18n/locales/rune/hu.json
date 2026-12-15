@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "A szerverfolyamat váratlanul leállt",
   "rune.sidecar.startTimedOut": "Időtúllépés a háttérszolgáltatás indítására való várakozás közben",
   "rune.sidecar.competing": "Egy másik OpenCode-példány is versenghet a helyi háttérszolgáltatásért.",
-  "rune.sidecar.retrying": "A helyi háttérszolgáltatás indításának újrapróbálása ({{attempt}}. próbálkozás). Előfordulhat, hogy egy másik OpenCode-példány lecseréli."
+  "rune.sidecar.retrying": "A helyi háttérszolgáltatás indításának újrapróbálása ({{attempt}}. próbálkozás). Előfordulhat, hogy egy másik OpenCode-példány lecseréli.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

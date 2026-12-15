@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Serveriprotsess lõppes ootamatult",
   "rune.sidecar.startTimedOut": "Taustateenuse käivitumise ootamine aegus",
   "rune.sidecar.competing": "Teine OpenCode'i eksemplar võib konkureerida kohaliku taustateenuse pärast.",
-  "rune.sidecar.retrying": "Kohaliku taustateenuse käivitamist proovitakse uuesti (katse #{{attempt}}). Teine OpenCode'i eksemplar võib seda asendada."
+  "rune.sidecar.retrying": "Kohaliku taustateenuse käivitamist proovitakse uuesti (katse #{{attempt}}). Teine OpenCode'i eksemplar võib seda asendada.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

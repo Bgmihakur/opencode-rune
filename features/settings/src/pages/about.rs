@@ -1,8 +1,8 @@
-//! Settings › About (`settings/about/about.tsx`), Athelia edition: the version (pressing it
-//! copies it), the licence, the animated seven-letter `athelia` wordmark, the tagline and
-//! description, "Developed by RAI", the upstream OpenCode credits, the repository link, the
-//! trademark and typeface notes, the third-party notices, the MIT and globe marks and the
-//! copyright line, centred in a 560 pt column.
+//! Settings › About (`settings/about/about.tsx`), Athelia edition: the animated seven-letter
+//! `athelia` wordmark, tagline, description, version (pressing it copies it) and licence,
+//! "Developed by RAI", "Built on OpenCode Rune and OpenCode", the upstream OpenCode credits, the
+//! repository link, the trademark and typeface notes, the third-party notices, the MIT and globe
+//! marks and the copyright line, centred in a 560 pt column.
 
 pub mod notices;
 
@@ -137,10 +137,10 @@ fn build_about_page<H: SettingsHost + 'static>(s: &H, p: &Pal, others: u32, vers
         .pb(80.0)
         .gap(24.0)
         .items_center()
-        .child(col().key("settings-about-intro").items_center().gap(14.0).child(version_button).child(line("license", t!("settings.about.license"), false)))
         .child(wordmark)
         .child(line("tagline", t!("settings.about.tagline"), false))
         .child(line("description", t!("settings.about.description"), false))
+        .child(col().key("settings-about-intro").items_center().gap(14.0).child(version_button).child(line("license", t!("settings.about.license"), false)))
         .child(line("developed", t!("settings.about.firstPublished"), false))
         .child(line("built-on", t!("settings.about.firstIllustrated"), false))
         .child(

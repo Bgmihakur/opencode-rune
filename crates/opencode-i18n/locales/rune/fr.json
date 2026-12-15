@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Le processus du serveur s’est arrêté de manière inattendue",
   "rune.sidecar.startTimedOut": "Délai d’attente dépassé lors du démarrage du service en arrière-plan",
   "rune.sidecar.competing": "Une autre instance d’OpenCode est peut-être en conflit pour le service local en arrière-plan.",
-  "rune.sidecar.retrying": "Nouvelle tentative de démarrage du service local en arrière-plan (tentative n° {{attempt}}). Une autre instance d’OpenCode est peut-être en train de le remplacer."
+  "rune.sidecar.retrying": "Nouvelle tentative de démarrage du service local en arrière-plan (tentative n° {{attempt}}). Une autre instance d’OpenCode est peut-être en train de le remplacer.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

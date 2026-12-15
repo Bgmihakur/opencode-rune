@@ -12,8 +12,11 @@ fn fail(args: std::fmt::Arguments<'_>) -> String {
     std::fmt::format(args)
 }
 
+/// Athelia does not follow upstream OpenCode Rune's update feed: until Athelia has its own
+/// signed release feed, the default points at an unresolvable placeholder so the upstream updater
+/// can never fetch or install an OpenCode build over Athelia (ATH-ELIA-BRAND-01 P0-01).
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows", target_os = "linux")), allow(dead_code))]
-pub const DEFAULT_SERVICE_URL: &str = "https://anoma.ly/release";
+pub const DEFAULT_SERVICE_URL: &str = "https://updates.athelia.invalid/release";
 pub const APP_NAME: &str = "opencode";
 pub const ARTIFACT_NAME: &str = "desktop-rune";
 /// Product name and distribution segments on `opencode.ai/update` (`/api/{channel}/desktop/opencode`).

@@ -379,6 +379,15 @@ impl session_view::TimelineHost for App {
             self.open_picker(pickers::Kind::Model);
         }
     }
+    fn open_review(&mut self, tx: &mut Tx) {
+        crate::plugin_host::run_command(self, "review.open", tx);
+    }
+    fn open_usage(&mut self, tx: &mut Tx) {
+        crate::plugin_host::run_command(self, "usage.view", tx);
+    }
+    fn end_session(&mut self, tx: &mut Tx) {
+        App::go_home(self, tx);
+    }
     fn focus_composer(&mut self, tx: &mut Tx) {
         App::focus_composer(self, tx);
     }

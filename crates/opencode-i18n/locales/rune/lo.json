@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "ຂະບວນການເຊີບເວີຖືກຢຸດໂດຍບໍ່ຄາດຄິດ",
   "rune.sidecar.startTimedOut": "ໝົດເວລາລໍຖ້າໃຫ້ບໍລິການພື້ນຫຼັງເລີ່ມເຮັດວຽກ",
   "rune.sidecar.competing": "OpenCode ອີກຕົວໜຶ່ງອາດກຳລັງຍາດໃຊ້ບໍລິການພື້ນຫຼັງໃນເຄື່ອງ.",
-  "rune.sidecar.retrying": "ກຳລັງລອງເລີ່ມບໍລິການພື້ນຫຼັງໃນເຄື່ອງໃໝ່ (ຄັ້ງທີ {{attempt}}). OpenCode ອີກຕົວໜຶ່ງອາດກຳລັງແທນທີ່ມັນຢູ່."
+  "rune.sidecar.retrying": "ກຳລັງລອງເລີ່ມບໍລິການພື້ນຫຼັງໃນເຄື່ອງໃໝ່ (ຄັ້ງທີ {{attempt}}). OpenCode ອີກຕົວໜຶ່ງອາດກຳລັງແທນທີ່ມັນຢູ່.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

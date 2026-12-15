@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "伺服器處理程序意外終止",
   "rune.sidecar.startTimedOut": "等待背景服務啟動逾時",
   "rune.sidecar.competing": "另一個 OpenCode 執行個體可能正在爭用本機背景服務。",
-  "rune.sidecar.retrying": "正在重試啟動本機背景服務（第 {{attempt}} 次嘗試）。另一個 OpenCode 執行個體可能正在取代它。"
+  "rune.sidecar.retrying": "正在重試啟動本機背景服務（第 {{attempt}} 次嘗試）。另一個 OpenCode 執行個體可能正在取代它。",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Раванди сервер ба таври ғайричашмдошт қатъ шуд",
   "rune.sidecar.startTimedOut": "Вақти интизории оғози хидмати пасзамина ба охир расид",
   "rune.sidecar.competing": "Мумкин аст нусхаи дигари OpenCode барои хидмати маҳаллии пасзамина рақобат кунад.",
-  "rune.sidecar.retrying": "Кӯшиши дубораи оғози хидмати маҳаллии пасзамина (кӯшиши №{{attempt}}). Мумкин аст нусхаи дигари OpenCode онро иваз кунад."
+  "rune.sidecar.retrying": "Кӯшиши дубораи оғози хидмати маҳаллии пасзамина (кӯшиши №{{attempt}}). Мумкин аст нусхаи дигари OpenCode онро иваз кунад.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

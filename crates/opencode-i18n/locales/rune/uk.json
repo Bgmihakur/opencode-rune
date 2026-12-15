@@ -336,5 +336,12 @@
   "rune.sidecar.terminatedUnexpectedly": "Процес сервера несподівано завершився",
   "rune.sidecar.startTimedOut": "Минув час очікування запуску фонової служби",
   "rune.sidecar.competing": "Інший екземпляр OpenCode може конкурувати за локальну фонову службу.",
-  "rune.sidecar.retrying": "Повторна спроба запуску локальної фонової служби (спроба №{{attempt}}). Можливо, її замінює інший екземпляр OpenCode."
+  "rune.sidecar.retrying": "Повторна спроба запуску локальної фонової служби (спроба №{{attempt}}). Можливо, її замінює інший екземпляр OpenCode.",
+  "rune.activity.proposedEdit": "Proposed edit to",
+  "rune.budget.title": "Usage limit reached",
+  "rune.budget.body": "This task has stopped because it reached its configured budget. Your completed changes have been preserved.",
+  "rune.budget.reviewChanges": "Review changes",
+  "rune.budget.viewUsage": "View usage",
+  "rune.budget.adjustBudget": "Adjust budget",
+  "rune.budget.endSession": "End session"
 }

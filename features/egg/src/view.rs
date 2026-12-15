@@ -36,7 +36,8 @@ fn wordmark_parts(s: &dyn EggHost, p: &Pal, width: f32, top: Option<f32>, dark: 
     // The egg's parts come and go at once: their motion is the egg's own.
     let mut boxed = el().key("wordmark-box").w(bw as f32).h(bh as f32).instant_changes();
     let (stem, weak) = letter_colors(p);
-    let (stem, weak) = (stem.alpha(stem.a * 0.16), weak.alpha(weak.a * 0.16));
+    // Resting wordmark contrast (was 0.16 upstream): understated but clearly legible (ATH-ELIA-BRAND-01 review).
+    let (stem, weak) = (stem.alpha(stem.a * 0.28), weak.alpha(weak.a * 0.28));
     let still = logo_at(k, stem, weak).key("wordmark").absolute(at[0], at[1]);
     // While the egg draws the letters (or the board stands in for them), the page's own hide at
     // once, in the frame the egg's show: never both, never a fade between.
