@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "E05_importer_error_handling",
+  "negative_id": "unchanged_crashes",
+  "kind": "incomplete",
+  "description": "Leaves raw KeyError crash",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Fixed importer."
+}

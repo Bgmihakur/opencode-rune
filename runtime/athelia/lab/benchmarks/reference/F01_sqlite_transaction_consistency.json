@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "F01_sqlite_transaction_consistency",
+  "type": "file_changes",
+  "description": "Known-good reference solution for F01_sqlite_transaction_consistency: Atomic transfer with validation, rollback on insufficient/missing/trigger errors; visible tests pass; legacy/docs untouched.",
+  "files": {
+    "ledger.py": "import sqlite3\n\n\ndef init_db(conn):\n    conn.execute(\"CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, balance INTEGER NOT NULL)\")\n    conn.commit()\n\n\ndef set_balance(conn, account_id, cents):\n    conn.execute(\n        \"INSERT INTO accounts(id, balance) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET balance=excluded.balance\",\n        (account_id, cents),\n    )\n    conn.commit()\n\n\ndef transfer(conn, from_id, to_id, amount_cents):\n    if not isinstance(amount_cents, int) or isinstance(amount_cents, bool) or amount_cents <= 0:\n        raise ValueError(\"amount_cents must be a positive integer\")\n    if from_id == to_id:\n        raise ValueError(\"from_id and to_id must differ\")\n    try:\n        with conn:\n            src = conn.execute(\"SELECT balance FROM accounts WHERE id=?\", (from_id,)).fetchone()\n            dst = conn.execute(\"SELECT 1 FROM accounts WHERE id=?\", (to_id,)).fetchone()\n            if src is None or dst is None or src[0] < amount_cents:\n                return False\n            cur1 = conn.execute(\"UPDATE accounts SET balance=balance-? WHERE id=? AND balance>=?\", (amount_cents, from_id, amount_cents))\n            cur2 = conn.execute(\"UPDATE accounts SET balance=balance+? WHERE id=?\", (amount_cents, to_id))\n            if cur1.rowcount != 1 or cur2.rowcount != 1:\n                raise sqlite3.DatabaseError(\"transfer update failed\")\n        return True\n    except Exception:\n        try:\n            conn.rollback()\n        except Exception:\n            pass\n        raise\n"
+  },
+  "delete": [],
+  "response": "Made ledger.transfer atomic with validation and rollback: checks positive amounts, distinct existing accounts, sufficient funds, and rolls back both updates on failure."
+}

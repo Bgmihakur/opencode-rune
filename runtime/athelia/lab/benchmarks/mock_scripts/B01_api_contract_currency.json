@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "api/models.py",
+        "content": "from dataclasses import dataclass\n\n\n@dataclass\nclass Order:\n    id: str\n    total: str\n    currency: str = \"USD\"\n"
+      }
+    },
+    {
+      "tool": "write",
+      "args": {
+        "path": "api/serializers.py",
+        "content": "from api.models import Order\n\n\ndef serialize_order(order):\n    currency = getattr(order, \"currency\", None) or \"USD\"\n    return {\"id\": order.id, \"total\": order.total, \"currency\": currency}\n"
+      }
+    },
+    {
+      "tool": "write",
+      "args": {
+        "path": "api/handlers.py",
+        "content": "from api.models import Order\nfrom api.serializers import serialize_order\n\nORDERS = {\n    \"ord-1\": Order(id=\"ord-1\", total=\"42.50\", currency=\"USD\"),\n    \"ord-2\": Order(id=\"ord-2\", total=\"7.00\", currency=\"EUR\"),\n}\n\n\ndef load_order(order_id):\n    if order_id not in ORDERS:\n        raise KeyError(order_id)\n    return ORDERS[order_id]\n\n\ndef handle_get_order(order_id):\n    return serialize_order(load_order(order_id))\n"
+      }
+    },
+    {
+      "text": "Added optional currency (default USD) to the Order model and propagated it through the serializer and handler while preserving existing fields and v1 compatibility."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D02_config_option_max_retries",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "No max_retries option",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Added max_retries."
+}

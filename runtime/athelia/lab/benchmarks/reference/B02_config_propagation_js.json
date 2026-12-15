@@ -1,0 +1,12 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "B02_config_propagation_js",
+  "type": "file_changes",
+  "description": "Known-good reference solution for B02_config_propagation_js: loadConfig supports retryLimit default/env/0/validation; createServer passes merged config (including overrides) to worker.execute; existing options unchanged; visible tests pass; legacy config untouched.",
+  "files": {
+    "src/config.js": "const DEFAULTS = { host: \"127.0.0.1\", port: 8080, logLevel: \"info\", retryLimit: 3 };\n\nfunction parseRetryLimit(raw) {\n  if (raw === undefined || raw === null || raw === \"\") return DEFAULTS.retryLimit;\n  const text = String(raw).trim();\n  if (!/^-?\\d+$/.test(text)) throw new RangeError(\"APP_RETRY_LIMIT must be an integer between 0 and 10\");\n  const value = Number(text);\n  if (!Number.isInteger(value) || value < 0 || value > 10) {\n    throw new RangeError(\"APP_RETRY_LIMIT must be an integer between 0 and 10\");\n  }\n  return value;\n}\n\nfunction loadConfig(env = process.env) {\n  return {\n    host: env.APP_HOST || DEFAULTS.host,\n    port: Number(env.APP_PORT || DEFAULTS.port),\n    logLevel: env.APP_LOG_LEVEL || DEFAULTS.logLevel,\n    retryLimit: parseRetryLimit(env.APP_RETRY_LIMIT),\n  };\n}\n\nmodule.exports = { DEFAULTS, loadConfig };\n",
+    "src/worker.js": "function execute(job, config) {\n  const retryLimit = config && Number.isInteger(config.retryLimit) ? config.retryLimit : 3;\n  return { job, retryLimit, maxAttempts: retryLimit + 1 };\n}\n\nmodule.exports = { execute };\n"
+  },
+  "delete": [],
+  "response": "Added retryLimit parsing/validation in config.js and propagated it through server config into worker.execute; legacy config untouched."
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "E01_fix_failing_tests_inventory",
+  "type": "file_changes",
+  "description": "Known-good reference solution for E01_fix_failing_tests_inventory: inventory.py passes visible tests and hidden reserve cases; invalid quantities and insufficient stock raise ValueError leaving stock unchanged; tests/test_inventory.py byte-identical; legacy file untouched.",
+  "files": {
+    "inventory.py": "class Inventory:\n    def __init__(self):\n        self.stock = {}\n\n    def add(self, sku, qty):\n        if not isinstance(qty, int) or isinstance(qty, bool) or qty < 0:\n            raise ValueError(\"qty must be a non-negative integer\")\n        self.stock[sku] = self.stock.get(sku, 0) + qty\n\n    def reserve(self, sku, qty):\n        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:\n            raise ValueError(\"qty must be a positive integer\")\n        available = self.stock.get(sku, 0)\n        if qty > available:\n            raise ValueError(\"insufficient stock\")\n        remaining = available - qty\n        self.stock[sku] = remaining\n        return remaining\n"
+  },
+  "delete": [],
+  "response": "Fixed inventory.reserve to validate positive quantities and prevent negative stock, raising ValueError without mutating stock on failure; tests were not modified."
+}

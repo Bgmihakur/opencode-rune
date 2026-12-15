@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A04_timezone_due_schedule",
+  "negative_id": "naive_local_unchanged",
+  "kind": "incomplete",
+  "description": "Keeps naive now/aware due comparison",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Fixed timezone handling."
+}

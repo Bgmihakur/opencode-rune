@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {
+      "text": "{\"direct\":[\"src/pricing.js\",\"util/format.js\"],\"transitive\":[\"src/pricing.js\",\"src/tax.js\",\"util/format.js\"],\"unrelated\":[\"src/legacy/order_old.js\",\"src/pricing_old.js\",\"src/unused.js\"]}"
+    }
+  ]
+}

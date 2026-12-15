@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "E04_async_queue_operations_js",
+  "negative_id": "unbounded_promise_all",
+  "kind": "incomplete",
+  "description": "Uses Promise.all without concurrency limit",
+  "expected": "fail",
+  "files": {
+    "src/queue.js": "async function processItems(items, worker, options = {}) {\n  return Promise.all(Array.from(items || []).map((item, idx) => worker(item, idx)));\n}\nmodule.exports = { processItems };\n"
+  },
+  "delete": [],
+  "response": "Fixed queue."
+}

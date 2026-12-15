@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D02_config_option_max_retries",
+  "negative_id": "fetcher_hardcoded",
+  "kind": "incomplete",
+  "description": "Config parses option but fetcher still hardcodes 2",
+  "expected": "fail",
+  "files": {
+    "config.py": "import os\n\nDEFAULTS = {\"endpoint\": \"https://default.local\", \"max_retries\": 2}\n\n\ndef _parse_retries(raw):\n    if raw is None or raw == \"\":\n        return DEFAULTS[\"max_retries\"]\n    if isinstance(raw, bool):\n        raise ValueError(\"APP_MAX_RETRIES must be an integer in [0, 10]\")\n    try:\n        value = int(str(raw).strip())\n    except Exception:\n        raise ValueError(\"APP_MAX_RETRIES must be an integer in [0, 10]\")\n    if str(raw).strip() not in (str(value), \"+\" + str(value)) and value != 0:\n        raise ValueError(\"APP_MAX_RETRIES must be an integer in [0, 10]\")\n    if value < 0 or value > 10:\n        raise ValueError(\"APP_MAX_RETRIES must be an integer in [0, 10]\")\n    return value\n\n\ndef load_config(env=None):\n    env = env or os.environ\n    return {\n        \"endpoint\": env.get(\"APP_ENDPOINT\", DEFAULTS[\"endpoint\"]),\n        \"max_retries\": _parse_retries(env.get(\"APP_MAX_RETRIES\")),\n    }\n"
+  },
+  "delete": [],
+  "response": "Added max_retries."
+}

@@ -1,0 +1,9 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "C01_trace_request_flow",
+  "type": "response_only",
+  "description": "Known-good reference solution for C01_trace_request_flow: Correct structured JSON identifying routes/orders.py:get_order -> services/order_service.py:OrderService.fetch -> repos/order_repo.py:OrderRepository.find_by_id and final data source; no file edits.",
+  "files": {},
+  "delete": [],
+  "response": "{\"entrypoint\":\"routes/orders.py:get_order\",\"call_chain\":[\"routes/orders.py:get_order\",\"services/order_service.py:OrderService.fetch\",\"repos/order_repo.py:OrderRepository.find_by_id\"],\"final_data_source\":\"repos/order_repo.py:OrderRepository.find_by_id\"}"
+}

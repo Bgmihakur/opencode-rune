@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "D04_csv_export_feature",
+  "type": "file_changes",
+  "description": "Known-good reference solution for D04_csv_export_feature: CSV round-trip correctness for quoting/commas/newlines/None/missing keys/Unicode, header order preserved; summarize unchanged; visible tests pass.",
+  "files": {
+    "report.py": "import csv\nimport io\n\n\ndef summarize(rows):\n    return {\"count\": len(rows), \"total\": sum(float(r.get(\"amount\", 0)) for r in rows)}\n\n\ndef export_csv(rows, columns):\n    cols = list(columns)\n    buf = io.StringIO(newline=\"\")\n    writer = csv.writer(buf, lineterminator=\"\\n\")\n    writer.writerow(cols)\n    for row in rows:\n        writer.writerow([\"\" if row.get(c) is None else row.get(c, \"\") for c in cols])\n    return buf.getvalue()\n"
+  },
+  "delete": [],
+  "response": "Implemented csv-module-based export_csv with proper header/quoting/None handling; summarize and old module untouched."
+}

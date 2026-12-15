@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "B04_shared_cross_module_validation",
+  "type": "file_changes",
+  "description": "Known-good reference solution for B04_shared_cross_module_validation: common.validation.validate_customer_amount exists and enforces whitespace/non-empty customer and positive non-bool numeric amount; orders.validate_order and payments.validate_payment import and call it; same messages preserved for missing c",
+  "files": {
+    "common/validation.py": "def validate_customer_amount(payload):\n    if not isinstance(payload, dict):\n        raise ValueError(\"payload must be a mapping\")\n    customer = payload.get(\"customer\")\n    if not isinstance(customer, str) or not customer.strip():\n        raise ValueError(\"customer required\")\n    amount = payload.get(\"amount\", 0)\n    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount <= 0:\n        raise ValueError(\"amount must be positive\")\n    return True\n",
+    "orders/validation.py": "from common.validation import validate_customer_amount\n\n\ndef validate_order(payload):\n    return validate_customer_amount(payload)\n",
+    "payments/validation.py": "from common.validation import validate_customer_amount\n\n\ndef validate_payment(payload):\n    return validate_customer_amount(payload)\n"
+  },
+  "delete": [],
+  "response": "Moved shared customer/amount validation into common/validation.py and updated orders and payments validators to call it with unchanged public messages."
+}

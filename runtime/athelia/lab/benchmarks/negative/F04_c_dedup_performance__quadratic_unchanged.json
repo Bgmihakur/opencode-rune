@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "F04_c_dedup_performance",
+  "negative_id": "quadratic_unchanged",
+  "kind": "incomplete",
+  "description": "Leaves O(n^2) scan; fails performance constraint",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Optimized dedup."
+}

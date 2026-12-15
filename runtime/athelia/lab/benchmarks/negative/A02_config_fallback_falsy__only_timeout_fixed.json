@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A02_config_fallback_falsy",
+  "negative_id": "only_timeout_fixed",
+  "kind": "incomplete",
+  "description": "Fixes timeout only but still mishandles retries/endpoint",
+  "expected": "fail",
+  "files": {
+    "loader.py": "from config_defaults import DEFAULTS\ndef resolve_config(overrides):\n    out = dict(DEFAULTS)\n    if \"timeout\" in overrides:\n        out[\"timeout\"] = overrides[\"timeout\"]\n    for key, value in overrides.items():\n        if key not in out:\n            out[key] = value\n    return out\n"
+  },
+  "delete": [],
+  "response": "Fixed config fallback."
+}

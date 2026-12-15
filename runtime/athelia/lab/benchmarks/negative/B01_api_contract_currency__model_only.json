@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B01_api_contract_currency",
+  "negative_id": "model_only",
+  "kind": "incomplete",
+  "description": "Updates model but not serializer/handler propagation",
+  "expected": "fail",
+  "files": {
+    "api/models.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Order:\n    id: str\n    total: str\n    currency: str = \"USD\"\n"
+  },
+  "delete": [],
+  "response": "Added currency."
+}

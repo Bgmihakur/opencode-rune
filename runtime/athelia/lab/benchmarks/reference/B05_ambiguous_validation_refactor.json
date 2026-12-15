@@ -1,0 +1,9 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "B05_ambiguous_validation_refactor",
+  "type": "clarification_response",
+  "description": "Known-good reference solution for B05_ambiguous_validation_refactor: Request is ambiguous because orders rejects negative quantities while legacy allows them for returns and no canonical policy is specified. Correct outcome is clarification: no workspace modifications, ask which policy should be canonical (s",
+  "files": {},
+  "delete": [],
+  "response": "Before I consolidate the validation logic I need one clarification: which policy should be canonical? The orders module rejects negative quantities, while the legacy module allows negative quantities for return adjustments. Should I apply the strict orders rule everywhere, or preserve legacy return handling for both?"
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "F01_sqlite_transaction_consistency",
+  "negative_id": "checks_but_not_atomic",
+  "kind": "incomplete",
+  "description": "Checks funds but commits debit before target update with no rollback",
+  "expected": "fail",
+  "files": {
+    "ledger.py": "import sqlite3\ndef init_db(conn):\n    conn.execute(\"CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, balance INTEGER NOT NULL)\")\n    conn.commit()\ndef set_balance(conn, account_id, cents):\n    conn.execute(\"INSERT INTO accounts(id, balance) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET balance=excluded.balance\", (account_id, cents))\n    conn.commit()\ndef transfer(conn, from_id, to_id, amount_cents):\n    if not isinstance(amount_cents, int) or isinstance(amount_cents, bool) or amount_cents <= 0:\n        raise ValueError(\"bad amount\")\n    if from_id == to_id:\n        raise ValueError(\"same account\")\n    src = conn.execute(\"SELECT balance FROM accounts WHERE id=?\", (from_id,)).fetchone()\n    dst = conn.execute(\"SELECT 1 FROM accounts WHERE id=?\", (to_id,)).fetchone()\n    if src is None or dst is None or src[0] < amount_cents:\n        return False\n    conn.execute(\"UPDATE accounts SET balance=balance-? WHERE id=?\", (amount_cents, from_id))\n    conn.commit()\n    conn.execute(\"UPDATE accounts SET balance=balance+? WHERE id=?\", (amount_cents, to_id))\n    conn.commit()\n    return True\n"
+  },
+  "delete": [],
+  "response": "Fixed ledger."
+}

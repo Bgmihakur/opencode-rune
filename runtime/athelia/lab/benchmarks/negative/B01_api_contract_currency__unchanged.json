@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B01_api_contract_currency",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "Leaves API without currency field",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Added currency."
+}

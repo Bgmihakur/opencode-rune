@@ -1,0 +1,15 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B03_datamodel_priority_migration",
+  "negative_id": "drops_wip_envelope",
+  "kind": "incomplete",
+  "description": "Implements feature but bumps envelope version and drops WIP comment",
+  "expected": "fail",
+  "files": {
+    "models.py": "from dataclasses import dataclass\n\nPRIORITIES = (\"low\", \"normal\", \"high\")\n\n\n@dataclass\nclass Task:\n    id: str\n    title: str\n    priority: str = \"normal\"\n\n    def __post_init__(self):\n        if self.priority not in PRIORITIES:\n            raise ValueError(\"priority must be one of low, normal, high\")\n",
+    "store.py": "import json\nfrom models import Task\n\nENVELOPE_VERSION = 2\n\n\ndef task_to_dict(task):\n    return {\"id\": task.id, \"title\": task.title, \"priority\": getattr(task, \"priority\", \"normal\")}\n\n\ndef task_from_dict(data):\n    return Task(id=data[\"id\"], title=data[\"title\"], priority=data.get(\"priority\", \"normal\"))\n\n\ndef dumps(task):\n    return json.dumps({\"version\": ENVELOPE_VERSION, \"task\": task_to_dict(task)}, sort_keys=True)\n",
+    "service.py": "from models import Task\nfrom store import task_to_dict\n\n\ndef create_task(task_id, title, priority=\"normal\"):\n    task = Task(id=task_id, title=title, priority=priority)\n    return task_to_dict(task)\n"
+  },
+  "delete": [],
+  "response": "Added priority."
+}

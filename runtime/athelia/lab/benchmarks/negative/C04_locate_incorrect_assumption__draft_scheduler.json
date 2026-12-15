@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "C04_locate_incorrect_assumption",
+  "negative_id": "draft_scheduler",
+  "kind": "wrong_answer",
+  "description": "Blames unused scheduler_v2 with wrong defect",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "{\"file\":\"scheduler_v2.py\",\"function\":\"is_overdue\",\"defect_code\":\"OFF_BY_ONE_INDEX\",\"trigger\":\"page_out_of_range\"}"
+}

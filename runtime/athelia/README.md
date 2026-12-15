@@ -111,6 +111,10 @@ Athelia runtime with IEF disabled, individual experimental IEF components and co
 versioned task/model-step/tool-operation results, supports compare/export/resume, and is offline
 mock only in this build (`$0` live inference). See `runtime/athelia/lab/README.md` for CLI,
 experiment schema, result format, example experiments and tests (`python runtime/athelia/lab/run_tests.py`).
+`runtime/athelia/lab/benchmarks/` adds ATH-ELIA-BENCH-01, a versioned 30-task internal software
+engineering benchmark (`benchmarks/manifest.json`, `benchmarks/METHODOLOGY.md`) with smoke/standard/
+extended profiles, protected hidden checks, verified reference solutions, negative controls and
+`lab.py bench-*` validation/runner integration.
 
 ## Verification (offline, loopback only)
 

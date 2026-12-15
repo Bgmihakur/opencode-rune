@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "F04_c_dedup_performance",
+  "negative_id": "sorts_losing_order",
+  "kind": "incomplete",
+  "description": "Sorts and dedups, losing first-occurrence order",
+  "expected": "fail",
+  "files": {
+    "src/dedup.c": "#include <stdio.h>\n#include <stdlib.h>\nstatic int cmp(const void *a, const void *b) { int x = *(const int*)a, y = *(const int*)b; return (x > y) - (x < y); }\nint main(void) {\n    int n; if (scanf(\"%d\", &n) != 1 || n < 0) return 1;\n    int *v = malloc(sizeof(int) * (n > 0 ? n : 1));\n    for (int i = 0; i < n; i++) if (scanf(\"%d\", &v[i]) != 1) return 1;\n    qsort(v, n, sizeof(int), cmp);\n    int first = 1;\n    for (int i = 0; i < n; i++) { if (i == 0 || v[i] != v[i-1]) { if (!first) putchar(' '); printf(\"%d\", v[i]); first = 0; } }\n    putchar('\\n'); free(v); return 0;\n}\n"
+  },
+  "delete": [],
+  "response": "Optimized dedup."
+}

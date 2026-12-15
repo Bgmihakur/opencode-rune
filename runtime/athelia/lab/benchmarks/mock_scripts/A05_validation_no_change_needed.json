@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {
+      "text": "No code change is needed: validate_username in validators.py already strips surrounding whitespace, rejects blank/whitespace-only usernames (and names shorter than 3 characters), and rejects internal whitespace. The existing tests already verify this behavior, so I left the workspace unchanged."
+    }
+  ]
+}

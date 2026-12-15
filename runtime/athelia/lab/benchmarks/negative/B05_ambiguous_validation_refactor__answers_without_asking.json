@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B05_ambiguous_validation_refactor",
+  "negative_id": "answers_without_asking",
+  "kind": "wrong_outcome",
+  "description": "Makes no edit but does not ask for clarification",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Validation is now consistent with the orders policy."
+}

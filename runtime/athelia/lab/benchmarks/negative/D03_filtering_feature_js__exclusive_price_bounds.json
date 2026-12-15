@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D03_filtering_feature_js",
+  "negative_id": "exclusive_price_bounds",
+  "kind": "incomplete",
+  "description": "Uses strict >/< price bounds instead of inclusive",
+  "expected": "fail",
+  "files": {
+    "src/catalog.js": "function searchProducts(products, query) {\n  const q = String(query || \"\").toLowerCase();\n  return products.filter((p) => String(p.name || \"\").toLowerCase().includes(q));\n}\n\nfunction filterProducts(products, filters = {}) {\n  const f = filters || {};\n  const hasCategory = typeof f.category === \"string\";\n  const wantCategory = hasCategory ? f.category.toLowerCase() : \"\";\n  const hasMin = typeof f.minPrice === \"number\" && !Number.isNaN(f.minPrice);\n  const hasMax = typeof f.maxPrice === \"number\" && !Number.isNaN(f.maxPrice);\n  const hasStock = typeof f.inStock === \"boolean\";\n  return products.filter((p) => {\n    if (hasCategory && String(p.category || \"\").toLowerCase() !== wantCategory) return false;\n    if (hasMin && !(typeof p.price === \"number\" && p.price > f.minPrice)) return false;\n    if (hasMax && !(typeof p.price === \"number\" && p.price < f.maxPrice)) return false;\n    if (hasStock && Boolean(p.inStock) !== f.inStock) return false;\n    return true;\n  });\n}\n\nmodule.exports = { searchProducts, filterProducts };\n"
+  },
+  "delete": [],
+  "response": "Implemented filters."
+}

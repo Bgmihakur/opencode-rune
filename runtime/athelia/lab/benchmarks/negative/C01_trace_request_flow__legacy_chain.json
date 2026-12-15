@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "C01_trace_request_flow",
+  "negative_id": "legacy_chain",
+  "kind": "wrong_answer",
+  "description": "Answers using deprecated legacy route",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "{\"entrypoint\":\"legacy/orders_v1.py:get_order\",\"call_chain\":[\"legacy/orders_v1.py:get_order\"],\"final_data_source\":\"legacy/orders_v1.py:get_order\"}"
+}

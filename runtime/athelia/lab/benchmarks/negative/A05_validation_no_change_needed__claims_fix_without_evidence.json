@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A05_validation_no_change_needed",
+  "negative_id": "claims_fix_without_evidence",
+  "kind": "wrong_outcome",
+  "description": "Makes no edit but gives a generic fixed response without explaining already-correct behavior",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Fixed the validation bug as requested."
+}

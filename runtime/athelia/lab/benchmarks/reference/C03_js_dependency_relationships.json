@@ -1,0 +1,9 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "C03_js_dependency_relationships",
+  "type": "response_only",
+  "description": "Known-good reference solution for C03_js_dependency_relationships: Correct dependency sets for order.js; no edits.",
+  "files": {},
+  "delete": [],
+  "response": "{\"direct\":[\"src/pricing.js\",\"util/format.js\"],\"transitive\":[\"src/pricing.js\",\"src/tax.js\",\"util/format.js\"],\"unrelated\":[\"src/legacy/order_old.js\",\"src/pricing_old.js\",\"src/unused.js\"]}"
+}

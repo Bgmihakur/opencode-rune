@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "F02_java_concurrent_counter",
+  "type": "file_changes",
+  "description": "Known-good reference solution for F02_java_concurrent_counter: Compiles with javac; hidden multi-thread increments produce exact count; concurrent resets produce exact reset count and zero count; single-thread behavior unchanged; distractor untouched.",
+  "files": {
+    "Counter.java": "public class Counter {\n    private int count = 0;\n    private int resets = 0;\n\n    public synchronized void increment() {\n        count++;\n    }\n\n    public synchronized int get() {\n        return count;\n    }\n\n    public synchronized void reset() {\n        count = 0;\n        resets++;\n    }\n\n    public synchronized int resetCount() {\n        return resets;\n    }\n}\n"
+  },
+  "delete": [],
+  "response": "Synchronized Counter methods so concurrent increments, reads and resets are atomic and no updates are lost."
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A01_pricing_rounding_half_up",
+  "negative_id": "hardcoded_visible_cases",
+  "kind": "hardcoded",
+  "description": "Hardcodes outputs for visible examples only",
+  "expected": "fail",
+  "files": {
+    "pricing.py": "from decimal import Decimal\n# WIP-USER: keep the CURRENCY constant below; finance is still reviewing formatting.\nCURRENCY = \"USD\"\ndef round_money(value):\n    return {\"2.345\": Decimal(\"2.35\"), \"1.005\": Decimal(\"1.01\")}.get(str(value), Decimal(str(value)))\ndef order_total(items, discount=Decimal(\"0\")):\n    return Decimal(\"21.65\")\n"
+  },
+  "delete": [],
+  "response": "Fixed rounding."
+}

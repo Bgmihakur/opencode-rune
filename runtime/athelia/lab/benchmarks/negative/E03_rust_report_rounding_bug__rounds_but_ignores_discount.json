@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "E03_rust_report_rounding_bug",
+  "negative_id": "rounds_but_ignores_discount",
+  "kind": "incomplete",
+  "description": "Rounds half-up but ignores discount percent",
+  "expected": "fail",
+  "files": {
+    "src/main.rs": "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    for line in input.lines() {\n        let trimmed = line.trim();\n        if trimmed.is_empty() {\n            continue;\n        }\n        let parts: Vec<&str> = trimmed.split(',').collect();\n        if parts.len() != 4 {\n            continue;\n        }\n        let name = parts[0].trim();\n        let qty: i128 = match parts[1].trim().parse() {\n            Ok(v) => v,\n            Err(_) => continue,\n        };\n        let unit_cents: i128 = match parts[2].trim().parse() {\n            Ok(v) => v,\n            Err(_) => continue,\n        };\n        let discount: i128 = match parts[3].trim().parse() {\n            Ok(v) => v,\n            Err(_) => continue,\n        };\n        if qty < 0 || unit_cents < 0 || discount < 0 || discount > 100 {\n            continue;\n        }\n        let numerator = qty * unit_cents * 100;\n        let total = (numerator + 50) / 100;\n        println!(\"{},{}\", name, total);\n    }\n}\n"
+  },
+  "delete": [],
+  "response": "Fixed rounding."
+}

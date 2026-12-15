@@ -165,13 +165,16 @@ class Suite:
 
 def load_suite_file(path: Path) -> Suite:
     doc = read_json(path)
-    _check_keys(doc, {"schema_version", "name", "version", "description", "fixture_revision", "fixtures", "evaluation", "tasks"}, "suite",
+    _check_keys(doc, {"schema_version", "name", "version", "description", "fixture_revision", "fixtures", "evaluation", "tasks", "multi_fixture"}, "suite",
                 {"schema_version", "name", "version", "fixture_revision", "fixtures", "tasks"})
     _require(doc["schema_version"] == SUITE_SCHEMA, f"{path}: schema_version must be {SUITE_SCHEMA!r}")
     _require(isinstance(doc["name"], str) and ID_RE.match(doc["name"]), "suite.name must be a simple identifier")
     _require(isinstance(doc["version"], str) and SEMVER_RE.match(doc["version"]), "suite.version must be semver")
     rev = doc["fixture_revision"]
-    _require(isinstance(rev, str) and rev in doc["fixtures"], f"suite.repository fixture_revision {rev!r} not in fixtures")
+    multi_fixture = bool(doc.get("multi_fixture", False))
+    _require(isinstance(rev, str) and rev.strip() != "", "suite.fixture_revision required")
+    _require(multi_fixture or rev in doc["fixtures"], f"suite.repository fixture_revision {rev!r} not in fixtures")
+    _require(isinstance(doc["fixtures"], dict) and len(doc["fixtures"]) > 0, "suite.fixtures must be a non-empty object")
     fixture_roots: dict[str, Path] = {}
     fixture_digests: dict[str, str] = {}
     for fid, fx in (doc["fixtures"] or {}).items():
@@ -189,7 +192,7 @@ def load_suite_file(path: Path) -> Suite:
     _require(isinstance(doc["tasks"], list) and len(doc["tasks"]) > 0, "suite.tasks must be a non-empty list")
     seen: set[str] = set()
     for i, t in enumerate(doc["tasks"]):
-        _check_keys(t, {"id", "version", "title", "prompt", "fixture", "acceptance", "mock_script"}, f"suite.tasks[{i}]",
+        _check_keys(t, {"id", "version", "title", "prompt", "fixture", "acceptance", "mock_script", "verify"}, f"suite.tasks[{i}]",
                     {"id", "version", "title", "prompt", "fixture", "acceptance", "mock_script"})
         tid = t["id"]
         _require(isinstance(tid, str) and ID_RE.match(tid), f"suite.tasks[{i}].id invalid")
@@ -210,6 +213,13 @@ def load_suite_file(path: Path) -> Suite:
         _require(isinstance(req_paths, list), f"task {tid}.acceptance.required_changed_paths must be a list")
         for j, p in enumerate(req_paths):
             _safe_rel_path(p, f"task {tid}.acceptance.required_changed_paths[{j}]")
+        if "verify" in t and t["verify"] is not None:
+            vf = t["verify"]
+            _check_keys(vf, {"command", "timeout_s"}, f"task {tid}.verify", {"command"})
+            _require(isinstance(vf["command"], list) and len(vf["command"]) > 0 and all(isinstance(x, str) and x for x in vf["command"]),
+                     f"task {tid}.verify.command must be a non-empty string list")
+            if "timeout_s" in vf:
+                _require(_is_num(vf["timeout_s"]) and 0.5 <= vf["timeout_s"] <= 3600, f"task {tid}.verify.timeout_s invalid")
         ms = t["mock_script"]
         _check_keys(ms, {"steps", "scripts"}, f"task {tid}.mock_script")
         _require("steps" in ms or "scripts" in ms, f"task {tid}.mock_script needs steps or scripts")
@@ -500,7 +510,15 @@ def resolve_experiment(doc: dict[str, Any], task_filter: list[str] | None = None
             f"repository_fixture_revision {exp['repository_fixture_revision']!r} does not match suite fixture_revision {suite.doc['fixture_revision']!r}"
         )
     req_fixture = exp["repository_fixture_revision"]
-    fixture_root = suite.fixture_root(req_fixture)
+    multi_fixture = bool(suite.doc.get("multi_fixture", False))
+    if req_fixture in suite.fixture_digests:
+        fixture_root = suite.fixture_root(req_fixture)
+        fixture_digest = suite.fixture_digests[req_fixture]
+    elif multi_fixture:
+        fixture_root = suite.fixture_root(next(iter(suite.doc["fixtures"])))
+        fixture_digest = "multi:" + sha256_json({fid: suite.fixture_digests[fid] for fid in sorted(suite.fixture_digests)})
+    else:
+        raise ConfigError(f"suite {suite.name}@{suite.version} does not define fixture_revision {req_fixture!r}")
     # Every task fixture in the suite must be pinned and present (suite loader already verified digests).
     all_task_ids = [t["id"] for t in suite.doc["tasks"]]
     requested = exp["tasks"] if exp["tasks"] is not None else list(all_task_ids)
@@ -525,9 +543,14 @@ def resolve_experiment(doc: dict[str, Any], task_filter: list[str] | None = None
         reps = repetitions_override
     effective = normalize_experiment({**normalize_experiment_for_storage(exp), "tasks": selected, "repetitions": reps})
     effective = {k: v for k, v in effective.items() if not k.startswith("_")}
-    # Validate model context instruction paths exist in the fixture (they become engine instructions in the workspace).
+    # Validate model context instruction paths exist in the fixture(s) (they become engine instructions in the workspace).
     for rel in effective["model"]["context"]["instructions"]:
-        if not (fixture_root / rel).is_file():
+        if multi_fixture and req_fixture not in suite.fixture_digests:
+            for tid in selected:
+                tfixture = suite.tasks_by_id[tid]["fixture"]
+                if not (suite.fixture_root(tfixture) / rel).is_file():
+                    raise ConfigError(f"model.context.instructions file missing from fixture {tfixture!r}: {rel}")
+        elif not (fixture_root / rel).is_file():
             raise ConfigError(f"model.context.instructions file missing from fixture {req_fixture!r}: {rel}")
     # Validate required local assets
     for label, p in [("runtime plugin", RUNTIME_PLUGIN), ("IEF plugin", IEF_PLUGIN), ("scripted mock", SCRIPTED_MOCK)]:
@@ -538,7 +561,6 @@ def resolve_experiment(doc: dict[str, Any], task_filter: list[str] | None = None
         "scripted_mock": {"path": "runtime/athelia/verify/scripted_mock.py", "sha256": sha256_file(SCRIPTED_MOCK)},
     }
     suite_snapshot = dict(suite.doc)
-    fixture_digest = suite.fixture_digests[req_fixture]
     fingerprint_payload = {
         "schema": "athelia.lab.fingerprint.v1",
         "lab_version": LAB_VERSION,
@@ -559,6 +581,7 @@ def resolve_experiment(doc: dict[str, Any], task_filter: list[str] | None = None
         "suite_digest": suite.digest,
         "fixture_digest": fixture_digest,
         "fixture_root": str(fixture_root),
+        "fixture_roots": {fid: str(suite.fixture_root(fid)) for fid in suite.fixture_digests},
         "tasks": [suite.tasks_by_id[tid] for tid in selected],
         "mode": mode,
         "plugins": plugin_info,

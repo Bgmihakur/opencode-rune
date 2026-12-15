@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A04_timezone_due_schedule",
+  "negative_id": "due_not_normalized",
+  "kind": "incomplete",
+  "description": "Fixes is_due but next_window_start still returns source offset",
+  "expected": "fail",
+  "files": {
+    "schedule.py": "from datetime import datetime, timezone\n\n\ndef _parse_due(value):\n    return datetime.fromisoformat(value.replace(\"Z\", \"+00:00\"))\n\n\ndef _as_utc(value):\n    if value.tzinfo is None:\n        return value.replace(tzinfo=timezone.utc)\n    return value.astimezone(timezone.utc)\n\n\ndef is_due(schedule, now=None):\n    now_utc = datetime.now(timezone.utc) if now is None else _as_utc(now)\n    due_utc = _as_utc(_parse_due(schedule[\"due_at\"]))\n    return now_utc >= due_utc\n\n\ndef next_window_start(schedule, now):\n    return _parse_due(schedule[\"due_at\"]).isoformat()\n"
+  },
+  "delete": [],
+  "response": "Fixed timezone handling."
+}

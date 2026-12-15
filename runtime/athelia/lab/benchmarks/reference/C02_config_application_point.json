@@ -1,0 +1,9 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "C02_config_application_point",
+  "type": "response_only",
+  "description": "Known-good reference solution for C02_config_application_point: Correct facts: config.py reads BATCH_LIMIT default 50; applied in services/batch.py:run_batch; no edits.",
+  "files": {},
+  "delete": [],
+  "response": "{\"config_module\":\"config.py\",\"function\":\"run_batch\",\"file\":\"services/batch.py\",\"env_var\":\"BATCH_LIMIT\",\"default\":50}"
+}

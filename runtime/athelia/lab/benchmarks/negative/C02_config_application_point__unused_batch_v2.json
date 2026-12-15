@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "C02_config_application_point",
+  "negative_id": "unused_batch_v2",
+  "kind": "wrong_answer",
+  "description": "Answers with unused batch_v2 and old default",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "{\"config_module\":\"config_backup.py\",\"function\":\"run_batch\",\"file\":\"services/batch_v2.py\",\"env_var\":\"BATCH_LIMIT\",\"default\":25}"
+}

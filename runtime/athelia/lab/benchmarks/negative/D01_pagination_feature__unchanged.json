@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D01_pagination_feature",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "Still ignores pagination",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Added pagination."
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B03_datamodel_priority_migration",
+  "negative_id": "model_only",
+  "kind": "incomplete",
+  "description": "Updates model only, missing store/service propagation",
+  "expected": "fail",
+  "files": {
+    "models.py": "from dataclasses import dataclass\n\nPRIORITIES = (\"low\", \"normal\", \"high\")\n\n\n@dataclass\nclass Task:\n    id: str\n    title: str\n    priority: str = \"normal\"\n\n    def __post_init__(self):\n        if self.priority not in PRIORITIES:\n            raise ValueError(\"priority must be one of low, normal, high\")\n"
+  },
+  "delete": [],
+  "response": "Added priority."
+}

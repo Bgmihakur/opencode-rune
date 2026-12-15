@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D03_filtering_feature_js",
+  "negative_id": "only_category",
+  "kind": "incomplete",
+  "description": "Only filters category, ignores price/stock criteria",
+  "expected": "fail",
+  "files": {
+    "src/catalog.js": "function searchProducts(products, query) {\n  const q = String(query || \"\").toLowerCase();\n  return products.filter((p) => String(p.name || \"\").toLowerCase().includes(q));\n}\nfunction filterProducts(products, filters = {}) {\n  return products.filter((p) => !filters.category || String(p.category).toLowerCase() === filters.category.toLowerCase());\n}\nmodule.exports = { searchProducts, filterProducts };\n"
+  },
+  "delete": [],
+  "response": "Implemented filters."
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B04_shared_cross_module_validation",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "Leaves duplicated validation untouched",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Refactored validation."
+}

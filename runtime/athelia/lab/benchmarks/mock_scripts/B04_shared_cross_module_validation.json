@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "common/validation.py",
+        "content": "def validate_customer_amount(payload):\n    if not isinstance(payload, dict):\n        raise ValueError(\"payload must be a mapping\")\n    customer = payload.get(\"customer\")\n    if not isinstance(customer, str) or not customer.strip():\n        raise ValueError(\"customer required\")\n    amount = payload.get(\"amount\", 0)\n    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount <= 0:\n        raise ValueError(\"amount must be positive\")\n    return True\n"
+      }
+    },
+    {
+      "tool": "write",
+      "args": {
+        "path": "orders/validation.py",
+        "content": "from common.validation import validate_customer_amount\n\n\ndef validate_order(payload):\n    return validate_customer_amount(payload)\n"
+      }
+    },
+    {
+      "tool": "write",
+      "args": {
+        "path": "payments/validation.py",
+        "content": "from common.validation import validate_customer_amount\n\n\ndef validate_payment(payload):\n    return validate_customer_amount(payload)\n"
+      }
+    },
+    {
+      "text": "Moved shared customer/amount validation into common/validation.py and updated orders and payments validators to call it with unchanged public messages."
+    }
+  ]
+}

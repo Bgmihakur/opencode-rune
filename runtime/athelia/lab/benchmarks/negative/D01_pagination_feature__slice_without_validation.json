@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D01_pagination_feature",
+  "negative_id": "slice_without_validation",
+  "kind": "incomplete",
+  "description": "Slices page but omits validation and total_pages/has_next",
+  "expected": "fail",
+  "files": {
+    "catalog.py": "def all_products(products):\n    return list(products)\ndef list_products(products, page=1, page_size=10):\n    items = list(products)\n    start = (page - 1) * page_size\n    return {\"items\": items[start:start+page_size], \"page\": page, \"page_size\": page_size, \"total\": len(items), \"total_pages\": 0, \"has_next\": False}\n"
+  },
+  "delete": [],
+  "response": "Added pagination."
+}

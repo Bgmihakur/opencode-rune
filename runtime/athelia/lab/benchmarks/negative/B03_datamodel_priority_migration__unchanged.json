@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B03_datamodel_priority_migration",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "Leaves model/store/service without priority",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Added priority."
+}

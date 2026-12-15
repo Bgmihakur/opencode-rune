@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "E03_rust_report_rounding_bug",
+  "negative_id": "truncating_division",
+  "kind": "incomplete",
+  "description": "Keeps integer truncation instead of half-up",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Fixed rounding."
+}

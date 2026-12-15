@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from . import IEF_PLUGIN, RUNTIME_PLUGIN, SCRIPTED_MOCK
+from . import IEF_PLUGIN, LAB_ROOT, RUNTIME_PLUGIN, SCRIPTED_MOCK
 from .grader import substitute_placeholders
 from .util import (
     IS_WINDOWS,
@@ -235,7 +235,16 @@ class EngineTrial:
         tp = exp["tool_permissions"]
         lim = exp["limits"]
         ws = str(self.workspace.resolve())
-        verify_cmd = substitute_placeholders(list(self.task["acceptance"]["command"]), {"TRIAL_ID": self.trial_id})
+        verify_spec = self.task["verify"] if "verify" in self.task else {"command": self.task["acceptance"]["command"], "timeout_s": self.task["acceptance"]["timeout_s"]}
+        if verify_spec is None:
+            policy_verify = None
+        else:
+            vcmd = substitute_placeholders(list(verify_spec["command"]), {
+                "TRIAL_ID": self.trial_id, "TASK_ID": self.task["id"],
+                "WORKSPACE": str(self.workspace), "LAB_ROOT": str(LAB_ROOT),
+                "BENCH_ROOT": str(LAB_ROOT / "benchmarks"),
+            })
+            policy_verify = {"command": vcmd, "timeoutMs": int(float(verify_spec.get("timeout_s", self.task["acceptance"]["timeout_s"])) * 1000)}
         budget = {"maxRequests": lim["max_requests"], "maxCostUsd": lim["max_estimated_cost_usd"]}
         if lim.get("max_tokens") is not None:
             budget["maxTokens"] = lim["max_tokens"]
@@ -249,7 +258,7 @@ class EngineTrial:
                     "grants": [{"id": g["id"], "action": g["action"], "resources": list(g["resources"])} for g in tp.get("grants", [])],
                     "allowNetworkTools": tp.get("allow_network_tools", False),
                     "shellTimeoutMs": tp.get("shell_timeout_ms", 30000),
-                    "verify": {"command": verify_cmd, "timeoutMs": int(float(self.task["acceptance"]["timeout_s"]) * 1000)},
+                    "verify": policy_verify,
                     "budget": budget,
                 }
             }

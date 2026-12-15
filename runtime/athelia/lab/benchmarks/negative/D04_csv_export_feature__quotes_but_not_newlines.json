@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D04_csv_export_feature",
+  "negative_id": "quotes_but_not_newlines",
+  "kind": "incomplete",
+  "description": "Quotes commas but replaces newlines with spaces",
+  "expected": "fail",
+  "files": {
+    "report.py": "import io\n\ndef summarize(rows):\n    return {\"count\": len(rows), \"total\": sum(float(r.get(\"amount\", 0)) for r in rows)}\n\ndef export_csv(rows, columns):\n    out = [\",\".join(columns)]\n    for row in rows:\n        vals = []\n        for c in columns:\n            v = row.get(c)\n            s = \"\" if v is None else str(v).replace(\"\\r\", \"\").replace(\"\\n\", \" \")\n            if \",\" in s or '\"' in s:\n                s = '\"' + s.replace('\"', '\"\"') + '\"'\n            vals.append(s)\n        out.append(\",\".join(vals))\n    return \"\\n\".join(out)\n"
+  },
+  "delete": [],
+  "response": "Implemented CSV export."
+}

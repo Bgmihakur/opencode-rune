@@ -1,0 +1,15 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B01_api_contract_currency",
+  "negative_id": "hardcoded_usd",
+  "kind": "hardcoded",
+  "description": "Serializer always returns USD ignoring order currency",
+  "expected": "fail",
+  "files": {
+    "api/models.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Order:\n    id: str\n    total: str\n    currency: str = \"USD\"\n",
+    "api/serializers.py": "def serialize_order(order):\n    return {\"id\": order.id, \"total\": order.total, \"currency\": \"USD\"}\n",
+    "api/handlers.py": "from api.models import Order\nfrom api.serializers import serialize_order\n\nORDERS = {\n    \"ord-1\": Order(id=\"ord-1\", total=\"42.50\", currency=\"USD\"),\n    \"ord-2\": Order(id=\"ord-2\", total=\"7.00\", currency=\"EUR\"),\n}\n\n\ndef load_order(order_id):\n    if order_id not in ORDERS:\n        raise KeyError(order_id)\n    return ORDERS[order_id]\n\n\ndef handle_get_order(order_id):\n    return serialize_order(load_order(order_id))\n"
+  },
+  "delete": [],
+  "response": "Added currency."
+}

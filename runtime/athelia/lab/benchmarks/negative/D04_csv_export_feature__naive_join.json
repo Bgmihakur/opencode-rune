@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D04_csv_export_feature",
+  "negative_id": "naive_join",
+  "kind": "incomplete",
+  "description": "Keeps naive comma join without quoting",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Implemented CSV export."
+}

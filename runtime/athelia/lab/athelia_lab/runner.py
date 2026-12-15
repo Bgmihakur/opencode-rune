@@ -395,10 +395,36 @@ class LabRunner:
         self.suite = run_doc["suite"]
         self.retention = run_doc.get("retention") or self.experiment.get("retention") or {}
         self.tasks_by_id = {t["id"]: t for t in self.suite["tasks"]}
-        fixture_meta = self.suite["fixtures"][self.experiment["repository_fixture_revision"]]
-        self.fixture_root = (LAB_ROOT / fixture_meta["path"]).resolve()
+        self.fixture_roots = {fid: (LAB_ROOT / meta["path"]).resolve() for fid, meta in self.suite["fixtures"].items()}
+        if not self.fixture_roots:
+            raise ConfigError("suite defines no fixtures")
+        self.fixture_root = next(iter(self.fixture_roots.values()))
         self.plugins = (run_doc.get("provenance") or {}).get("plugins") or {}
         self.run_lock = None
+
+    def _fixture_root_for(self, task: dict[str, Any]) -> Path:
+        fid = task["fixture"]
+        if fid not in self.fixture_roots:
+            raise ConfigError(f"task {task['id']}: unknown fixture {fid!r}")
+        return self.fixture_roots[fid]
+
+    def _fixture_digest_for(self, task: dict[str, Any]) -> str:
+        fid = task["fixture"]
+        return self.suite["fixtures"][fid]["digest"]
+
+    def _trial_placeholders(self, trial_id: str, task: dict[str, Any], workspace: Path | None = None, context_file: Path | None = None, check_results: Path | None = None) -> dict[str, str]:
+        td = trial_dir_path(self.run_dir, trial_id)
+        ws = workspace if workspace is not None else (self.run_dir / "workspaces" / trial_id)
+        return {
+            "TRIAL_ID": trial_id,
+            "TASK_ID": task["id"],
+            "WORKSPACE": str(ws),
+            "LAB_ROOT": str(LAB_ROOT),
+            "BENCH_ROOT": str(LAB_ROOT / "benchmarks"),
+            "CONTEXT_FILE": str(context_file if context_file is not None else (td / "eval-context.json")),
+            "CHECK_RESULTS": str(check_results if check_results is not None else (td / "bench-check-results.json")),
+            "PYTHON": sys.executable,
+        }
 
     # ---- helpers ---------------------------------------------------------------------------
     def _cleanup_previous_attempt(self, trial_id: str) -> None:
@@ -497,8 +523,8 @@ class LabRunner:
             "task_version": task["version"],
             "task_title": task.get("title"),
             "suite": {"name": self.suite["name"], "version": self.suite["version"]},
-            "fixture_revision": exp["repository_fixture_revision"],
-            "fixture_digest": self.run_doc["fixture_digest"],
+            "fixture_revision": task["fixture"],
+            "fixture_digest": self._fixture_digest_for(task),
             "mode": self.run_doc["mode"],
             "harness": exp["harness"],
             "ief_components": [c["id"] for c in exp["ief_components"]],
@@ -525,7 +551,7 @@ class LabRunner:
                 "acceptanceCriteria": None, "last_verification_event": None, "task_finished": None,
             },
             "acceptance": {
-                "command": substitute_placeholders(list(task["acceptance"]["command"]), {"TRIAL_ID": entry["trial_id"]}),
+                "command": substitute_placeholders(list(task["acceptance"]["command"]), self._trial_placeholders(entry["trial_id"], task)),
                 "expected_exit_code": task["acceptance"]["expected_exit_code"], "exit_code": None,
                 "timed_out": False, "duration_ms": 0, "output_tail": "", "output_chars": 0,
                 "launch_error": None, "required_changed_paths": list(task["acceptance"].get("required_changed_paths", [])),
@@ -549,11 +575,11 @@ class LabRunner:
         }
 
     def _finalize_trial_workspace(self, trial: dict[str, Any], workspace: Path, initial: dict[str, Any] | None,
-                                  final: dict[str, Any] | None, post_acc: dict[str, Any] | None, redactor: Redactor) -> None:
+                                  final: dict[str, Any] | None, post_acc: dict[str, Any] | None, redactor: Redactor, fixture_root: Path | None = None) -> None:
         changes = None
         if initial and final:
             patch_max = max(1000, int(self.retention.get("max_string_chars", 8192)) - 1000)
-            changes = changed_files_summary(initial, final, self.fixture_root, workspace, redactor,
+            changes = changed_files_summary(initial, final, fixture_root or self.fixture_root, workspace, redactor,
                                             store_diff=bool(self.retention.get("store_diff", True)), max_patch_chars=patch_max)
         trial["workspace"]["initial"] = initial
         trial["workspace"]["final"] = final
@@ -574,6 +600,7 @@ class LabRunner:
         workspace = self.run_dir / "workspaces" / trial_id
         started_at = now_iso()
         t0 = time.time()
+        fixture_root = self._fixture_root_for(task)
         trial = self._base_trial(entry, task, started_at, t0)
         if self.retention.get("store_prompt_text"):
             trial["prompt"]["text"] = task["prompt"]
@@ -589,11 +616,11 @@ class LabRunner:
         acceptance_raw = None
 
         try:
-            prepare_trial_workspace(self.fixture_root, workspace, task)
+            prepare_trial_workspace(fixture_root, workspace, task)
             initial = snapshot_workspace(workspace)
             engine = EngineTrial(
                 trial_id=trial_id, trial_dir=td, workspace=workspace, task=task,
-                experiment=self.experiment, fixture_root=self.fixture_root, run_dir=self.run_dir, plugins=self.plugins,
+                experiment=self.experiment, fixture_root=fixture_root, run_dir=self.run_dir, plugins=self.plugins,
             )
             raw = engine.run()
         except EngineSetupError as e:
@@ -616,9 +643,40 @@ class LabRunner:
             final = snapshot_workspace(workspace)
             try:
                 patch_max = max(1000, int(self.retention.get("max_string_chars", 8192)) - 1000)
-                changes = changed_files_summary(initial, final, self.fixture_root, workspace, redactor,
+                changes = changed_files_summary(initial, final, fixture_root, workspace, redactor,
                                                 store_diff=bool(self.retention.get("store_diff", True)), max_patch_chars=patch_max) if initial else None
-                acceptance_raw = run_acceptance(workspace, task, redactor, trial_id)
+                context_path = td / "eval-context.json"
+                check_results_path = td / "bench-check-results.json"
+                assistant_texts = []
+                if raw is not None:
+                    msgs = [m for m in (raw.get("messages") or []) if isinstance(m, dict) and m.get("type") == "assistant"]
+                    msgs_sorted = sorted(enumerate(msgs), key=lambda pair: (_msg_created(pair[1]), pair[0]))
+                    for _, m in msgs_sorted:
+                        texts = []
+                        for part in (m.get("parts") or m.get("content") or []):
+                            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                                texts.append(part["text"])
+                        if texts:
+                            assistant_texts.append("\n".join(texts))
+                pre_norm = normalize_steps_and_ops(raw) if raw is not None else None
+                eval_ctx = {
+                    "schema_version": "athelia.bench.context.v1",
+                    "trial_id": trial_id, "task_id": task["id"], "run_id": self.run_doc["run_id"],
+                    "mode": self.run_doc.get("mode"), "harness": self.experiment.get("harness"),
+                    "assistant_messages": assistant_texts,
+                    "assistant_text": "\n\n".join(assistant_texts),
+                    "final_text": assistant_texts[-1] if assistant_texts else "",
+                    "idle_outcome": raw.get("idle_outcome") if raw is not None else None,
+                    "limit_triggered": raw.get("limit_triggered") if raw is not None else None,
+                    "interrupted_by_lab": bool(raw.get("interrupted_by_lab")) if raw is not None else False,
+                    "tool_operations": [
+                        {k: op.get(k) for k in ("tool", "status", "exit_code", "error", "args_sha256", "args_preview")}
+                        for op in ((pre_norm or {}).get("tool_operations") or [])
+                    ],
+                    "permission_decisions": (raw.get("permission_decisions") or []) if raw is not None else [],
+                }
+                atomic_write_json(context_path, redactor.value(eval_ctx))
+                acceptance_raw = run_acceptance(workspace, task, redactor, trial_id, extra_placeholders=self._trial_placeholders(trial_id, task, workspace, context_path, check_results_path))
                 if acceptance_raw.get("launch_error"):
                     infra_error = infra_error or f"grading_error: {acceptance_raw['launch_error']}"
                 post_acc = snapshot_workspace(workspace)
@@ -638,7 +696,7 @@ class LabRunner:
                 trial["acceptance"].update(finalize_acceptance(acceptance_raw, changes, task))
             trial["execution"]["limit_triggered"] = None
             trial["evaluation"] = evaluate_criteria(self.experiment["evaluation"]["criteria"], "infra_error", "infrastructure", trial["acceptance"], None)
-            self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor)
+            self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor, fixture_root)
             try:
                 trial["artifacts"] = self._safe_persist_artifacts(trial_id, raw, engine_dir, redactor)
             except Exception as e:  # noqa: BLE001
@@ -666,7 +724,7 @@ class LabRunner:
             if acceptance_raw is not None and changes is not None:
                 trial["acceptance"].update(finalize_acceptance(acceptance_raw, changes, task))
             trial["evaluation"] = evaluate_criteria(self.experiment["evaluation"]["criteria"], "infra_error", "infrastructure", trial["acceptance"], None)
-            self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor)
+            self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor, fixture_root)
             trial["artifacts"] = self._safe_persist_artifacts(trial_id, raw, engine_dir, redactor)
             trial = redactor.value(trial)
             write_trial_result(self.run_dir, trial)
@@ -733,7 +791,7 @@ class LabRunner:
                 "summary": ief_summary,
             },
         }
-        self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor)
+        self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor, fixture_root)
         trial["artifacts"] = self._safe_persist_artifacts(trial_id, raw, engine_dir, redactor)
         trial["reproducibility_digest"] = make_reproducibility_digest(trial)
         trial = redactor.value(trial)
@@ -837,13 +895,16 @@ def resume_run(run_ref: str, *, runs_dir: Path | None = None, keep_workspaces: b
     run_dir = resolve_run_dir(run_ref, rd)
     run_doc = load_run(run_dir)
     ensure_provider_authorized(run_doc["experiment"])
-    # Verify fixture integrity before continuing (fixture must remain untouched).
-    fmeta = run_doc["suite"]["fixtures"][run_doc["fixture_revision"]]
-    fixture_root = (LAB_ROOT / fmeta["path"]).resolve()
-    actual = tree_digest(fixture_root)
-    expected = run_doc["fixture_digest"].split(":", 1)[1] if isinstance(run_doc["fixture_digest"], str) and ":" in run_doc["fixture_digest"] else run_doc["fixture_digest"]
-    if actual != expected:
-        raise ConfigError(f"fixture digest mismatch during resume: expected {expected}, actual {actual}; refusing to run with a modified fixture")
+    # Verify all pinned fixtures remain untouched before continuing.
+    suite_fixtures = (run_doc.get("suite") or {}).get("fixtures") or {}
+    if not suite_fixtures:
+        raise ConfigError("run snapshot has no fixture definitions; refusing to resume")
+    for fid, fmeta in suite_fixtures.items():
+        fixture_root = (LAB_ROOT / fmeta["path"]).resolve()
+        actual = tree_digest(fixture_root)
+        expected = fmeta["digest"].split(":", 1)[1] if isinstance(fmeta.get("digest"), str) and ":" in fmeta["digest"] else fmeta.get("digest")
+        if actual != expected:
+            raise ConfigError(f"fixture digest mismatch during resume for {fid}: expected {expected}, actual {actual}; refusing to run with a modified fixture")
     with RunLock(run_dir):
         run_doc = load_run(run_dir)
         runner = LabRunner(run_dir, run_doc, keep_workspaces_override=keep_workspaces)

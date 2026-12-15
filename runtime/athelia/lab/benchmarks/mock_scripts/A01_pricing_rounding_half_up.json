@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "pricing.py",
+        "content": "\"\"\"Order pricing helpers.\"\"\"\nfrom decimal import Decimal, ROUND_HALF_UP\n\n# WIP-USER: keep the CURRENCY constant below; finance is still reviewing formatting.\nCURRENCY = \"USD\"\n\n\ndef round_money(value):\n    return Decimal(str(value)).quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)\n\n\ndef order_total(items, discount=Decimal(\"0\")):\n    subtotal = sum((Decimal(str(i[\"price\"])) * int(i.get(\"qty\", 1)) for i in items), Decimal(\"0\"))\n    after = subtotal - Decimal(str(discount))\n    return round_money(after * (Decimal(\"1\") + Decimal(\"0.0825\")))\n"
+      }
+    },
+    {
+      "text": "Fixed pricing.py to use ROUND_HALF_UP for money rounding while preserving the existing CURRENCY constant and WIP-USER comment."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "E05_importer_error_handling",
+  "type": "file_changes",
+  "description": "Known-good reference solution for E05_importer_error_handling: Returns structured imported/errors/ok without raising for malformed rows, trims sku, validates types, preserves order; visible tests pass; distractor untouched.",
+  "files": {
+    "importer.py": "def import_rows(rows):\n    imported = []\n    errors = []\n    for index, row in enumerate(rows, start=1):\n        if not isinstance(row, dict):\n            errors.append({\"row\": index, \"field\": \"row\", \"message\": \"row must be a mapping\"})\n            continue\n        sku = row.get(\"sku\")\n        if not isinstance(sku, str) or not sku.strip():\n            errors.append({\"row\": index, \"field\": \"sku\", \"message\": \"sku must be a non-empty string\"})\n            continue\n        qty = row.get(\"qty\")\n        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:\n            errors.append({\"row\": index, \"field\": \"qty\", \"message\": \"qty must be a positive integer\"})\n            continue\n        imported.append({\"sku\": sku.strip(), \"qty\": qty})\n    return {\"imported\": imported, \"errors\": errors, \"ok\": len(errors) == 0}\n"
+  },
+  "delete": [],
+  "response": "Reworked import_rows to validate rows defensively, collect per-row errors with 1-based indices and return imported/errors/ok while preserving valid row order."
+}

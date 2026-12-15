@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {
+      "text": "{\"entrypoint\":\"routes/orders.py:get_order\",\"call_chain\":[\"routes/orders.py:get_order\",\"services/order_service.py:OrderService.fetch\",\"repos/order_repo.py:OrderRepository.find_by_id\"],\"final_data_source\":\"repos/order_repo.py:OrderRepository.find_by_id\"}"
+    }
+  ]
+}

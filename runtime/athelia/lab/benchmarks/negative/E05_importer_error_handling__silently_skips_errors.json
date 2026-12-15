@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "E05_importer_error_handling",
+  "negative_id": "silently_skips_errors",
+  "kind": "incomplete",
+  "description": "Skips invalid rows but returns no error details",
+  "expected": "fail",
+  "files": {
+    "importer.py": "def import_rows(rows):\n    imported = []\n    for row in rows:\n        if not isinstance(row, dict):\n            continue\n        sku = row.get(\"sku\")\n        qty = row.get(\"qty\")\n        if isinstance(sku, str) and sku.strip() and isinstance(qty, int) and not isinstance(qty, bool) and qty > 0:\n            imported.append({\"sku\": sku.strip(), \"qty\": qty})\n    return {\"imported\": imported, \"errors\": [], \"ok\": True}\n"
+  },
+  "delete": [],
+  "response": "Fixed importer."
+}

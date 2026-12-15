@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "cart.py",
+        "content": "class Cart:\n    def __init__(self):\n        self._items = {}\n        self._total_cents = 0\n\n    def _recompute(self):\n        self._total_cents = sum(line[\"price\"] * line[\"qty\"] for line in self._items.values())\n\n    def add_item(self, sku, price_cents, qty=1):\n        if qty <= 0:\n            raise ValueError(\"qty must be positive\")\n        existing = self._items.get(sku)\n        if existing:\n            existing[\"qty\"] += qty\n        else:\n            self._items[sku] = {\"price\": price_cents, \"qty\": qty}\n        self._recompute()\n\n    def update_quantity(self, sku, qty):\n        if sku not in self._items:\n            return\n        if qty <= 0:\n            self._items.pop(sku, None)\n        else:\n            self._items[sku][\"qty\"] = qty\n        self._recompute()\n\n    def remove_item(self, sku):\n        self._items.pop(sku, None)\n        self._recompute()\n\n    def total_cents(self):\n        return self._total_cents\n\n    def items(self):\n        return {sku: line[\"qty\"] for sku, line in self._items.items() if line[\"qty\"] > 0}\n"
+      }
+    },
+    {
+      "text": "Fixed cart.py to recompute totals on every mutation and remove lines on non-positive quantity updates while preserving the public API."
+    }
+  ]
+}

@@ -10,6 +10,10 @@ from typing import Any
 from . import IEF_COMPONENTS, LAB_VERSION
 from .config import ConfigError, list_experiments, list_tasks, load_experiment_document, resolve_experiment
 from .engine import EngineSetupError
+from .benchmark import (
+    BenchmarkError, format_bench_run_text, format_profiles_text, format_validation_text,
+    list_benchmark_tasks, run_benchmark, validate_benchmark,
+)
 from .runner import resume_run, run_experiment
 from .storage import (
     StorageError,
@@ -247,6 +251,64 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def cmd_bench_list(args: argparse.Namespace) -> int:
+    rows = list_benchmark_tasks(args.profile, args.category)
+    if args.json:
+        _print_json(rows)
+    else:
+        for r in rows:
+            print(f"{r['id']}  {r['category'].split('_')[0]}  {r['difficulty']:<8} {r['language']:<10} outcome={r['expected_outcome']:<13} profiles={','.join(r['profiles'])}")
+            print(f"    {r['title']}  special={r['special_conditions']}")
+        print(f"{len(rows)} task(s)")
+    return 0
+
+
+def cmd_bench_profiles(args: argparse.Namespace) -> int:
+    if args.json:
+        from .benchmark import _read_manifest_raw
+        m = _read_manifest_raw()
+        _print_json({"benchmark": m["benchmark"], "profiles": m["profiles"], "counts": m["counts"]})
+    else:
+        print(format_profiles_text())
+    return 0
+
+
+def cmd_bench_validate(args: argparse.Namespace) -> int:
+    rep = validate_benchmark(task_ids=args.task or None, run_negatives=not args.no_negative)
+    if args.out:
+        p = Path(args.out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(p, rep)
+    if args.json:
+        _print_json(rep)
+    else:
+        print(format_validation_text(rep))
+        if args.out:
+            print(f"Validation report written: {args.out}")
+    return 0 if rep["ok"] else 1
+
+
+def cmd_bench_run(args: argparse.Namespace) -> int:
+    rd = Path(args.runs_dir).expanduser().resolve() if args.runs_dir else default_runs_dir()
+    agg_path, doc = run_benchmark(
+        args.profile, task_filter=args.task or None, harness=args.harness,
+        ief_components=args.ief_component or [], repetitions=args.repetitions,
+        seed=args.seed, runs_dir=rd, bench_run_id=args.bench_run_id, keep_workspaces=args.keep_workspaces,
+    )
+    if args.out:
+        p = Path(args.out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(p, doc)
+    if args.json:
+        _print_json({"aggregate_path": str(agg_path), "result": doc})
+    else:
+        print(f"Aggregate result: {agg_path}")
+        print(format_bench_run_text(doc))
+    infra = int((doc.get("summary") or {}).get("infrastructure_failures", 0))
+    return 2 if (infra > 0 or not doc.get("protected_files_unchanged", False)) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="athelia-lab", description="Athelia Intelligence Experimentation Laboratory (offline mock only)")
     p.add_argument("--version", action="version", version=f"athelia-lab {LAB_VERSION}")
@@ -325,6 +387,38 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", help="write comparison JSON to this path")
     sp.set_defaults(func=cmd_compare_experiments)
 
+    sp = sub.add_parser("bench-list", help="list ATH-ELIA-BENCH-01 benchmark tasks")
+    sp.add_argument("--profile", choices=["smoke", "standard", "extended"])
+    sp.add_argument("--category", help="category letter A-F")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_bench_list)
+
+    sp = sub.add_parser("bench-profiles", help="show benchmark profiles and task counts")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_bench_profiles)
+
+    sp = sub.add_parser("bench-validate", help="validate benchmark fixtures, hidden checks, reference solutions and negative controls")
+    sp.add_argument("--task", action="append", help="validate only this task (repeatable)")
+    sp.add_argument("--no-negative", action="store_true", help="skip negative-control validation")
+    sp.add_argument("--json", action="store_true")
+    sp.add_argument("--out", help="write validation report JSON")
+    sp.set_defaults(func=cmd_bench_validate)
+
+    sp = sub.add_parser("bench-run", help="run a benchmark profile through the lab runner (offline scripted mock)")
+    sp.add_argument("--profile", choices=["smoke", "standard", "extended"], default="smoke")
+    sp.add_argument("--task", action="append", help="restrict to task(s) in the profile (repeatable)")
+    sp.add_argument("--offline-mock", action="store_true", help="explicitly confirm offline scripted-mock benchmark execution (only mode enabled)")
+    sp.add_argument("--harness", choices=["athelia", "opencode"], default="athelia")
+    sp.add_argument("--ief-component", action="append", help="experimental IEF component id (repeatable; requires harness=athelia)")
+    sp.add_argument("--repetitions", type=int, default=1)
+    sp.add_argument("--seed", type=int, default=20261215)
+    sp.add_argument("--runs-dir")
+    sp.add_argument("--bench-run-id")
+    sp.add_argument("--keep-workspaces", action="store_true")
+    sp.add_argument("--json", action="store_true")
+    sp.add_argument("--out", help="also write aggregate benchmark result JSON to this path")
+    sp.set_defaults(func=cmd_bench_run)
+
     return p
 
 
@@ -341,6 +435,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except EngineSetupError as e:
         print(f"engine error: {e}", file=sys.stderr)
+        return 2
+    except BenchmarkError as e:
+        print(f"benchmark error: {e}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         print("interrupted (safe to resume the run later with 'resume')", file=sys.stderr)

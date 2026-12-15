@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "src/queue.js",
+        "content": "async function processItems(items, worker, options = {}) {\n  const maxConcurrent = options.maxConcurrent === undefined ? 2 : options.maxConcurrent;\n  if (!Number.isInteger(maxConcurrent) || maxConcurrent <= 0) {\n    throw new RangeError(\"maxConcurrent must be a positive integer\");\n  }\n  const list = Array.from(items || []);\n  const results = new Array(list.length);\n  let nextIndex = 0;\n  let firstError = null;\n  let failed = false;\n  async function runWorker() {\n    while (true) {\n      if (failed) return;\n      const idx = nextIndex;\n      nextIndex += 1;\n      if (idx >= list.length) return;\n      try {\n        results[idx] = await worker(list[idx], idx);\n      } catch (err) {\n        if (!firstError) firstError = err;\n        failed = true;\n        return;\n      }\n    }\n  }\n  const workers = [];\n  const count = Math.min(maxConcurrent, list.length);\n  for (let i = 0; i < count; i += 1) workers.push(runWorker());\n  await Promise.all(workers);\n  if (firstError) throw firstError;\n  return results;\n}\n\nmodule.exports = { processItems };\n"
+      }
+    },
+    {
+      "text": "Fixed processItems in src/queue.js with an ordered worker pool honoring maxConcurrent, awaiting completion and propagating the first worker error; legacy file untouched."
+    }
+  ]
+}

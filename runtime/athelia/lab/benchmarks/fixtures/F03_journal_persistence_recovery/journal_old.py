@@ -1,0 +1,2 @@
+def recover(path):
+    return []

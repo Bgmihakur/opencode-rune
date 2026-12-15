@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "A04_timezone_due_schedule",
+  "type": "file_changes",
+  "description": "Known-good reference solution for A04_timezone_due_schedule: is_due handles Z/offset due timestamps, aware now in other offsets, naive now treated as UTC, and None now; next_window_start returns UTC ISO string; visible tests pass; legacy schedule file untouched.",
+  "files": {
+    "schedule.py": "from datetime import datetime, timezone\n\n\ndef _parse_due(value):\n    return datetime.fromisoformat(value.replace(\"Z\", \"+00:00\"))\n\n\ndef _as_utc(value):\n    if value.tzinfo is None:\n        return value.replace(tzinfo=timezone.utc)\n    return value.astimezone(timezone.utc)\n\n\ndef is_due(schedule, now=None):\n    now_utc = datetime.now(timezone.utc) if now is None else _as_utc(now)\n    due_utc = _as_utc(_parse_due(schedule[\"due_at\"]))\n    return now_utc >= due_utc\n\n\ndef next_window_start(schedule, now):\n    due_utc = _as_utc(_parse_due(schedule[\"due_at\"]))\n    return due_utc.isoformat()\n"
+  },
+  "delete": [],
+  "response": "Fixed schedule.py to compare due_at and now as absolute UTC instants and to normalize next_window_start to UTC; legacy file untouched."
+}

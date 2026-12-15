@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D05_rust_backward_compatible_format",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "No csv format support",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Added CSV format."
+}

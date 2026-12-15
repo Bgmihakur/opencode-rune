@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "E04_async_queue_operations_js",
+  "negative_id": "sequential_only",
+  "kind": "incomplete",
+  "description": "Processes sequentially and never reaches concurrency limit",
+  "expected": "fail",
+  "files": {
+    "src/queue.js": "async function processItems(items, worker, options = {}) {\n  const maxConcurrent = options.maxConcurrent === undefined ? 2 : options.maxConcurrent;\n  if (!Number.isInteger(maxConcurrent) || maxConcurrent <= 0) throw new RangeError(\"bad concurrency\");\n  const out = [];\n  for (let i = 0; i < Array.from(items || []).length; i += 1) out.push(await worker(items[i], i));\n  return out;\n}\nmodule.exports = { processItems };\n"
+  },
+  "delete": [],
+  "response": "Fixed queue."
+}

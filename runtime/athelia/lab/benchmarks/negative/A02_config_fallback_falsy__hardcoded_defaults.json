@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A02_config_fallback_falsy",
+  "negative_id": "hardcoded_defaults",
+  "kind": "hardcoded",
+  "description": "Always returns defaults ignoring overrides",
+  "expected": "fail",
+  "files": {
+    "loader.py": "from config_defaults import DEFAULTS\ndef resolve_config(overrides):\n    return dict(DEFAULTS)\n"
+  },
+  "delete": [],
+  "response": "Fixed config fallback."
+}

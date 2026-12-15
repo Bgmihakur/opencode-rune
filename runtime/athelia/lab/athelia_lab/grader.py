@@ -94,9 +94,10 @@ def changed_files_summary(before: dict[str, Any], after: dict[str, Any], fixture
     }
 
 
-def run_acceptance(workspace: Path, task: dict[str, Any], redactor: Redactor, trial_id: str, max_output_chars: int = 4096) -> dict[str, Any]:
+def run_acceptance(workspace: Path, task: dict[str, Any], redactor: Redactor, trial_id: str, max_output_chars: int = 4096, extra_placeholders: dict[str, str] | None = None) -> dict[str, Any]:
     acceptance = task["acceptance"]
-    cmd = substitute_placeholders(list(acceptance["command"]), {"TRIAL_ID": trial_id})
+    mapping = {"TRIAL_ID": trial_id, **(extra_placeholders or {})}
+    cmd = substitute_placeholders(list(acceptance["command"]), mapping)
     expected = int(acceptance["expected_exit_code"])
     timeout_s = float(acceptance["timeout_s"])
     env = sanitized_process_env({

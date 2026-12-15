@@ -1,0 +1,9 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "C05_implementation_point_stage_hook",
+  "type": "response_only",
+  "description": "Known-good reference solution for C05_implementation_point_stage_hook: Correct facts: pipeline/stages.py, StageRegistry.register, used_by pipeline/runner.py; no edits.",
+  "files": {},
+  "delete": [],
+  "response": "{\"file\":\"pipeline/stages.py\",\"symbol\":\"StageRegistry.register\",\"used_by\":\"pipeline/runner.py\"}"
+}

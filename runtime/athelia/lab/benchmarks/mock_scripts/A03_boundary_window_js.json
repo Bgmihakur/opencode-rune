@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "window.js",
+        "content": "// Sliding window helpers for the reporting UI.\nfunction isWithinWindow(value, min, max) {\n  if (typeof value !== \"number\" || typeof min !== \"number\" || typeof max !== \"number\") return false;\n  if (min > max) return false;\n  return value >= min && value <= max;\n}\n\nfunction chunkWindow(items, size) {\n  if (!Number.isInteger(size) || size <= 0) {\n    throw new RangeError(\"size must be a positive integer\");\n  }\n  const out = [];\n  for (let i = 0; i < items.length; i += size) {\n    out.push(items.slice(i, i + size));\n  }\n  return out;\n}\n\nmodule.exports = { isWithinWindow, chunkWindow };\n"
+      }
+    },
+    {
+      "text": "Fixed active window.js boundary handling and chunking; left the legacy window_old.js untouched."
+    }
+  ]
+}

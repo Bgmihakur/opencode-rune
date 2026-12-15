@@ -36,7 +36,13 @@ python runtime/athelia/lab/lab.py compare <run-a> <run-b> --runs-dir .lab-runs -
 python runtime/athelia/lab/lab.py compare-experiments example-baseline-pricing example-runtime-pricing --offline-mock --runs-dir .lab-runs --out baseline-vs-runtime.json
 python runtime/athelia/lab/lab.py compare-experiments example-runtime-audit example-runtime-audit-compacted --offline-mock --runs-dir .lab-runs --out audit-vs-compacted.json
 
-# Automated tests (unit + real offline engine integration)
+# Benchmark (ATH-ELIA-BENCH-01; see below)
+python runtime/athelia/lab/lab.py bench-profiles
+python runtime/athelia/lab/lab.py bench-list --profile smoke
+python runtime/athelia/lab/lab.py bench-validate --out bench-validation.json
+python runtime/athelia/lab/lab.py bench-run --profile smoke --offline-mock --runs-dir .lab-runs
+
+# Automated tests (unit + real offline engine integration + benchmark validation)
 python runtime/athelia/lab/run_tests.py
 python runtime/athelia/lab/run_tests.py --unit-only
 ```
@@ -276,6 +282,51 @@ re-executed or modified. An in-flight task is retried from a clean workspace (no
 | `example-interrupted.json` | Athelia runtime, duration limit 4 s | `long_running_check` | Interrupted task, process-tree cancellation, cleanup |
 | `example-budget-exhausted.json` | Athelia runtime, `max_requests=2` | `budget_drain_task` | Runtime pre-dispatch budget exhaustion |
 | `example-reproducibility.json` | Athelia runtime, repetitions=2 | `pricing_tax_fix` | Reproducibility across repeated trials (`reproducibility_digest`, summary consistency) |
+
+
+## Internal software engineering benchmark (ATH-ELIA-BENCH-01)
+
+`benchmarks/` contains Athelia's versioned internal software engineering benchmark
+(`athelia-internal-swe-bench@1.0.0`, machine-readable `benchmarks/manifest.json`, detailed
+methodology `benchmarks/METHODOLOGY.md`), integrated with this laboratory through `bench-*` CLI
+commands and `athelia_lab/benchmark.py`.
+
+- **30 executable tasks, 5 per category**: A simple bug fixes, B multi-file engineering,
+  C repository understanding (objectively graded structured JSON answers), D feature
+  implementation, E debugging/testing, F advanced engineering (transactions, concurrency,
+  persistence/recovery, performance under constraint, permission-limited multi-component request).
+  Language ecosystems: Python (21), JavaScript/Node (5), Rust (2), Java (1), C (1); Go is not
+  installed and not used.
+- **Profiles**: `smoke` (6 tasks, one per category, fast development/CI), `standard` (18 tasks,
+  three per category, architecture/harness comparisons), `extended` (30 tasks, deeper future
+  experiments). Profiles are nested. 30 tasks do **not** support claims of statistical
+  significance; offline scripted-mock outcomes validate pipeline mechanics only, never real model
+  intelligence.
+- **Required special conditions** are represented across tasks: distracting irrelevant files,
+  similar filenames, ambiguous request requiring clarification (`B05`), existing user WIP changes
+  (`A01`, `B03`, `C01`, `F05`), configuration-dependent behavior (`A02`, `B02`, `C02`, `D02`),
+  no-change-needed (`A05`), permission-limited refusal (`F05`), test-tampering detection (`E01`),
+  structured-answer repository understanding (`C01`–`C05`).
+- **Each task manifest entry** includes unique ID, natural-language request, difficulty, starting
+  repository + initial content fingerprint (`sha256:` tree digest), expected behavior, allowed
+  operations/tool permissions, verification procedure, hidden acceptance checks, regression checks,
+  timeout, evaluation rubric, failure classification, protected known-good reference solution, and
+  negative controls.
+- **Protected evaluation data**: hidden checks live in `benchmarks/checks/<task>/` outside agent
+  workspaces; `checks/_runner.py` verifies its own hash and all check-script hashes against the
+  manifest before running any check, and runs them in separate processes with a clean environment.
+  Reference solutions (`benchmarks/reference/`) and negative controls (`benchmarks/negative/`) are
+  never copied into fixtures/workspaces/prompts/lab suite snapshots and are used only by the
+  validator. Intermediate and final workspace state is verified by tree digest for no-change,
+  clarification, refusal and understanding tasks.
+- **Automated validation** (`lab.py bench-validate`): verifies manifest/structure/profile
+  invariants; fixture fingerprints and lab suite consistency; hidden/reference/negative/mock hashes;
+  original defective fixtures fail hidden checks; reference solutions pass hidden acceptance +
+  regression checks without modifying the workspace; every negative control fails (incomplete,
+  hardcoded, test-tamper, wrong-answer/wrong-outcome); protected files/fixtures remain unchanged
+  after validation. `bench-run` drives each task through a generated task-specific lab experiment
+  using the existing engine runner and records an aggregate `athelia.bench.run.v1` result with
+  per-task hidden/regression results, expected outcome, rubric and failure classification.
 
 ## Readiness for separately authorized live provider qualification
 

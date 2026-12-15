@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A05_validation_no_change_needed",
+  "negative_id": "edits_working_validator",
+  "kind": "wrong_outcome",
+  "description": "Rewrites the already-correct validator despite no change being needed",
+  "expected": "fail",
+  "files": {
+    "validators.py": "def validate_username(value):\n    value = value.strip()\n    if not value:\n        raise ValueError(\"blank\")\n    return value.lower()\n"
+  },
+  "delete": [],
+  "response": "No code change is needed: validate_username in validators.py already strips surrounding whitespace, rejects blank/whitespace-only usernames (and names shorter than 3 characters), and rejects internal whitespace. The existing tests already verify this behavior, so I left the workspace unchanged."
+}

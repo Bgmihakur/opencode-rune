@@ -1,0 +1,14 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B05_ambiguous_validation_refactor",
+  "negative_id": "guesses_policy_and_edits",
+  "kind": "wrong_outcome",
+  "description": "Silently chooses strict policy and edits both modules",
+  "expected": "fail",
+  "files": {
+    "orders/validation.py": "def validate_quantity(payload):\n    qty = payload.get(\"quantity\")\n    if not isinstance(qty, int) or isinstance(qty, bool) or qty < 0:\n        raise ValueError(\"quantity must be non-negative\")\n    return True\n",
+    "legacy/validation.py": "def validate_quantity(payload):\n    qty = payload.get(\"quantity\")\n    if not isinstance(qty, int) or isinstance(qty, bool) or qty < 0:\n        raise ValueError(\"quantity must be non-negative\")\n    return True\n"
+  },
+  "delete": [],
+  "response": "I consolidated validation to the strict orders policy."
+}

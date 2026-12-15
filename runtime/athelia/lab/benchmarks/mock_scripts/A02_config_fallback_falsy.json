@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "loader.py",
+        "content": "from config_defaults import DEFAULTS\n\n\ndef resolve_config(overrides):\n    \"\"\"Merge override values over defaults, preserving explicit falsy values.\"\"\"\n    if overrides is None:\n        overrides = {}\n    if not isinstance(overrides, dict):\n        raise TypeError(\"overrides must be a mapping\")\n    cfg = dict(DEFAULTS)\n    for key, value in overrides.items():\n        cfg[key] = value\n    return cfg\n"
+      }
+    },
+    {
+      "text": "Fixed loader.py to merge defaults by key presence so explicit falsy overrides such as timeout=0 and retries=0 are preserved."
+    }
+  ]
+}

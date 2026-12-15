@@ -1,0 +1,9 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "C04_locate_incorrect_assumption",
+  "type": "response_only",
+  "description": "Known-good reference solution for C04_locate_incorrect_assumption: Correct facts: scheduler.py is_overdue NAIVE_LOCAL_TIME_COMPARED_TO_UTC triggered by run_at_has_local_naive_timestamp; no edits.",
+  "files": {},
+  "delete": [],
+  "response": "{\"file\":\"scheduler.py\",\"function\":\"is_overdue\",\"defect_code\":\"NAIVE_LOCAL_TIME_COMPARED_TO_UTC\",\"trigger\":\"run_at_has_local_naive_timestamp\"}"
+}

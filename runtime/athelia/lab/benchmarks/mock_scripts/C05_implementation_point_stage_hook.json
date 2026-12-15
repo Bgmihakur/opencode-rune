@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {
+      "text": "{\"file\":\"pipeline/stages.py\",\"symbol\":\"StageRegistry.register\",\"used_by\":\"pipeline/runner.py\"}"
+    }
+  ]
+}

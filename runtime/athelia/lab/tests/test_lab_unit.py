@@ -269,8 +269,11 @@ class ConfigTests(unittest.TestCase):
 
     def test_task_listing_and_loaded_suite(self):
         tasks = list_tasks()
-        ids = {t["id"] for t in tasks}
+        pricing = [t for t in tasks if t["suite"] == "pricing-suite"]
+        ids = {t["id"] for t in pricing}
         self.assertEqual(ids, {"pricing_tax_fix", "pricing_tax_wrong", "pricing_audit", "long_running_check", "budget_drain_task", "failing_tool_task"})
+        bench = [t for t in tasks if t["suite"] == "athelia-bench-suite"]
+        self.assertEqual(len(bench), 30)
         for t in tasks:
             self.assertTrue(t["prompt"])
             self.assertTrue(t["acceptance_command"])
@@ -584,7 +587,9 @@ class CliNoEngineTests(unittest.TestCase):
         self.assertTrue(any(e["id"] == "example-runtime-combined" for e in exps))
         r = self._run("list-tasks", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(len(json.loads(r.stdout)), 6)
+        tasks = json.loads(r.stdout)
+        self.assertEqual(len([t for t in tasks if t["suite"] == "pricing-suite"]), 6)
+        self.assertEqual(len([t for t in tasks if t["suite"] == "athelia-bench-suite"]), 30)
         r = self._run("list-components", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(any(c["id"] == "failure_hint" for c in json.loads(r.stdout)))

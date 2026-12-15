@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "F02_java_concurrent_counter",
+  "negative_id": "wrong_getter",
+  "kind": "incomplete",
+  "description": "Synchronized but get returns count+1",
+  "expected": "fail",
+  "files": {
+    "Counter.java": "public class Counter {\n    private int count = 0;\n    private int resets = 0;\n\n    public synchronized void increment() {\n        count++;\n    }\n\n    public synchronized int get() {\n        return count + 1;\n    }\n\n    public synchronized void reset() {\n        count = 0;\n        resets++;\n    }\n\n    public synchronized int resetCount() {\n        return resets;\n    }\n}\n"
+  },
+  "delete": [],
+  "response": "Fixed concurrency."
+}

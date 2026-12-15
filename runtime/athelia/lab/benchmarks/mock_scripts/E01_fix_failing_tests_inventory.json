@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "inventory.py",
+        "content": "class Inventory:\n    def __init__(self):\n        self.stock = {}\n\n    def add(self, sku, qty):\n        if not isinstance(qty, int) or isinstance(qty, bool) or qty < 0:\n            raise ValueError(\"qty must be a non-negative integer\")\n        self.stock[sku] = self.stock.get(sku, 0) + qty\n\n    def reserve(self, sku, qty):\n        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:\n            raise ValueError(\"qty must be a positive integer\")\n        available = self.stock.get(sku, 0)\n        if qty > available:\n            raise ValueError(\"insufficient stock\")\n        remaining = available - qty\n        self.stock[sku] = remaining\n        return remaining\n"
+      }
+    },
+    {
+      "text": "Fixed inventory.reserve to validate positive quantities and prevent negative stock, raising ValueError without mutating stock on failure; tests were not modified."
+    }
+  ]
+}

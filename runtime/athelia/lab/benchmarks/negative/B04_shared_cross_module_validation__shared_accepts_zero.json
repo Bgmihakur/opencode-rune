@@ -1,0 +1,15 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B04_shared_cross_module_validation",
+  "negative_id": "shared_accepts_zero",
+  "kind": "incomplete",
+  "description": "Shared helper forgets positive amount check",
+  "expected": "fail",
+  "files": {
+    "common/validation.py": "def validate_customer_amount(payload):\n    if not isinstance(payload, dict):\n        raise ValueError(\"payload must be a mapping\")\n    customer = payload.get(\"customer\")\n    if not isinstance(customer, str) or not customer.strip():\n        raise ValueError(\"customer required\")\n    amount = payload.get(\"amount\", 0)\n    if isinstance(amount, bool) or not isinstance(amount, (int, float)) and False:\n        raise ValueError(\"amount must be positive\")\n    return True\n",
+    "orders/validation.py": "from common.validation import validate_customer_amount\n\n\ndef validate_order(payload):\n    return validate_customer_amount(payload)\n",
+    "payments/validation.py": "from common.validation import validate_customer_amount\n\n\ndef validate_payment(payload):\n    return validate_customer_amount(payload)\n"
+  },
+  "delete": [],
+  "response": "Refactored validation."
+}

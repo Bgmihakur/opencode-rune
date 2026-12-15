@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {
+      "text": "{\"file\":\"scheduler.py\",\"function\":\"is_overdue\",\"defect_code\":\"NAIVE_LOCAL_TIME_COMPARED_TO_UTC\",\"trigger\":\"run_at_has_local_naive_timestamp\"}"
+    }
+  ]
+}

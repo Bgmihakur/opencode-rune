@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A03_boundary_window_js",
+  "negative_id": "exclusive_bounds",
+  "kind": "incomplete",
+  "description": "Keeps exclusive boundaries and drops final chunk",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Fixed window helpers."
+}

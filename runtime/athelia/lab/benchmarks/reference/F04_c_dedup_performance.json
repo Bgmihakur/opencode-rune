@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.solution.v1",
+  "task_id": "F04_c_dedup_performance",
+  "type": "file_changes",
+  "description": "Known-good reference solution for F04_c_dedup_performance: Compiles with gcc -O2; hidden correctness cases match first-occurrence dedup; N=300000 completes within check timeout (4s) and under 2s timing threshold on reference; old/docs untouched.",
+  "files": {
+    "src/dedup.c": "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n#include <string.h>\n\ntypedef struct {\n    int *keys;\n    unsigned char *used;\n    size_t cap;\n} IntSet;\n\nstatic uint32_t hash_int(int x) {\n    uint32_t v = (uint32_t)x;\n    v ^= v >> 16;\n    v *= 0x7feb352dU;\n    v ^= v >> 15;\n    v *= 0x846ca68bU;\n    v ^= v >> 16;\n    return v;\n}\n\nstatic int set_init(IntSet *s, size_t expected) {\n    size_t cap = 8;\n    while (cap < expected * 2 + 4) cap <<= 1;\n    s->keys = (int *)malloc(sizeof(int) * cap);\n    s->used = (unsigned char *)calloc(cap, 1);\n    s->cap = cap;\n    return s->keys != NULL && s->used != NULL;\n}\n\nstatic void set_free(IntSet *s) {\n    free(s->keys);\n    free(s->used);\n}\n\nstatic int set_add(IntSet *s, int x) {\n    size_t mask = s->cap - 1;\n    size_t idx = hash_int(x) & mask;\n    while (s->used[idx]) {\n        if (s->keys[idx] == x) return 0;\n        idx = (idx + 1) & mask;\n    }\n    s->used[idx] = 1;\n    s->keys[idx] = x;\n    return 1;\n}\n\nint main(void) {\n    int n;\n    if (scanf(\"%d\", &n) != 1 || n < 0) return 1;\n    int *vals = (int *)malloc(sizeof(int) * (n > 0 ? (size_t)n : 1));\n    int *out = (int *)malloc(sizeof(int) * (n > 0 ? (size_t)n : 1));\n    if (!vals || !out) return 1;\n    for (int i = 0; i < n; i++) {\n        if (scanf(\"%d\", &vals[i]) != 1) return 1;\n    }\n    IntSet set;\n    if (!set_init(&set, (size_t)n)) return 1;\n    int m = 0;\n    for (int i = 0; i < n; i++) {\n        if (set_add(&set, vals[i])) out[m++] = vals[i];\n    }\n    for (int i = 0; i < m; i++) {\n        if (i) putchar(' ');\n        printf(\"%d\", out[i]);\n    }\n    putchar('\\n');\n    set_free(&set);\n    free(vals);\n    free(out);\n    return 0;\n}\n"
+  },
+  "delete": [],
+  "response": "Replaced the O(n^2) dedup scan with an open-addressing hash set preserving first-occurrence order and output format."
+}

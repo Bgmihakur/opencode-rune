@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "C05_implementation_point_stage_hook",
+  "negative_id": "legacy_registry",
+  "kind": "wrong_answer",
+  "description": "Points at deprecated legacy registry",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "{\"file\":\"pipeline/legacy.py\",\"symbol\":\"LegacyStages.register\",\"used_by\":\"pipeline/runner.py\"}"
+}

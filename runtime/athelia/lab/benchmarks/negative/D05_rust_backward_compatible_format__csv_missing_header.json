@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D05_rust_backward_compatible_format",
+  "negative_id": "csv_missing_header",
+  "kind": "incomplete",
+  "description": "Prints only the CSV data line without header",
+  "expected": "fail",
+  "files": {
+    "src/main.rs": "use std::env;\n\nfn main() {\n    let args: Vec<String> = env::args().skip(1).collect();\n    if args.iter().any(|a| a == \"--help\") {\n        println!(\"usage: tool [--format json|csv] [--legacy] NAME\");\n        return;\n    }\n    let legacy = args.iter().any(|a| a == \"--legacy\");\n    let mut format = String::from(\"json\");\n    let mut name: Option<String> = None;\n    let mut i = 0;\n    while i < args.len() {\n        match args[i].as_str() {\n            \"--format\" => {\n                i += 1;\n                if i < args.len() {\n                    format = args[i].clone();\n                }\n            }\n            \"--legacy\" => {}\n            other => name = Some(other.to_string()),\n        }\n        i += 1;\n    }\n    let name = match name {\n        Some(n) => n,\n        None => {\n            eprintln!(\"missing name\");\n            std::process::exit(2);\n        }\n    };\n    match format.as_str() {\n        \"json\" => {\n            if legacy {\n                println!(\"{{\\\"name\\\":\\\"{}\\\",\\\"legacy\\\":true}}\", name);\n            } else {\n                println!(\"{{\\\"name\\\":\\\"{}\\\",\\\"format\\\":\\\"json\\\"}}\", name);\n            }\n        }\n        \"csv\" => {\n            println!(\"{},csv\", name);\n        }\n        _ => {\n            eprintln!(\"unsupported format\");\n            std::process::exit(2);\n        }\n    }\n}\n"
+  },
+  "delete": [],
+  "response": "Added CSV format."
+}

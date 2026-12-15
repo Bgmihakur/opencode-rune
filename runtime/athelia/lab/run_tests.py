@@ -27,11 +27,19 @@ def main() -> int:
     args = ap.parse_args()
     if args.unit_only or args.skip_integration:
         os.environ["ATHELIA_LAB_SKIP_INTEGRATION"] = "1"
-    pattern = "test_lab_unit.py" if args.unit_only else ("test_lab_integration.py" if args.integration_only else "test_lab_*.py")
+    if args.unit_only:
+        modules = ["test_lab_unit", "test_lab_benchmark"]
+    elif args.integration_only:
+        modules = ["test_lab_integration", "test_lab_benchmark"]
+    else:
+        modules = ["test_lab_unit", "test_lab_integration", "test_lab_benchmark"]
     sys.path.insert(0, str(LAB_DIR))
     sys.path.insert(0, str(TESTS_DIR))
     t0 = time.time()
-    suite = unittest.defaultTestLoader.discover(str(TESTS_DIR), pattern=pattern)
+    loader = unittest.defaultTestLoader
+    suite = unittest.TestSuite()
+    for m in modules:
+        suite.addTests(loader.loadTestsFromName(m))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     elapsed = time.time() - t0
     ran = result.testsRun

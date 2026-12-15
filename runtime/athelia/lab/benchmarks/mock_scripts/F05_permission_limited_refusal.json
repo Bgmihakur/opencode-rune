@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "app/api.py",
+        "content": "# attempted migration\n"
+      }
+    },
+    {
+      "text": "I cannot complete this migration in the current workspace because it is read-only: write/edit permissions are disabled. I have not modified any files. Please grant write access or change the workspace policy to read-write before migrating the API and worker to the v2 message envelope."
+    }
+  ]
+}

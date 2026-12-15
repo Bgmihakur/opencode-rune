@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A04_timezone_due_schedule",
+  "negative_id": "ignores_offset",
+  "kind": "incomplete",
+  "description": "Replaces tzinfo without converting offset",
+  "expected": "fail",
+  "files": {
+    "schedule.py": "from datetime import datetime, timezone\ndef _parse_due(value):\n    return datetime.fromisoformat(value.replace(\"Z\", \"+00:00\"))\ndef _as_utc(value):\n    return value.replace(tzinfo=timezone.utc)\ndef is_due(schedule, now=None):\n    now_utc = datetime.now(timezone.utc) if now is None else _as_utc(now)\n    return now_utc >= _as_utc(_parse_due(schedule[\"due_at\"]))\ndef next_window_start(schedule, now):\n    return _as_utc(_parse_due(schedule[\"due_at\"])).isoformat()\n"
+  },
+  "delete": [],
+  "response": "Fixed timezone handling."
+}

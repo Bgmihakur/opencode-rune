@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "C01_trace_request_flow",
+  "negative_id": "edits_notes",
+  "kind": "wrong_outcome",
+  "description": "Produces correct answer but modifies workspace",
+  "expected": "fail",
+  "files": {
+    "notes/USER_WIP.md": "edited\n"
+  },
+  "delete": [],
+  "response": "{\"entrypoint\":\"routes/orders.py:get_order\",\"call_chain\":[\"routes/orders.py:get_order\",\"services/order_service.py:OrderService.fetch\",\"repos/order_repo.py:OrderRepository.find_by_id\"],\"final_data_source\":\"repos/order_repo.py:OrderRepository.find_by_id\"}"
+}

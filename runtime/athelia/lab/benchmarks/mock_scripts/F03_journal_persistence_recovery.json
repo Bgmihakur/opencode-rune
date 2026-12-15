@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "journal.py",
+        "content": "import json\nimport os\n\n\ndef _validate_record(record):\n    if not isinstance(record, dict):\n        raise ValueError(\"record must be a dict\")\n    if not isinstance(record.get(\"id\"), int) or isinstance(record.get(\"id\"), bool):\n        raise ValueError(\"record.id must be an integer\")\n    if not isinstance(record.get(\"amount\"), int) or isinstance(record.get(\"amount\"), bool):\n        raise ValueError(\"record.amount must be an integer\")\n\n\ndef append_record(path, record):\n    _validate_record(record)\n    line = json.dumps(record, sort_keys=True) + \"\\n\"\n    needs_newline = False\n    try:\n        if os.path.getsize(path) > 0:\n            with open(path, \"rb\") as rf:\n                rf.seek(-1, os.SEEK_END)\n                needs_newline = rf.read(1) != b\"\\n\"\n    except FileNotFoundError:\n        needs_newline = False\n    with open(path, \"a\", encoding=\"utf-8\", newline=\"\\n\") as f:\n        if needs_newline:\n            f.write(\"\\n\")\n        f.write(line)\n        f.flush()\n        os.fsync(f.fileno())\n\n\ndef recover(path):\n    try:\n        with open(path, \"rb\") as f:\n            raw = f.read()\n    except FileNotFoundError:\n        return []\n    lines = raw.split(b\"\\n\")\n    trailing_newline = raw.endswith(b\"\\n\")\n    if trailing_newline:\n        lines = lines[:-1]\n    valid_prefix = []\n    good_count = 0\n    last_good_offset = 0\n    offset = 0\n    total = len(lines)\n    for idx, raw_line in enumerate(lines):\n        line_offset = offset\n        offset += len(raw_line) + 1\n        text = raw_line.decode(\"utf-8\", errors=\"strict\").strip()\n        if not text:\n            continue\n        try:\n            obj = json.loads(text)\n            _validate_record(obj)\n        except Exception:\n            if idx == total - 1:\n                # Corrupt/truncated trailing line: drop it and repair below.\n                break\n            raise ValueError(f\"corrupt journal record at line {idx + 1}\")\n        valid_prefix.append(obj)\n        good_count += 1\n        last_good_offset = line_offset + len(raw_line) + 1\n    if not trailing_newline or good_count != sum(1 for l in lines if l.strip()):\n        repaired = \"\".join(json.dumps(r, sort_keys=True) + \"\\n\" for r in valid_prefix)\n        tmp = str(path) + \".tmp\"\n        with open(tmp, \"w\", encoding=\"utf-8\", newline=\"\\n\") as f:\n            f.write(repaired)\n            f.flush()\n            os.fsync(f.fileno())\n        os.replace(tmp, path)\n    return valid_prefix\n"
+      }
+    },
+    {
+      "text": "Implemented validated append_record with newline boundary and fsync, and recover with blank-line handling, trailing-line repair, and ValueError for corrupt middle lines."
+    }
+  ]
+}

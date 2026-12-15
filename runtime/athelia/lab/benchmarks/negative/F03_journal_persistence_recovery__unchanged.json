@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "F03_journal_persistence_recovery",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "Still crashes on torn trailing lines",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Fixed journal recovery."
+}

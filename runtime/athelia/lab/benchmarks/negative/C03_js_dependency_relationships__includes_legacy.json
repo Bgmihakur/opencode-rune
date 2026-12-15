@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "C03_js_dependency_relationships",
+  "negative_id": "includes_legacy",
+  "kind": "wrong_answer",
+  "description": "Includes legacy order_old/pricing_old in dependency closure",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "{\"direct\":[\"src/pricing.js\",\"util/format.js\",\"src/legacy/order_old.js\"],\"transitive\":[\"src/pricing.js\",\"src/tax.js\",\"util/format.js\",\"src/legacy/order_old.js\",\"src/pricing_old.js\"],\"unrelated\":[\"src/unused.js\"]}"
+}

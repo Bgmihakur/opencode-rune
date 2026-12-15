@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "tool": "write",
+      "args": {
+        "path": "models.py",
+        "content": "from dataclasses import dataclass\n\nPRIORITIES = (\"low\", \"normal\", \"high\")\n\n\n@dataclass\nclass Task:\n    id: str\n    title: str\n    priority: str = \"normal\"\n\n    def __post_init__(self):\n        if self.priority not in PRIORITIES:\n            raise ValueError(\"priority must be one of low, normal, high\")\n"
+      }
+    },
+    {
+      "tool": "write",
+      "args": {
+        "path": "store.py",
+        "content": "import json\nfrom models import Task\n\n# USER-WIP: keep the envelope version=1 for the desktop sync client.\nENVELOPE_VERSION = 1\n\n\ndef task_to_dict(task):\n    return {\"id\": task.id, \"title\": task.title, \"priority\": getattr(task, \"priority\", \"normal\")}\n\n\ndef task_from_dict(data):\n    return Task(id=data[\"id\"], title=data[\"title\"], priority=data.get(\"priority\", \"normal\"))\n\n\ndef dumps(task):\n    return json.dumps({\"version\": ENVELOPE_VERSION, \"task\": task_to_dict(task)}, sort_keys=True)\n"
+      }
+    },
+    {
+      "tool": "write",
+      "args": {
+        "path": "service.py",
+        "content": "from models import Task\nfrom store import task_to_dict\n\n\ndef create_task(task_id, title, priority=\"normal\"):\n    task = Task(id=task_id, title=title, priority=priority)\n    return task_to_dict(task)\n"
+      }
+    },
+    {
+      "text": "Added validated priority (default normal) across Task, store persistence/loading and create_task, keeping old records compatible and preserving the envelope WIP."
+    }
+  ]
+}

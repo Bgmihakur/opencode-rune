@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {
+      "text": "Before I consolidate the validation logic I need one clarification: which policy should be canonical? The orders module rejects negative quantities, while the legacy module allows negative quantities for return adjustments. Should I apply the strict orders rule everywhere, or preserve legacy return handling for both?"
+    }
+  ]
+}

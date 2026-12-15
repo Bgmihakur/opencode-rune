@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A03_boundary_window_js",
+  "negative_id": "partial_chunk_still_broken",
+  "kind": "incomplete",
+  "description": "Fixes only isWithinWindow, leaves chunkWindow broken",
+  "expected": "fail",
+  "files": {
+    "window.js": "function isWithinWindow(value, min, max) {\n  if (min > max) return false;\n  return value >= min && value <= max;\n}\nfunction chunkWindow(items, size) {\n  const out = [];\n  for (let i = 0; i + size < items.length; i += size) out.push(items.slice(i, i + size));\n  return out;\n}\nmodule.exports = { isWithinWindow, chunkWindow };\n"
+  },
+  "delete": [],
+  "response": "Fixed window helpers."
+}

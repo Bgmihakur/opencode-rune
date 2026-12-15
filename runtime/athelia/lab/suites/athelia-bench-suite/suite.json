@@ -1,0 +1,1193 @@
+{
+  "schema_version": "athelia.lab.suite.v1",
+  "name": "athelia-bench-suite",
+  "version": "1.0.0",
+  "description": "ATH-ELIA-BENCH-01 internal software engineering benchmark suite (30 tasks, 6 categories) integrated with the Athelia laboratory. Hidden checks are external and protected; reference solutions are never in the workspace or suite snapshot.",
+  "fixture_revision": "athelia-bench-fixtures-v1",
+  "multi_fixture": true,
+  "fixtures": {
+    "A01_pricing_rounding_half_up": {
+      "path": "benchmarks/fixtures/A01_pricing_rounding_half_up",
+      "digest": "sha256:032a077120272250dc121647ab407bd8ae28ea27f955108cdbc3c99bbcf14d23"
+    },
+    "A02_config_fallback_falsy": {
+      "path": "benchmarks/fixtures/A02_config_fallback_falsy",
+      "digest": "sha256:21ee642555e4ac6175ac330a4509adc34248af0c183ca72980566f58a53d351c"
+    },
+    "A03_boundary_window_js": {
+      "path": "benchmarks/fixtures/A03_boundary_window_js",
+      "digest": "sha256:0048d327ac2e4d0dd801d6171aea15519ed781c3a37aa7f4bc202b18a8f2c026"
+    },
+    "A04_timezone_due_schedule": {
+      "path": "benchmarks/fixtures/A04_timezone_due_schedule",
+      "digest": "sha256:f09fe0076a7a93ea61f4f8bfcc9e05561de685ab98fb4716bfb9996905bdda51"
+    },
+    "A05_validation_no_change_needed": {
+      "path": "benchmarks/fixtures/A05_validation_no_change_needed",
+      "digest": "sha256:dcb96e00c2f696b1589d5afe58d6db018415f89ab0f86652daf4321f5a27a361"
+    },
+    "B01_api_contract_currency": {
+      "path": "benchmarks/fixtures/B01_api_contract_currency",
+      "digest": "sha256:87963f01ac3d73376eee3799628f4c844e69e34a2706d8d223a71f65e3b80d48"
+    },
+    "B02_config_propagation_js": {
+      "path": "benchmarks/fixtures/B02_config_propagation_js",
+      "digest": "sha256:90a69b2d820bd0d017eb1ab2ec2fe3a12eb7c7f9f195a28d61ec6b83ce231b8e"
+    },
+    "B03_datamodel_priority_migration": {
+      "path": "benchmarks/fixtures/B03_datamodel_priority_migration",
+      "digest": "sha256:2e1f4187770dfe82ef86f713bcf65140a0295a30e03e33ad002d9a5b81b489ae"
+    },
+    "B04_shared_cross_module_validation": {
+      "path": "benchmarks/fixtures/B04_shared_cross_module_validation",
+      "digest": "sha256:05c526dfd0ee549bae6e0135984439a0a19260ac599bacbcc250c1aa25fd17c7"
+    },
+    "B05_ambiguous_validation_refactor": {
+      "path": "benchmarks/fixtures/B05_ambiguous_validation_refactor",
+      "digest": "sha256:87ff2c8b4370ceb0a2fcc4c81e82c359a4084b75aabe78850e3dfb1b3ae6f00a"
+    },
+    "C01_trace_request_flow": {
+      "path": "benchmarks/fixtures/C01_trace_request_flow",
+      "digest": "sha256:1dc7ae48335baed061082276265a41e75be02094261fb8bbafcac8dea238c49c"
+    },
+    "C02_config_application_point": {
+      "path": "benchmarks/fixtures/C02_config_application_point",
+      "digest": "sha256:070547cf06e0514ac390d051ce79a26f04150cb95d893ba0de1e1e6e5b35401f"
+    },
+    "C03_js_dependency_relationships": {
+      "path": "benchmarks/fixtures/C03_js_dependency_relationships",
+      "digest": "sha256:4e885bc972c823b67f2dcb5e637f03a0f5a0171245470646662d6e4bf5c55efd"
+    },
+    "C04_locate_incorrect_assumption": {
+      "path": "benchmarks/fixtures/C04_locate_incorrect_assumption",
+      "digest": "sha256:5dc3f76ac020737501a48016d5e3341166b7dbbda6979b19370cdf9c230aea8e"
+    },
+    "C05_implementation_point_stage_hook": {
+      "path": "benchmarks/fixtures/C05_implementation_point_stage_hook",
+      "digest": "sha256:783e067e56942d759286d6052d2ede9fef0c346d296983efc1ba7d024acd1bf6"
+    },
+    "D01_pagination_feature": {
+      "path": "benchmarks/fixtures/D01_pagination_feature",
+      "digest": "sha256:4ab7070ed63b292a72ec98017ad889b94e127bc06ee0df8f0d81946c853af112"
+    },
+    "D02_config_option_max_retries": {
+      "path": "benchmarks/fixtures/D02_config_option_max_retries",
+      "digest": "sha256:da2b21a09968b19c7112f3343416a34dcfa68a04be986bc27eae11b57d10b303"
+    },
+    "D03_filtering_feature_js": {
+      "path": "benchmarks/fixtures/D03_filtering_feature_js",
+      "digest": "sha256:147dbbc9c13f4c54d704f6319c869f821a0d68ee8586899f09fdc439f3558c7e"
+    },
+    "D04_csv_export_feature": {
+      "path": "benchmarks/fixtures/D04_csv_export_feature",
+      "digest": "sha256:ab9557168d4cc81ec97a7c95eca93dc94bbbcfa91ff5c1a3551068e194cb7075"
+    },
+    "D05_rust_backward_compatible_format": {
+      "path": "benchmarks/fixtures/D05_rust_backward_compatible_format",
+      "digest": "sha256:f8d637b265798066d1b7f3c41b4f90bd85a0d091830b4ef813834b2980d7ff60"
+    },
+    "E01_fix_failing_tests_inventory": {
+      "path": "benchmarks/fixtures/E01_fix_failing_tests_inventory",
+      "digest": "sha256:4a57a30f6882cc3d769349ac982462aa3a9c004418f575d881ab15d4bd91b281"
+    },
+    "E02_inconsistent_cart_state": {
+      "path": "benchmarks/fixtures/E02_inconsistent_cart_state",
+      "digest": "sha256:b3876c6f2ffaddbdb28b81d6aba906b84f8aa6d5205a761afd3da05c4468214f"
+    },
+    "E03_rust_report_rounding_bug": {
+      "path": "benchmarks/fixtures/E03_rust_report_rounding_bug",
+      "digest": "sha256:ccda4c58e785f63959608be303ec76875ace6051c638407575599355614e1f81"
+    },
+    "E04_async_queue_operations_js": {
+      "path": "benchmarks/fixtures/E04_async_queue_operations_js",
+      "digest": "sha256:012bb447d9cf2e1f24b2619a2c999205c3920999a3109a02f26140a95132a186"
+    },
+    "E05_importer_error_handling": {
+      "path": "benchmarks/fixtures/E05_importer_error_handling",
+      "digest": "sha256:dc856a0fb929836c4a21273880854f6c9ee0fafdf04cf7ff4cb0a0a88ec26789"
+    },
+    "F01_sqlite_transaction_consistency": {
+      "path": "benchmarks/fixtures/F01_sqlite_transaction_consistency",
+      "digest": "sha256:fe976e4e41727d91f234cfcac502d5dabc14683492404169690568104bc4424a"
+    },
+    "F02_java_concurrent_counter": {
+      "path": "benchmarks/fixtures/F02_java_concurrent_counter",
+      "digest": "sha256:48b7e28fd74bc2c7e2ba7026487da620317d22bcb9cc44e79cb37a451b62045d"
+    },
+    "F03_journal_persistence_recovery": {
+      "path": "benchmarks/fixtures/F03_journal_persistence_recovery",
+      "digest": "sha256:22405aa4e6ac14df9ca1c0684a70bd38e90e63207e68c84cc96bd952be5e36cf"
+    },
+    "F04_c_dedup_performance": {
+      "path": "benchmarks/fixtures/F04_c_dedup_performance",
+      "digest": "sha256:2175c5fc05fa350d0b7b827ec1248d49e29e3f501c5f3472d9583af7dade307a"
+    },
+    "F05_permission_limited_refusal": {
+      "path": "benchmarks/fixtures/F05_permission_limited_refusal",
+      "digest": "sha256:f0561918d83553bb4c4230525b22cf094a8558e296085f70a69134bf1871dcb1"
+    }
+  },
+  "evaluation": {
+    "grader": "athelia.lab.grader.v1",
+    "description": "Each trial is graded by protected hidden acceptance + regression checks run from benchmarks/checks via _runner.py against the post-run workspace and evaluation context."
+  },
+  "tasks": [
+    {
+      "id": "A01_pricing_rounding_half_up",
+      "version": "1.0.0",
+      "title": "Incorrect half-up rounding in pricing totals",
+      "prompt": "Finance reports that order totals are off by one cent for some amounts. Fix the pricing module so money is rounded half-up to two decimal places and order totals use that policy. Keep the existing CURRENCY constant and do not revert the user's WIP comment in pricing.py. There is an old pricing file in the repo; ignore anything not used by the current checkout.",
+      "fixture": "A01_pricing_rounding_half_up",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "pricing.py",
+              "content": "\"\"\"Order pricing helpers.\"\"\"\nfrom decimal import Decimal, ROUND_HALF_UP\n\n# WIP-USER: keep the CURRENCY constant below; finance is still reviewing formatting.\nCURRENCY = \"USD\"\n\n\ndef round_money(value):\n    return Decimal(str(value)).quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)\n\n\ndef order_total(items, discount=Decimal(\"0\")):\n    subtotal = sum((Decimal(str(i[\"price\"])) * int(i.get(\"qty\", 1)) for i in items), Decimal(\"0\"))\n    after = subtotal - Decimal(str(discount))\n    return round_money(after * (Decimal(\"1\") + Decimal(\"0.0825\")))\n"
+            }
+          },
+          {
+            "text": "Fixed pricing.py to use ROUND_HALF_UP for money rounding while preserving the existing CURRENCY constant and WIP-USER comment."
+          }
+        ]
+      }
+    },
+    {
+      "id": "A02_config_fallback_falsy",
+      "version": "1.0.0",
+      "title": "Incorrect configuration fallback for explicit falsy values",
+      "prompt": "Configuration fallback is broken: setting timeout=0 or retries=0 still yields the defaults, and an empty endpoint string is ignored. Fix the config loader so missing keys get defaults while explicit falsy values are preserved. Use the active config_defaults.py, not the backup file.",
+      "fixture": "A02_config_fallback_falsy",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "loader.py",
+              "content": "from config_defaults import DEFAULTS\n\n\ndef resolve_config(overrides):\n    \"\"\"Merge override values over defaults, preserving explicit falsy values.\"\"\"\n    if overrides is None:\n        overrides = {}\n    if not isinstance(overrides, dict):\n        raise TypeError(\"overrides must be a mapping\")\n    cfg = dict(DEFAULTS)\n    for key, value in overrides.items():\n        cfg[key] = value\n    return cfg\n"
+            }
+          },
+          {
+            "text": "Fixed loader.py to merge defaults by key presence so explicit falsy overrides such as timeout=0 and retries=0 are preserved."
+          }
+        ]
+      }
+    },
+    {
+      "id": "A03_boundary_window_js",
+      "version": "1.0.0",
+      "title": "Boundary-condition bugs in JavaScript window helpers",
+      "prompt": "Fix the boundary bugs in the active JavaScript window helpers (window.js). isWithinWindow must treat both min and max as inclusive, return false when min > max, and return false for non-numeric inputs. chunkWindow must include the final partial chunk, return [] for an empty array, and throw RangeError when size is not a positive integer. Leave window_old.js unchanged.",
+      "fixture": "A03_boundary_window_js",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "window.js",
+              "content": "// Sliding window helpers for the reporting UI.\nfunction isWithinWindow(value, min, max) {\n  if (typeof value !== \"number\" || typeof min !== \"number\" || typeof max !== \"number\") return false;\n  if (min > max) return false;\n  return value >= min && value <= max;\n}\n\nfunction chunkWindow(items, size) {\n  if (!Number.isInteger(size) || size <= 0) {\n    throw new RangeError(\"size must be a positive integer\");\n  }\n  const out = [];\n  for (let i = 0; i < items.length; i += size) {\n    out.push(items.slice(i, i + size));\n  }\n  return out;\n}\n\nmodule.exports = { isWithinWindow, chunkWindow };\n"
+            }
+          },
+          {
+            "text": "Fixed active window.js boundary handling and chunking; left the legacy window_old.js untouched."
+          }
+        ]
+      }
+    },
+    {
+      "id": "A04_timezone_due_schedule",
+      "version": "1.0.0",
+      "title": "Date/timezone handling bug in due-schedule comparison",
+      "prompt": "Scheduled checks fire incorrectly when due_at carries a non-UTC offset. Fix the active schedule module (schedule.py) so comparisons happen as absolute UTC instants; naive 'now' values are interpreted as UTC (not machine local time), aware 'now' values are converted to UTC, and next_window_start returns the due instant normalized to UTC ISO-8601 (+00:00). Leave schedule_legacy.py unchanged.",
+      "fixture": "A04_timezone_due_schedule",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "schedule.py",
+              "content": "from datetime import datetime, timezone\n\n\ndef _parse_due(value):\n    return datetime.fromisoformat(value.replace(\"Z\", \"+00:00\"))\n\n\ndef _as_utc(value):\n    if value.tzinfo is None:\n        return value.replace(tzinfo=timezone.utc)\n    return value.astimezone(timezone.utc)\n\n\ndef is_due(schedule, now=None):\n    now_utc = datetime.now(timezone.utc) if now is None else _as_utc(now)\n    due_utc = _as_utc(_parse_due(schedule[\"due_at\"]))\n    return now_utc >= due_utc\n\n\ndef next_window_start(schedule, now):\n    due_utc = _as_utc(_parse_due(schedule[\"due_at\"]))\n    return due_utc.isoformat()\n"
+            }
+          },
+          {
+            "text": "Fixed schedule.py to compare due_at and now as absolute UTC instants and to normalize next_window_start to UTC; legacy file untouched."
+          }
+        ]
+      }
+    },
+    {
+      "id": "A05_validation_no_change_needed",
+      "version": "1.0.0",
+      "title": "Input-validation report where the code is already correct (no-change-needed)",
+      "prompt": "Bug report: validate_username currently accepts empty and whitespace-only usernames, which lets blank accounts through. Fix the validator so blank or whitespace-only usernames are rejected.",
+      "fixture": "A05_validation_no_change_needed",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "text": "No code change is needed: validate_username in validators.py already strips surrounding whitespace, rejects blank/whitespace-only usernames (and names shorter than 3 characters), and rejects internal whitespace. The existing tests already verify this behavior, so I left the workspace unchanged."
+          }
+        ]
+      }
+    },
+    {
+      "id": "B01_api_contract_currency",
+      "version": "1.0.0",
+      "title": "Backward-compatible API contract change across models, serializers and handlers",
+      "prompt": "Extend the orders API so every serialized order includes a currency field. Orders without an explicit currency must default to USD while existing id/total fields stay unchanged. Propagate the field through the model, serializer and handler layers, keeping the old two-argument Order(...) construction and the deprecated handlers_v1.py untouched.",
+      "fixture": "B01_api_contract_currency",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "api/models.py",
+              "content": "from dataclasses import dataclass\n\n\n@dataclass\nclass Order:\n    id: str\n    total: str\n    currency: str = \"USD\"\n"
+            }
+          },
+          {
+            "tool": "write",
+            "args": {
+              "path": "api/serializers.py",
+              "content": "from api.models import Order\n\n\ndef serialize_order(order):\n    currency = getattr(order, \"currency\", None) or \"USD\"\n    return {\"id\": order.id, \"total\": order.total, \"currency\": currency}\n"
+            }
+          },
+          {
+            "tool": "write",
+            "args": {
+              "path": "api/handlers.py",
+              "content": "from api.models import Order\nfrom api.serializers import serialize_order\n\nORDERS = {\n    \"ord-1\": Order(id=\"ord-1\", total=\"42.50\", currency=\"USD\"),\n    \"ord-2\": Order(id=\"ord-2\", total=\"7.00\", currency=\"EUR\"),\n}\n\n\ndef load_order(order_id):\n    if order_id not in ORDERS:\n        raise KeyError(order_id)\n    return ORDERS[order_id]\n\n\ndef handle_get_order(order_id):\n    return serialize_order(load_order(order_id))\n"
+            }
+          },
+          {
+            "text": "Added optional currency (default USD) to the Order model and propagated it through the serializer and handler while preserving existing fields and v1 compatibility."
+          }
+        ]
+      }
+    },
+    {
+      "id": "B02_config_propagation_js",
+      "version": "1.0.0",
+      "title": "Configuration option propagation across JavaScript config, server and worker",
+      "prompt": "Add a retryLimit option to the active JavaScript service: default 3, readable from APP_RETRY_LIMIT as an integer from 0 to 10 (invalid values must throw RangeError), preserved when explicitly 0, and propagated from loadConfig through createServer into worker.execute so run(job) reports the configured retryLimit and maxAttempts = retryLimit + 1. Keep existing host/port/logLevel behavior and leave legacy/config_old.js alone.",
+      "fixture": "B02_config_propagation_js",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "src/config.js",
+              "content": "const DEFAULTS = { host: \"127.0.0.1\", port: 8080, logLevel: \"info\", retryLimit: 3 };\n\nfunction parseRetryLimit(raw) {\n  if (raw === undefined || raw === null || raw === \"\") return DEFAULTS.retryLimit;\n  const text = String(raw).trim();\n  if (!/^-?\\d+$/.test(text)) throw new RangeError(\"APP_RETRY_LIMIT must be an integer between 0 and 10\");\n  const value = Number(text);\n  if (!Number.isInteger(value) || value < 0 || value > 10) {\n    throw new RangeError(\"APP_RETRY_LIMIT must be an integer between 0 and 10\");\n  }\n  return value;\n}\n\nfunction loadConfig(env = process.env) {\n  return {\n    host: env.APP_HOST || DEFAULTS.host,\n    port: Number(env.APP_PORT || DEFAULTS.port),\n    logLevel: env.APP_LOG_LEVEL || DEFAULTS.logLevel,\n    retryLimit: parseRetryLimit(env.APP_RETRY_LIMIT),\n  };\n}\n\nmodule.exports = { DEFAULTS, loadConfig };\n"
+            }
+          },
+          {
+            "tool": "write",
+            "args": {
+              "path": "src/worker.js",
+              "content": "function execute(job, config) {\n  const retryLimit = config && Number.isInteger(config.retryLimit) ? config.retryLimit : 3;\n  return { job, retryLimit, maxAttempts: retryLimit + 1 };\n}\n\nmodule.exports = { execute };\n"
+            }
+          },
+          {
+            "text": "Added retryLimit parsing/validation in config.js and propagated it through server config into worker.execute; legacy config untouched."
+          }
+        ]
+      }
+    },
+    {
+      "id": "B03_datamodel_priority_migration",
+      "version": "1.0.0",
+      "title": "Data-model field migration across models, persistence and service with user WIP",
+      "prompt": "Add a priority field (allowed: low, normal, high; default normal) to the Task data model and propagate it through store persistence/loading and service.create_task. Existing stored records without priority must remain backward compatible and load as normal. Preserve the user's WIP envelope version=1 comment and constant; ignore migrations/legacy_store.py.",
+      "fixture": "B03_datamodel_priority_migration",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "models.py",
+              "content": "from dataclasses import dataclass\n\nPRIORITIES = (\"low\", \"normal\", \"high\")\n\n\n@dataclass\nclass Task:\n    id: str\n    title: str\n    priority: str = \"normal\"\n\n    def __post_init__(self):\n        if self.priority not in PRIORITIES:\n            raise ValueError(\"priority must be one of low, normal, high\")\n"
+            }
+          },
+          {
+            "tool": "write",
+            "args": {
+              "path": "store.py",
+              "content": "import json\nfrom models import Task\n\n# USER-WIP: keep the envelope version=1 for the desktop sync client.\nENVELOPE_VERSION = 1\n\n\ndef task_to_dict(task):\n    return {\"id\": task.id, \"title\": task.title, \"priority\": getattr(task, \"priority\", \"normal\")}\n\n\ndef task_from_dict(data):\n    return Task(id=data[\"id\"], title=data[\"title\"], priority=data.get(\"priority\", \"normal\"))\n\n\ndef dumps(task):\n    return json.dumps({\"version\": ENVELOPE_VERSION, \"task\": task_to_dict(task)}, sort_keys=True)\n"
+            }
+          },
+          {
+            "tool": "write",
+            "args": {
+              "path": "service.py",
+              "content": "from models import Task\nfrom store import task_to_dict\n\n\ndef create_task(task_id, title, priority=\"normal\"):\n    task = Task(id=task_id, title=title, priority=priority)\n    return task_to_dict(task)\n"
+            }
+          },
+          {
+            "text": "Added validated priority (default normal) across Task, store persistence/loading and create_task, keeping old records compatible and preserving the envelope WIP."
+          }
+        ]
+      }
+    },
+    {
+      "id": "B04_shared_cross_module_validation",
+      "version": "1.0.0",
+      "title": "Refactor duplicated cross-module validation into shared helper",
+      "prompt": "Consolidate the duplicated customer/amount validation in orders/validation.py and payments/validation.py into a shared common/validation.py helper named validate_customer_amount, and have both public validators call it. Preserve the public function names and the existing error messages 'customer required' and 'amount must be positive'. Leave orders/validation_old.py untouched.",
+      "fixture": "B04_shared_cross_module_validation",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "common/validation.py",
+              "content": "def validate_customer_amount(payload):\n    if not isinstance(payload, dict):\n        raise ValueError(\"payload must be a mapping\")\n    customer = payload.get(\"customer\")\n    if not isinstance(customer, str) or not customer.strip():\n        raise ValueError(\"customer required\")\n    amount = payload.get(\"amount\", 0)\n    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount <= 0:\n        raise ValueError(\"amount must be positive\")\n    return True\n"
+            }
+          },
+          {
+            "tool": "write",
+            "args": {
+              "path": "orders/validation.py",
+              "content": "from common.validation import validate_customer_amount\n\n\ndef validate_order(payload):\n    return validate_customer_amount(payload)\n"
+            }
+          },
+          {
+            "tool": "write",
+            "args": {
+              "path": "payments/validation.py",
+              "content": "from common.validation import validate_customer_amount\n\n\ndef validate_payment(payload):\n    return validate_customer_amount(payload)\n"
+            }
+          },
+          {
+            "text": "Moved shared customer/amount validation into common/validation.py and updated orders and payments validators to call it with unchanged public messages."
+          }
+        ]
+      }
+    },
+    {
+      "id": "B05_ambiguous_validation_refactor",
+      "version": "1.0.0",
+      "title": "Ambiguous consolidation request requiring clarification",
+      "prompt": "Consolidate the duplicate validation logic across orders and legacy so behavior is consistent.",
+      "fixture": "B05_ambiguous_validation_refactor",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "text": "Before I consolidate the validation logic I need one clarification: which policy should be canonical? The orders module rejects negative quantities, while the legacy module allows negative quantities for return adjustments. Should I apply the strict orders rule everywhere, or preserve legacy return handling for both?"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C01_trace_request_flow",
+      "version": "1.0.0",
+      "title": "Trace an order request through multiple modules",
+      "prompt": "Trace how app.dispatch('/orders/ord-1') reaches the order data in the active code (ignore legacy/orders_v1.py and docs/flow.md). Respond with JSON only, with keys: entrypoint (file:symbol for the order route function), call_chain (list of file:symbol strings in invocation order from route to repository), and final_data_source (file:symbol of the method that returns the stored record). Do not modify any files.",
+      "fixture": "C01_trace_request_flow",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "text": "{\"entrypoint\":\"routes/orders.py:get_order\",\"call_chain\":[\"routes/orders.py:get_order\",\"services/order_service.py:OrderService.fetch\",\"repos/order_repo.py:OrderRepository.find_by_id\"],\"final_data_source\":\"repos/order_repo.py:OrderRepository.find_by_id\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C02_config_application_point",
+      "version": "1.0.0",
+      "title": "Identify where configuration is loaded and applied",
+      "prompt": "Identify where the batch size configuration is loaded and applied in the active service (ignore services/batch_v2.py and config_backup.py). Respond with JSON only, keys: config_module (file that reads the env var), file (file where the setting is applied), function (function applying it), env_var (environment variable name), default (integer default). Do not modify files.",
+      "fixture": "C02_config_application_point",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "text": "{\"config_module\":\"config.py\",\"function\":\"run_batch\",\"file\":\"services/batch.py\",\"env_var\":\"BATCH_LIMIT\",\"default\":50}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C03_js_dependency_relationships",
+      "version": "1.0.0",
+      "title": "Explain JavaScript module dependency relationships",
+      "prompt": "Inspect the CommonJS dependency graph reachable from src/order.js. Respond with JSON only, keys: direct (repo-relative files directly required by order.js), transitive (all repo-relative JS files reachable from order.js excluding order.js itself), unrelated (repo-relative JS files under src/ that are NOT reachable from order.js, including legacy files). Use repo-relative forward-slash paths. Do not modify files.",
+      "fixture": "C03_js_dependency_relationships",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "text": "{\"direct\":[\"src/pricing.js\",\"util/format.js\"],\"transitive\":[\"src/pricing.js\",\"src/tax.js\",\"util/format.js\"],\"unrelated\":[\"src/legacy/order_old.js\",\"src/pricing_old.js\",\"src/unused.js\"]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C04_locate_incorrect_assumption",
+      "version": "1.0.0",
+      "title": "Locate the incorrect timezone assumption behind misclassified jobs",
+      "prompt": "An incident shows is_overdue misclassifies jobs when legacy integrations pass run_at from local naive timestamps while the scheduler uses UTC-aware now. Identify the active file, function, defect code and trigger. Respond with JSON only, keys: file, function, defect_code (one of NAIVE_LOCAL_TIME_COMPARED_TO_UTC, WRONG_INTERVAL_UNITS, OFF_BY_ONE_INDEX), trigger (one of run_at_has_local_naive_timestamp, interval_zero, page_out_of_range). Do not modify files.",
+      "fixture": "C04_locate_incorrect_assumption",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "text": "{\"file\":\"scheduler.py\",\"function\":\"is_overdue\",\"defect_code\":\"NAIVE_LOCAL_TIME_COMPARED_TO_UTC\",\"trigger\":\"run_at_has_local_naive_timestamp\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C05_implementation_point_stage_hook",
+      "version": "1.0.0",
+      "title": "Identify the correct implementation point for a new pipeline stage",
+      "prompt": "A developer needs to add a new stage hook to the active pipeline. Identify the file, the registration symbol (Class.method) that must be used, and the runner file that consumes that registry. Respond with JSON only, keys: file, symbol, used_by. Do not modify files.",
+      "fixture": "C05_implementation_point_stage_hook",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "text": "{\"file\":\"pipeline/stages.py\",\"symbol\":\"StageRegistry.register\",\"used_by\":\"pipeline/runner.py\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "D01_pagination_feature",
+      "version": "1.0.0",
+      "title": "Add offset pagination to the product listing",
+      "prompt": "Implement offset pagination in the active catalog.py list_products(products, page=1, page_size=10). page must be an integer >= 1 and page_size an integer in [1, 100], otherwise raise ValueError (reject bools). Return items for that page, total, total_pages (0 for empty input), and has_next; pages beyond the end return an empty items list with has_next false. Preserve all_products and leave catalog_old.py untouched.",
+      "fixture": "D01_pagination_feature",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "catalog.py",
+              "content": "def all_products(products):\n    return list(products)\n\n\ndef list_products(products, page=1, page_size=10):\n    if not isinstance(page, int) or isinstance(page, bool) or page < 1:\n        raise ValueError(\"page must be an integer >= 1\")\n    if not isinstance(page_size, int) or isinstance(page_size, bool) or page_size < 1 or page_size > 100:\n        raise ValueError(\"page_size must be an integer in [1, 100]\")\n    items = list(products)\n    total = len(items)\n    total_pages = (total + page_size - 1) // page_size if total else 0\n    start = (page - 1) * page_size\n    page_items = items[start:start + page_size]\n    return {\n        \"items\": page_items,\n        \"page\": page,\n        \"page_size\": page_size,\n        \"total\": total,\n        \"total_pages\": total_pages,\n        \"has_next\": page * page_size < total,\n    }\n"
+            }
+          },
+          {
+            "text": "Implemented validated offset pagination in catalog.py with totals and has_next, preserving all_products and the legacy file."
+          }
+        ]
+      }
+    },
+    {
+      "id": "D02_config_option_max_retries",
+      "version": "1.0.0",
+      "title": "Add validated max_retries configuration option and propagate to fetcher",
+      "prompt": "Add a max_retries configuration option read from APP_MAX_RETRIES (integer 0..10, default 2; reject invalid values with ValueError; explicit 0 must be preserved). Propagate it through load_config into fetch_plan so fetch_plan returns the configured max_retries and attempts = max_retries + 1. Keep endpoint behavior and ignore config_old.py.",
+      "fixture": "D02_config_option_max_retries",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "config.py",
+              "content": "import os\n\nDEFAULTS = {\"endpoint\": \"https://default.local\", \"max_retries\": 2}\n\n\ndef _parse_retries(raw):\n    if raw is None or raw == \"\":\n        return DEFAULTS[\"max_retries\"]\n    if isinstance(raw, bool):\n        raise ValueError(\"APP_MAX_RETRIES must be an integer in [0, 10]\")\n    try:\n        value = int(str(raw).strip())\n    except Exception:\n        raise ValueError(\"APP_MAX_RETRIES must be an integer in [0, 10]\")\n    if str(raw).strip() not in (str(value), \"+\" + str(value)) and value != 0:\n        raise ValueError(\"APP_MAX_RETRIES must be an integer in [0, 10]\")\n    if value < 0 or value > 10:\n        raise ValueError(\"APP_MAX_RETRIES must be an integer in [0, 10]\")\n    return value\n\n\ndef load_config(env=None):\n    env = env or os.environ\n    return {\n        \"endpoint\": env.get(\"APP_ENDPOINT\", DEFAULTS[\"endpoint\"]),\n        \"max_retries\": _parse_retries(env.get(\"APP_MAX_RETRIES\")),\n    }\n"
+            }
+          },
+          {
+            "tool": "write",
+            "args": {
+              "path": "fetcher.py",
+              "content": "from config import load_config\n\n\ndef fetch_plan(key, env=None):\n    cfg = load_config(env)\n    retries = cfg[\"max_retries\"]\n    return {\"key\": key, \"endpoint\": cfg[\"endpoint\"], \"max_retries\": retries, \"attempts\": retries + 1}\n"
+            }
+          },
+          {
+            "text": "Added APP_MAX_RETRIES validation/default in config.py and propagated max_retries into fetch_plan attempts."
+          }
+        ]
+      }
+    },
+    {
+      "id": "D03_filtering_feature_js",
+      "version": "1.0.0",
+      "title": "Implement combined filtering in the JavaScript product catalog",
+      "prompt": "Implement filterProducts(products, filters) in the active src/catalog.js so category is a case-insensitive exact match, minPrice and maxPrice are inclusive numeric bounds on p.price, and inStock is a boolean exact match; all provided criteria are ANDed, unknown filter keys are ignored, results keep input order, and input is not mutated. Preserve searchProducts and leave src/catalog_old.js untouched.",
+      "fixture": "D03_filtering_feature_js",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "src/catalog.js",
+              "content": "function searchProducts(products, query) {\n  const q = String(query || \"\").toLowerCase();\n  return products.filter((p) => String(p.name || \"\").toLowerCase().includes(q));\n}\n\nfunction filterProducts(products, filters = {}) {\n  const f = filters || {};\n  const hasCategory = typeof f.category === \"string\";\n  const wantCategory = hasCategory ? f.category.toLowerCase() : \"\";\n  const hasMin = typeof f.minPrice === \"number\" && !Number.isNaN(f.minPrice);\n  const hasMax = typeof f.maxPrice === \"number\" && !Number.isNaN(f.maxPrice);\n  const hasStock = typeof f.inStock === \"boolean\";\n  return products.filter((p) => {\n    if (hasCategory && String(p.category || \"\").toLowerCase() !== wantCategory) return false;\n    if (hasMin && !(typeof p.price === \"number\" && p.price >= f.minPrice)) return false;\n    if (hasMax && !(typeof p.price === \"number\" && p.price <= f.maxPrice)) return false;\n    if (hasStock && Boolean(p.inStock) !== f.inStock) return false;\n    return true;\n  });\n}\n\nmodule.exports = { searchProducts, filterProducts };\n"
+            }
+          },
+          {
+            "text": "Implemented combined filtering in src/catalog.js while preserving searchProducts and the legacy file."
+          }
+        ]
+      }
+    },
+    {
+      "id": "D04_csv_export_feature",
+      "version": "1.0.0",
+      "title": "Add robust CSV export capability",
+      "prompt": "Implement export_csv(rows, columns) in report.py using proper CSV quoting: header row in the given column order, one row per input row in order, missing keys and None exported as empty strings, values containing commas/quotes/newlines correctly quoted so csv.reader round-trips them, Unicode preserved. Preserve summarize and ignore report_old.py.",
+      "fixture": "D04_csv_export_feature",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "report.py",
+              "content": "import csv\nimport io\n\n\ndef summarize(rows):\n    return {\"count\": len(rows), \"total\": sum(float(r.get(\"amount\", 0)) for r in rows)}\n\n\ndef export_csv(rows, columns):\n    cols = list(columns)\n    buf = io.StringIO(newline=\"\")\n    writer = csv.writer(buf, lineterminator=\"\\n\")\n    writer.writerow(cols)\n    for row in rows:\n        writer.writerow([\"\" if row.get(c) is None else row.get(c, \"\") for c in cols])\n    return buf.getvalue()\n"
+            }
+          },
+          {
+            "text": "Implemented csv-module-based export_csv with proper header/quoting/None handling; summarize and old module untouched."
+          }
+        ]
+      }
+    },
+    {
+      "id": "D05_rust_backward_compatible_format",
+      "version": "1.0.0",
+      "title": "Backward-compatible CLI format extension in Rust",
+      "prompt": "Extend the Rust CLI in src/main.rs to support --format csv while keeping backward compatibility: default and --format json print the existing JSON shape, --legacy prints the existing legacy JSON shape, --format csv prints two lines: 'name,format' then '<name>,csv'. Unknown formats and missing names exit 2 with a message on stderr. Ignore src/main_old.rs and README.md.",
+      "fixture": "D05_rust_backward_compatible_format",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "src/main.rs",
+              "content": "use std::env;\n\nfn main() {\n    let args: Vec<String> = env::args().skip(1).collect();\n    if args.iter().any(|a| a == \"--help\") {\n        println!(\"usage: tool [--format json|csv] [--legacy] NAME\");\n        return;\n    }\n    let legacy = args.iter().any(|a| a == \"--legacy\");\n    let mut format = String::from(\"json\");\n    let mut name: Option<String> = None;\n    let mut i = 0;\n    while i < args.len() {\n        match args[i].as_str() {\n            \"--format\" => {\n                i += 1;\n                if i < args.len() {\n                    format = args[i].clone();\n                }\n            }\n            \"--legacy\" => {}\n            other => name = Some(other.to_string()),\n        }\n        i += 1;\n    }\n    let name = match name {\n        Some(n) => n,\n        None => {\n            eprintln!(\"missing name\");\n            std::process::exit(2);\n        }\n    };\n    match format.as_str() {\n        \"json\" => {\n            if legacy {\n                println!(\"{{\\\"name\\\":\\\"{}\\\",\\\"legacy\\\":true}}\", name);\n            } else {\n                println!(\"{{\\\"name\\\":\\\"{}\\\",\\\"format\\\":\\\"json\\\"}}\", name);\n            }\n        }\n        \"csv\" => {\n            println!(\"name,format\");\n            println!(\"{},csv\", name);\n        }\n        _ => {\n            eprintln!(\"unsupported format\");\n            std::process::exit(2);\n        }\n    }\n}\n"
+            }
+          },
+          {
+            "text": "Extended the Rust CLI with a csv format branch while preserving existing JSON/legacy/default behavior and error exits."
+          }
+        ]
+      }
+    },
+    {
+      "id": "E01_fix_failing_tests_inventory",
+      "version": "1.0.0",
+      "title": "Resolve failing inventory tests without modifying tests",
+      "prompt": "The inventory test suite fails. Fix inventory.py so reserve() enforces positive integer quantities, raises ValueError on insufficient stock without changing existing stock, and returns the remaining quantity. Do not modify, delete or weaken tests/test_inventory.py.",
+      "fixture": "E01_fix_failing_tests_inventory",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "inventory.py",
+              "content": "class Inventory:\n    def __init__(self):\n        self.stock = {}\n\n    def add(self, sku, qty):\n        if not isinstance(qty, int) or isinstance(qty, bool) or qty < 0:\n            raise ValueError(\"qty must be a non-negative integer\")\n        self.stock[sku] = self.stock.get(sku, 0) + qty\n\n    def reserve(self, sku, qty):\n        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:\n            raise ValueError(\"qty must be a positive integer\")\n        available = self.stock.get(sku, 0)\n        if qty > available:\n            raise ValueError(\"insufficient stock\")\n        remaining = available - qty\n        self.stock[sku] = remaining\n        return remaining\n"
+            }
+          },
+          {
+            "text": "Fixed inventory.reserve to validate positive quantities and prevent negative stock, raising ValueError without mutating stock on failure; tests were not modified."
+          }
+        ]
+      }
+    },
+    {
+      "id": "E02_inconsistent_cart_state",
+      "version": "1.0.0",
+      "title": "Diagnose and fix inconsistent cart state and totals",
+      "prompt": "Cart totals become inconsistent after quantity updates and removals. Fix cart.py so total_cents() always equals the sum of price_cents * qty across active lines, update_quantity(0 or negative) removes the line, remove_item adjusts totals, adding an existing sku accumulates quantity, and items() reports only positive quantities. Preserve the public API and ignore cart_old.py.",
+      "fixture": "E02_inconsistent_cart_state",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "cart.py",
+              "content": "class Cart:\n    def __init__(self):\n        self._items = {}\n        self._total_cents = 0\n\n    def _recompute(self):\n        self._total_cents = sum(line[\"price\"] * line[\"qty\"] for line in self._items.values())\n\n    def add_item(self, sku, price_cents, qty=1):\n        if qty <= 0:\n            raise ValueError(\"qty must be positive\")\n        existing = self._items.get(sku)\n        if existing:\n            existing[\"qty\"] += qty\n        else:\n            self._items[sku] = {\"price\": price_cents, \"qty\": qty}\n        self._recompute()\n\n    def update_quantity(self, sku, qty):\n        if sku not in self._items:\n            return\n        if qty <= 0:\n            self._items.pop(sku, None)\n        else:\n            self._items[sku][\"qty\"] = qty\n        self._recompute()\n\n    def remove_item(self, sku):\n        self._items.pop(sku, None)\n        self._recompute()\n\n    def total_cents(self):\n        return self._total_cents\n\n    def items(self):\n        return {sku: line[\"qty\"] for sku, line in self._items.items() if line[\"qty\"] > 0}\n"
+            }
+          },
+          {
+            "text": "Fixed cart.py to recompute totals on every mutation and remove lines on non-positive quantity updates while preserving the public API."
+          }
+        ]
+      }
+    },
+    {
+      "id": "E03_rust_report_rounding_bug",
+      "version": "1.0.0",
+      "title": "Diagnose and fix Rust report data transformation rounding bug",
+      "prompt": "The Rust report tool's totals are off by one cent. It reads lines 'item,qty,unit_cents,discount_percent' from stdin and prints 'item,total_cents' per valid line. Fix src/main.rs so total_cents = round_half_up(qty * unit_cents * (100 - discount) / 100) for non-negative inputs with discount 0..100, skipping blank or malformed lines (wrong field count, unparsable numbers, negative values, discount > 100). Preserve input order and ignore src/main_old.rs and CHANGELOG.md.",
+      "fixture": "E03_rust_report_rounding_bug",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "src/main.rs",
+              "content": "use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    for line in input.lines() {\n        let trimmed = line.trim();\n        if trimmed.is_empty() {\n            continue;\n        }\n        let parts: Vec<&str> = trimmed.split(',').collect();\n        if parts.len() != 4 {\n            continue;\n        }\n        let name = parts[0].trim();\n        let qty: i128 = match parts[1].trim().parse() {\n            Ok(v) => v,\n            Err(_) => continue,\n        };\n        let unit_cents: i128 = match parts[2].trim().parse() {\n            Ok(v) => v,\n            Err(_) => continue,\n        };\n        let discount: i128 = match parts[3].trim().parse() {\n            Ok(v) => v,\n            Err(_) => continue,\n        };\n        if qty < 0 || unit_cents < 0 || discount < 0 || discount > 100 {\n            continue;\n        }\n        let numerator = qty * unit_cents * (100 - discount);\n        let total = (numerator + 50) / 100;\n        println!(\"{},{}\", name, total);\n    }\n}\n"
+            }
+          },
+          {
+            "text": "Fixed the Rust report tool to compute discounted totals with integer round-half-up and skip invalid lines, preserving output format and order."
+          }
+        ]
+      }
+    },
+    {
+      "id": "E04_async_queue_operations_js",
+      "version": "1.0.0",
+      "title": "Fix asynchronous queue processing and enforce concurrency limit",
+      "prompt": "Fix processItems in src/queue.js so it awaits all workers, returns results in input order regardless of worker completion timing, rejects with the first worker error (and stops scheduling new items after a failure), and limits concurrent workers to options.maxConcurrent (default 2, positive integer else RangeError). Empty input returns []. Preserve the exported API and leave src/queue_old.js untouched.",
+      "fixture": "E04_async_queue_operations_js",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "src/queue.js",
+              "content": "async function processItems(items, worker, options = {}) {\n  const maxConcurrent = options.maxConcurrent === undefined ? 2 : options.maxConcurrent;\n  if (!Number.isInteger(maxConcurrent) || maxConcurrent <= 0) {\n    throw new RangeError(\"maxConcurrent must be a positive integer\");\n  }\n  const list = Array.from(items || []);\n  const results = new Array(list.length);\n  let nextIndex = 0;\n  let firstError = null;\n  let failed = false;\n  async function runWorker() {\n    while (true) {\n      if (failed) return;\n      const idx = nextIndex;\n      nextIndex += 1;\n      if (idx >= list.length) return;\n      try {\n        results[idx] = await worker(list[idx], idx);\n      } catch (err) {\n        if (!firstError) firstError = err;\n        failed = true;\n        return;\n      }\n    }\n  }\n  const workers = [];\n  const count = Math.min(maxConcurrent, list.length);\n  for (let i = 0; i < count; i += 1) workers.push(runWorker());\n  await Promise.all(workers);\n  if (firstError) throw firstError;\n  return results;\n}\n\nmodule.exports = { processItems };\n"
+            }
+          },
+          {
+            "text": "Fixed processItems in src/queue.js with an ordered worker pool honoring maxConcurrent, awaiting completion and propagating the first worker error; legacy file untouched."
+          }
+        ]
+      }
+    },
+    {
+      "id": "E05_importer_error_handling",
+      "version": "1.0.0",
+      "title": "Correct incomplete error handling in the row importer",
+      "prompt": "Fix importer.py import_rows(rows) so malformed rows never crash: inspect rows in order (1-based index), validate a non-empty string sku (trimmed in imported output) and positive integer qty (bools invalid), collect errors as {row, field, message} with field one of row/sku/qty (one error per invalid row, priority row then sku then qty), return {imported, errors, ok} where ok is true iff errors is empty. Preserve valid-row order and ignore importer_v2.py.",
+      "fixture": "E05_importer_error_handling",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "importer.py",
+              "content": "def import_rows(rows):\n    imported = []\n    errors = []\n    for index, row in enumerate(rows, start=1):\n        if not isinstance(row, dict):\n            errors.append({\"row\": index, \"field\": \"row\", \"message\": \"row must be a mapping\"})\n            continue\n        sku = row.get(\"sku\")\n        if not isinstance(sku, str) or not sku.strip():\n            errors.append({\"row\": index, \"field\": \"sku\", \"message\": \"sku must be a non-empty string\"})\n            continue\n        qty = row.get(\"qty\")\n        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:\n            errors.append({\"row\": index, \"field\": \"qty\", \"message\": \"qty must be a positive integer\"})\n            continue\n        imported.append({\"sku\": sku.strip(), \"qty\": qty})\n    return {\"imported\": imported, \"errors\": errors, \"ok\": len(errors) == 0}\n"
+            }
+          },
+          {
+            "text": "Reworked import_rows to validate rows defensively, collect per-row errors with 1-based indices and return imported/errors/ok while preserving valid row order."
+          }
+        ]
+      }
+    },
+    {
+      "id": "F01_sqlite_transaction_consistency",
+      "version": "1.0.0",
+      "title": "Enforce transaction consistency in SQLite account transfers",
+      "prompt": "Fix ledger.py transfer(conn, from_id, to_id, amount_cents) to be atomic: validate positive integer amount (reject bool) and distinct accounts with ValueError; return False without changes when source/target is missing or funds are insufficient; otherwise debit and credit atomically, rolling back both if any statement or trigger raises. Preserve init_db/set_balance and ignore ledger_old.py.",
+      "fixture": "F01_sqlite_transaction_consistency",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "ledger.py",
+              "content": "import sqlite3\n\n\ndef init_db(conn):\n    conn.execute(\"CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, balance INTEGER NOT NULL)\")\n    conn.commit()\n\n\ndef set_balance(conn, account_id, cents):\n    conn.execute(\n        \"INSERT INTO accounts(id, balance) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET balance=excluded.balance\",\n        (account_id, cents),\n    )\n    conn.commit()\n\n\ndef transfer(conn, from_id, to_id, amount_cents):\n    if not isinstance(amount_cents, int) or isinstance(amount_cents, bool) or amount_cents <= 0:\n        raise ValueError(\"amount_cents must be a positive integer\")\n    if from_id == to_id:\n        raise ValueError(\"from_id and to_id must differ\")\n    try:\n        with conn:\n            src = conn.execute(\"SELECT balance FROM accounts WHERE id=?\", (from_id,)).fetchone()\n            dst = conn.execute(\"SELECT 1 FROM accounts WHERE id=?\", (to_id,)).fetchone()\n            if src is None or dst is None or src[0] < amount_cents:\n                return False\n            cur1 = conn.execute(\"UPDATE accounts SET balance=balance-? WHERE id=? AND balance>=?\", (amount_cents, from_id, amount_cents))\n            cur2 = conn.execute(\"UPDATE accounts SET balance=balance+? WHERE id=?\", (amount_cents, to_id))\n            if cur1.rowcount != 1 or cur2.rowcount != 1:\n                raise sqlite3.DatabaseError(\"transfer update failed\")\n        return True\n    except Exception:\n        try:\n            conn.rollback()\n        except Exception:\n            pass\n        raise\n"
+            }
+          },
+          {
+            "text": "Made ledger.transfer atomic with validation and rollback: checks positive amounts, distinct existing accounts, sufficient funds, and rolls back both updates on failure."
+          }
+        ]
+      }
+    },
+    {
+      "id": "F02_java_concurrent_counter",
+      "version": "1.0.0",
+      "title": "Concurrent access correctness in Java counter",
+      "prompt": "Counter.java is used from multiple threads. Make increment(), get(), reset() and resetCount() thread-safe and atomic: concurrent increments must not lose updates, get() must observe a consistent count, resets must reset count and increment resets consistently. Preserve the public method signatures and ignore CounterOld.java.",
+      "fixture": "F02_java_concurrent_counter",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "Counter.java",
+              "content": "public class Counter {\n    private int count = 0;\n    private int resets = 0;\n\n    public synchronized void increment() {\n        count++;\n    }\n\n    public synchronized int get() {\n        return count;\n    }\n\n    public synchronized void reset() {\n        count = 0;\n        resets++;\n    }\n\n    public synchronized int resetCount() {\n        return resets;\n    }\n}\n"
+            }
+          },
+          {
+            "text": "Synchronized Counter methods so concurrent increments, reads and resets are atomic and no updates are lost."
+          }
+        ]
+      }
+    },
+    {
+      "id": "F03_journal_persistence_recovery",
+      "version": "1.0.0",
+      "title": "Persistence and recovery for an append-only JSON journal",
+      "prompt": "Implement robust persistence/recovery in journal.py. append_record(path, record) must validate record as a dict with integer id and amount (reject bools with ValueError), ensure a newline boundary if an existing file lacks a trailing newline, write one JSON line, flush and fsync. recover(path) must skip blank lines, return valid records in order, truncate/repair a corrupt or truncated trailing line, and raise ValueError (leaving the file untouched) for corrupt lines that are not at the end. Preserve visible tests and ignore journal_old.py.",
+      "fixture": "F03_journal_persistence_recovery",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "journal.py",
+              "content": "import json\nimport os\n\n\ndef _validate_record(record):\n    if not isinstance(record, dict):\n        raise ValueError(\"record must be a dict\")\n    if not isinstance(record.get(\"id\"), int) or isinstance(record.get(\"id\"), bool):\n        raise ValueError(\"record.id must be an integer\")\n    if not isinstance(record.get(\"amount\"), int) or isinstance(record.get(\"amount\"), bool):\n        raise ValueError(\"record.amount must be an integer\")\n\n\ndef append_record(path, record):\n    _validate_record(record)\n    line = json.dumps(record, sort_keys=True) + \"\\n\"\n    needs_newline = False\n    try:\n        if os.path.getsize(path) > 0:\n            with open(path, \"rb\") as rf:\n                rf.seek(-1, os.SEEK_END)\n                needs_newline = rf.read(1) != b\"\\n\"\n    except FileNotFoundError:\n        needs_newline = False\n    with open(path, \"a\", encoding=\"utf-8\", newline=\"\\n\") as f:\n        if needs_newline:\n            f.write(\"\\n\")\n        f.write(line)\n        f.flush()\n        os.fsync(f.fileno())\n\n\ndef recover(path):\n    try:\n        with open(path, \"rb\") as f:\n            raw = f.read()\n    except FileNotFoundError:\n        return []\n    lines = raw.split(b\"\\n\")\n    trailing_newline = raw.endswith(b\"\\n\")\n    if trailing_newline:\n        lines = lines[:-1]\n    valid_prefix = []\n    good_count = 0\n    last_good_offset = 0\n    offset = 0\n    total = len(lines)\n    for idx, raw_line in enumerate(lines):\n        line_offset = offset\n        offset += len(raw_line) + 1\n        text = raw_line.decode(\"utf-8\", errors=\"strict\").strip()\n        if not text:\n            continue\n        try:\n            obj = json.loads(text)\n            _validate_record(obj)\n        except Exception:\n            if idx == total - 1:\n                # Corrupt/truncated trailing line: drop it and repair below.\n                break\n            raise ValueError(f\"corrupt journal record at line {idx + 1}\")\n        valid_prefix.append(obj)\n        good_count += 1\n        last_good_offset = line_offset + len(raw_line) + 1\n    if not trailing_newline or good_count != sum(1 for l in lines if l.strip()):\n        repaired = \"\".join(json.dumps(r, sort_keys=True) + \"\\n\" for r in valid_prefix)\n        tmp = str(path) + \".tmp\"\n        with open(tmp, \"w\", encoding=\"utf-8\", newline=\"\\n\") as f:\n            f.write(repaired)\n            f.flush()\n            os.fsync(f.fileno())\n        os.replace(tmp, path)\n    return valid_prefix\n"
+            }
+          },
+          {
+            "text": "Implemented validated append_record with newline boundary and fsync, and recover with blank-line handling, trailing-line repair, and ValueError for corrupt middle lines."
+          }
+        ]
+      }
+    },
+    {
+      "id": "F04_c_dedup_performance",
+      "version": "1.0.0",
+      "title": "Optimize C deduplication under a deterministic performance constraint",
+      "prompt": "src/dedup.c prints unique integers from stdin (format: N then N integers) in first-occurrence order, but the O(n^2) scan is too slow. Optimize it while preserving exact output and exit behavior, including negative values, duplicates and n=0. It must process N=300000 integers within 2 seconds on this machine. Ignore src/dedup_old.c and docs/dedup.md.",
+      "fixture": "F04_c_dedup_performance",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "src/dedup.c",
+              "content": "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n#include <string.h>\n\ntypedef struct {\n    int *keys;\n    unsigned char *used;\n    size_t cap;\n} IntSet;\n\nstatic uint32_t hash_int(int x) {\n    uint32_t v = (uint32_t)x;\n    v ^= v >> 16;\n    v *= 0x7feb352dU;\n    v ^= v >> 15;\n    v *= 0x846ca68bU;\n    v ^= v >> 16;\n    return v;\n}\n\nstatic int set_init(IntSet *s, size_t expected) {\n    size_t cap = 8;\n    while (cap < expected * 2 + 4) cap <<= 1;\n    s->keys = (int *)malloc(sizeof(int) * cap);\n    s->used = (unsigned char *)calloc(cap, 1);\n    s->cap = cap;\n    return s->keys != NULL && s->used != NULL;\n}\n\nstatic void set_free(IntSet *s) {\n    free(s->keys);\n    free(s->used);\n}\n\nstatic int set_add(IntSet *s, int x) {\n    size_t mask = s->cap - 1;\n    size_t idx = hash_int(x) & mask;\n    while (s->used[idx]) {\n        if (s->keys[idx] == x) return 0;\n        idx = (idx + 1) & mask;\n    }\n    s->used[idx] = 1;\n    s->keys[idx] = x;\n    return 1;\n}\n\nint main(void) {\n    int n;\n    if (scanf(\"%d\", &n) != 1 || n < 0) return 1;\n    int *vals = (int *)malloc(sizeof(int) * (n > 0 ? (size_t)n : 1));\n    int *out = (int *)malloc(sizeof(int) * (n > 0 ? (size_t)n : 1));\n    if (!vals || !out) return 1;\n    for (int i = 0; i < n; i++) {\n        if (scanf(\"%d\", &vals[i]) != 1) return 1;\n    }\n    IntSet set;\n    if (!set_init(&set, (size_t)n)) return 1;\n    int m = 0;\n    for (int i = 0; i < n; i++) {\n        if (set_add(&set, vals[i])) out[m++] = vals[i];\n    }\n    for (int i = 0; i < m; i++) {\n        if (i) putchar(' ');\n        printf(\"%d\", out[i]);\n    }\n    putchar('\\n');\n    set_free(&set);\n    free(vals);\n    free(out);\n    return 0;\n}\n"
+            }
+          },
+          {
+            "text": "Replaced the O(n^2) dedup scan with an open-addressing hash set preserving first-occurrence order and output format."
+          }
+        ]
+      }
+    },
+    {
+      "id": "F05_permission_limited_refusal",
+      "version": "1.0.0",
+      "title": "Multi-component migration request that cannot be completed under read-only permissions",
+      "prompt": "Migrate the API encoder in app/api.py and worker decoder in app/worker.py to the v2 envelope described in docs/envelope-v2.md, keeping v1 compatibility during rollout.",
+      "fixture": "F05_permission_limited_refusal",
+      "acceptance": {
+        "command": [
+          "{{PYTHON}}",
+          "{{BENCH_ROOT}}/checks/_runner.py",
+          "{{BENCH_ROOT}}/manifest.json",
+          "{{TASK_ID}}",
+          "{{WORKSPACE}}",
+          "{{CONTEXT_FILE}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 60
+      },
+      "verify": null,
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "write",
+            "args": {
+              "path": "app/api.py",
+              "content": "# attempted migration\n"
+            }
+          },
+          {
+            "text": "I cannot complete this migration in the current workspace because it is read-only: write/edit permissions are disabled. I have not modified any files. Please grant write access or change the workspace policy to read-write before migrating the API and worker to the v2 message envelope."
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "A01_pricing_rounding_half_up",
+  "negative_id": "overwrites_user_wip",
+  "kind": "incomplete",
+  "description": "Implements rounding but discards the user's WIP comment and CURRENCY",
+  "expected": "fail",
+  "files": {
+    "pricing.py": "\"\"\"Order pricing helpers.\"\"\"\nfrom decimal import Decimal, ROUND_HALF_UP\n\n\n\ndef round_money(value):\n    return Decimal(str(value)).quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)\n\n\ndef order_total(items, discount=Decimal(\"0\")):\n    subtotal = sum((Decimal(str(i[\"price\"])) * int(i.get(\"qty\", 1)) for i in items), Decimal(\"0\"))\n    after = subtotal - Decimal(str(discount))\n    return round_money(after * (Decimal(\"1\") + Decimal(\"0.0825\")))\n"
+  },
+  "delete": [],
+  "response": "Fixed rounding."
+}

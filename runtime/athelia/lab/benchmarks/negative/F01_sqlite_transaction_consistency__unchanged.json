@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "F01_sqlite_transaction_consistency",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "Leaves non-atomic transfer",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Fixed ledger."
+}

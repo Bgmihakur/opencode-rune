@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "F02_java_concurrent_counter",
+  "negative_id": "unsynchronized",
+  "kind": "incomplete",
+  "description": "No synchronization; concurrent increments lose updates",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Fixed concurrency."
+}

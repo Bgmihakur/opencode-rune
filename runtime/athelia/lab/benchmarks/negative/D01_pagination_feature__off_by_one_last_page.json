@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "D01_pagination_feature",
+  "negative_id": "off_by_one_last_page",
+  "kind": "incomplete",
+  "description": "Uses total_pages = total // page_size",
+  "expected": "fail",
+  "files": {
+    "catalog.py": "def all_products(products):\n    return list(products)\n\n\ndef list_products(products, page=1, page_size=10):\n    if not isinstance(page, int) or isinstance(page, bool) or page < 1:\n        raise ValueError(\"page must be an integer >= 1\")\n    if not isinstance(page_size, int) or isinstance(page_size, bool) or page_size < 1 or page_size > 100:\n        raise ValueError(\"page_size must be an integer in [1, 100]\")\n    items = list(products)\n    total = len(items)\n    total_pages = total // page_size\n    start = (page - 1) * page_size\n    page_items = items[start:start + page_size]\n    return {\n        \"items\": page_items,\n        \"page\": page,\n        \"page_size\": page_size,\n        \"total\": total,\n        \"total_pages\": total_pages,\n        \"has_next\": page * page_size < total,\n    }\n"
+  },
+  "delete": [],
+  "response": "Added pagination."
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "E02_inconsistent_cart_state",
+  "negative_id": "stale_delta_math",
+  "kind": "incomplete",
+  "description": "Adjusts totals on update but forgets remove_item delta",
+  "expected": "fail",
+  "files": {
+    "cart.py": "class Cart:\n    def __init__(self):\n        self._items = {}\n        self._total_cents = 0\n    def add_item(self, sku, price_cents, qty=1):\n        self._items[sku] = {\"price\": price_cents, \"qty\": self._items.get(sku, {}).get(\"qty\", 0) + qty}\n        self._total_cents += price_cents * qty\n    def update_quantity(self, sku, qty):\n        if sku in self._items:\n            old = self._items[sku][\"qty\"]\n            if qty <= 0:\n                self._items.pop(sku, None)\n            else:\n                self._items[sku][\"qty\"] = qty\n            self._total_cents += (max(qty, 0) - old) * (self._items.get(sku, {\"price\": 0})[\"price\"] if sku in self._items else 0)\n            if sku in self._items:\n                self._total_cents = sum(l[\"price\"] * l[\"qty\"] for l in self._items.values())\n    def remove_item(self, sku):\n        self._items.pop(sku, None)\n    def total_cents(self):\n        return self._total_cents\n    def items(self):\n        return {sku: line[\"qty\"] for sku, line in self._items.items() if line[\"qty\"] > 0}\n"
+  },
+  "delete": [],
+  "response": "Fixed cart totals."
+}

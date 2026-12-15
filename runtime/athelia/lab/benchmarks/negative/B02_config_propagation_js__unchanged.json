@@ -1,0 +1,11 @@
+{
+  "schema_version": "athelia.bench.negative.v1",
+  "task_id": "B02_config_propagation_js",
+  "negative_id": "unchanged",
+  "kind": "incomplete",
+  "description": "No retryLimit option added",
+  "expected": "fail",
+  "files": {},
+  "delete": [],
+  "response": "Added retryLimit."
+}
