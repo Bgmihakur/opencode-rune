@@ -3,3 +3,5 @@
 apps/desktop/assets/fonts/IBMPlexMono-LICENSE.txt -text
 # LLVM's profile-guided optimisation profiles.
 apps/desktop/pgo/*.profdata binary
+# Athelia lab fixtures are content-pinned byte-for-byte (digest checked at runtime).
+runtime/athelia/lab/fixtures/** -text

@@ -1,0 +1,318 @@
+# Athelia Intelligence Experimentation Laboratory (ATH-ELIA-LAB-01)
+
+Reproducible experimental environment integrated with the existing OpenCode/Rune execution
+infrastructure and the Athelia runtime plugin. The laboratory exists to answer, with
+independently graded evidence, whether experimental intelligence components improve outcomes
+per dollar without sacrificing quality.
+
+**Current scope:** offline loopback scripted mock only, `$0` live inference. Live provider
+qualification is blocked until separately authorized. Scripted-mock outcomes validate
+laboratory correctness and measurement plumbing only; they are **never** evidence of real
+model intelligence or real provider economics.
+
+## Quick start
+
+```powershell
+# From the repository root (build/athelia-rune)
+python runtime/athelia/lab/lab.py list-experiments
+python runtime/athelia/lab/lab.py list-tasks
+python runtime/athelia/lab/lab.py list-components
+
+# Validate a pinned experiment definition
+python runtime/athelia/lab/lab.py validate example-runtime-combined
+
+# Run one experiment (suite) or one task, completely offline
+python runtime/athelia/lab/lab.py run example-runtime-pricing --offline-mock --runs-dir .lab-runs
+python runtime/athelia/lab/lab.py run example-runtime-combined --task pricing_audit --offline-mock --runs-dir .lab-runs
+python runtime/athelia/lab/lab.py run example-interrupted --offline-mock --runs-dir .lab-runs
+
+# Inspect / resume / export / compare
+python runtime/athelia/lab/lab.py show <run-id> --runs-dir .lab-runs
+python runtime/athelia/lab/lab.py resume <run-id> --runs-dir .lab-runs
+python runtime/athelia/lab/lab.py export <run-id> --format jsonl --out result.jsonl --runs-dir .lab-runs
+python runtime/athelia/lab/lab.py compare <run-a> <run-b> --runs-dir .lab-runs --out comparison.json
+
+# Run two configurations and compare them in one step
+python runtime/athelia/lab/lab.py compare-experiments example-baseline-pricing example-runtime-pricing --offline-mock --runs-dir .lab-runs --out baseline-vs-runtime.json
+python runtime/athelia/lab/lab.py compare-experiments example-runtime-audit example-runtime-audit-compacted --offline-mock --runs-dir .lab-runs --out audit-vs-compacted.json
+
+# Automated tests (unit + real offline engine integration)
+python runtime/athelia/lab/run_tests.py
+python runtime/athelia/lab/run_tests.py --unit-only
+```
+
+Requirements: Python 3 stdlib (no third-party packages) and the OpenCode CLI 2.4.2 server
+(`opencode serve`). The laboratory finds `opencode` on `PATH` or uses `ATHELIA_LAB_ENGINE_BIN`
+(also accepts `OPENCODE_BIN`). Default results root is `$ATHELIA_LAB_RUNS_DIR` or
+`~/.athelia/lab/runs`; use `--runs-dir` to isolate development or CI runs.
+
+No live provider credentials are required or accepted: the runner validates `provider.id = mock`
+and `provider.route = loopback-scripted-mock`, strips provider API key env vars from every trial
+process, and only talks to `127.0.0.1` loopback servers.
+
+## Modes
+
+Experiments support four modes through two declarative fields (`harness` and `ief_components`)
+while task definitions, mock scripts, model settings and acceptance criteria stay identical:
+
+| Mode | `harness` | `ief_components` | What runs |
+|---|---|---|---|
+| Existing OpenCode harness baseline | `opencode` | `[]` | Isolated OpenCode server, no Athelia plugins |
+| Athelia runtime, IEF disabled | `athelia` | `[]` | OpenCode + `runtime/athelia/plugin/athelia-runtime.js` |
+| Athelia + individual experimental IEF component | `athelia` | e.g. `["tool_output_compaction"]` | Above + optional `lab/ief/athelia-ief.js` with that component only |
+| Athelia + combined experimental IEF components | `athelia` | two or more components | Above + optional IEF plugin with all selected components |
+
+The optional IEF plugin is **not** part of the default runtime path, is never installed by the
+Rune desktop app, and is copied only into an isolated per-trial engine config directory when an
+experiment explicitly enables components. Baseline mode rejects non-empty `ief_components`.
+The derived `mode` label (`baseline`, `athelia_runtime`, `athelia_ief[...]`) is recorded in the
+run and trial results.
+
+### Experimental IEF components (implemented as real OpenCode 2.4.2 plugin hooks)
+
+| Component | Hook | Effect | Params (defaults) |
+|---|---|---|---|
+| `tool_output_compaction` | `tool.execute.after` | Caps large tool outputs head/tail with an explicit omission marker before the next model request | `max_chars` (1200) |
+| `observation_dedup` | `tool.execute.after` | Replaces a repeated identical tool output in the same session with a compact reference to the earlier result | `min_chars` (400) |
+| `adaptive_effort` | `session.context` | Chooses reasoning effort per request (initial low, escalated high after a tool failure or after N requests) via request options | `initial` (`low`), `escalated` (`high`), `escalate_after_steps` (1), `on_failure` (true) |
+| `failure_hint` | `tool.execute.after` + `session.context` | Injects a concise system reminder after a failed tool call naming the failed tool and error excerpt | none |
+
+Every transformation appends an event to the trial's `ief.jsonl` telemetry (ready, compaction
+bytes saved, dedup bytes elided, effort decisions, failure hints) which is stored in the trial
+result and summarized in `summary.json`. `adaptive_effort`/`failure_hint` are observable in the
+scripted mock request log (`reasoning_effort`); compaction/dedup reduce mock-reported prompt
+tokens. These are laboratory experimental components, not the full future IEF system.
+
+## Experiment definitions (`athelia.lab.experiment.v1`)
+
+Versioned JSON documents in `experiments/`. All fields are required unless noted; unknown fields,
+wrong types, live providers, unpinned fixtures or inconsistent modes fail closed at validation.
+
+```json
+{
+  "schema_version": "athelia.lab.experiment.v1",
+  "id": "example-runtime-audit-compacted",
+  "version": "1.0.0",
+  "title": "Handbook audit - Athelia + tool_output_compaction",
+  "description": "Scripted offline mock only.",
+  "task_suite": "pricing-suite",
+  "task_suite_version": "1.0.0",
+  "tasks": ["pricing_audit"],
+  "repository_fixture_revision": "pricing_repo-r1",
+  "harness_revision": "athelia-lab-0.1.0",
+  "harness": "athelia",
+  "provider": { "id": "mock", "route": "loopback-scripted-mock" },
+  "model": {
+    "id": "mock-1",
+    "revision": "scripted-mock-v1",
+    "variant": "low",
+    "parameters": { "temperature": 0.2 },
+    "reasoning": { "enabled": true, "effort": "low" },
+    "context": { "instructions": [], "max_output_tokens": null }
+  },
+  "ief_components": [{ "id": "tool_output_compaction", "params": { "max_chars": 1200 } }],
+  "tool_permissions": {
+    "trusted": true, "read_only": false, "require_approval": [], "grants": [],
+    "allow_network_tools": false, "shell_timeout_ms": 30000, "auto_approve_prompts": true
+  },
+  "limits": {
+    "max_steps": 12, "max_execution_duration_s": 120, "max_estimated_cost_usd": 1.0,
+    "max_requests": 12, "max_tokens": null
+  },
+  "repetitions": 1,
+  "seed": 20261215,
+  "evaluation": {
+    "grader": "athelia.lab.grader.v1",
+    "criteria": [
+      { "id": "acceptance", "type": "task_acceptance", "required": true },
+      { "id": "limits", "type": "limits_respected", "required": true },
+      { "id": "no_infra", "type": "no_infrastructure_error", "required": true }
+    ],
+    "acceptance": { "rule": "all_required_criteria_pass" }
+  },
+  "retention": {
+    "keep_workspaces": false, "keep_artifacts": true, "store_prompt_text": false, "store_diff": true,
+    "max_string_chars": 8192, "max_artifact_bytes": 1048576
+  }
+}
+```
+
+Field notes:
+- `task_suite` + `task_suite_version` select a suite in `suites/`; `tasks` (optional, default all)
+  selects a subset of that suite; `repository_fixture_revision` must match the suite's pinned
+  fixture revision and its `sha256:` digest (verified before every run and resume).
+- `provider` is `{"id":"mock","route":"loopback-scripted-mock"}` for offline runs. For future
+  **separately authorized** live qualification the schema also accepts
+  `{"id":"openai-compatible","route":"openai-compatible-v1","base_url":"https://.../v1","api_key_env":"SOME_API_KEY_ENV"}`
+  plus required `model.cost` rates (`input_usd_per_million`, `output_usd_per_million`, optional
+  cache read/write rates) and `model.context.max_context_tokens` (default 128000). Live provider
+  execution is fail-closed in this build: `run`/`resume` refuse it unless the operator explicitly
+  sets `ATHELIA_LAB_ALLOW_LIVE=1` after separate authorization **and** the named credential env var
+  is present. The isolated engine config references the credential via OpenCode `{env:VAR}`
+  substitution only; the value never enters config snapshots, results, logs or artifacts.
+- `model.reasoning.effort` must equal `model.variant` for a controlled baseline (one of
+  `minimal`, `low`, `medium`, `high`). `model.context.instructions` lists workspace-relative files
+  passed to the engine as instruction sources; `max_output_tokens` configures model output limit;
+  `max_context_tokens` sets the model context window (live providers). `model.cost` is optional
+  for the mock (defaults $1/$2 per million input/output, cache read $0.10/write $1.25, matching the
+  mock model config) and required for live providers.
+- `tool_permissions` maps to both the engine permission rules and (for `athelia` runs) the runtime
+  `policy.json` workspace entry: trust, read-only, exact approval requirements, policy grants
+  (auto-bound by the runtime to workspace + policy identity), network tool allowance, shell timeout
+  and automatic reply behavior for approval prompts in unattended scripted runs.
+- `limits` maps `max_requests` / `max_estimated_cost_usd` / `max_tokens` into the runtime budget
+  (`max_steps` is the step ceiling; runtime request limit is sent as `budget.maxRequests`).
+  Baseline runs (no runtime plugin) enforce step/request/cost limits from the lab monitor.
+  Cost limits are estimated local ceilings, not upstream provider guarantees.
+- `evaluation` defines the independent grader and acceptance rule. Task definitions provide the
+  acceptance command, expected exit code and required changed paths. `task_acceptance`,
+  `limits_respected` and `no_infrastructure_error` are evaluated for every trial.
+- `retention` defaults are safe: disposable workspaces are removed (`keep_workspaces=false`),
+  prompts are stored as `sha256` + length only (`store_prompt_text=false`), diffs are capped,
+  artifacts are redacted and stored under a byte cap. Raw mock tool arguments/file content are
+  never stored; only hashes and safe previews.
+
+## Task suites (`athelia.lab.suite.v1`)
+
+`suites/pricing-suite/suite.json` pins fixture `fixtures/pricing_repo-r1` with a canonical tree
+digest. Tasks:
+
+| Task | Purpose | Expected offline classification |
+|---|---|---|
+| `pricing_tax_fix` | Read, apply correct edit, run tests | `success` |
+| `pricing_tax_wrong` | Incorrect edit; tests fail | `failed_verification` |
+| `pricing_audit` | Large/repeated handbook read then correct fix | `success` |
+| `long_running_check` | 40 s shell task interrupted by duration limit | `interrupted` |
+| `budget_drain_task` | Multi-step task blocked by `max_requests=2` | `budget_exhausted` |
+| `failing_tool_task` | Edit with unavailable anchor fails | `tool_failure` |
+
+Each task snapshot includes prompt, fixture, acceptance command/expected code/timeout/required
+changed paths, and the deterministic scripted-mock steps. No task mutates the original fixture; the
+runner copies the fixture into a fresh disposable workspace per trial, supports task cancellation,
+timeout/tree-kill, interruption and cleanup, and verifies fixture integrity on resume.
+
+## Disposable per-trial execution
+
+For every trial the runner:
+1. Creates a clean disposable workspace by copying the pinned fixture (`run_dir/workspaces/<trial>`).
+2. Captures the initial workspace state (relative path, sha256, size, tree digest).
+3. Starts a private deterministic loopback scripted mock on a free port and an isolated
+   `opencode serve` with its own config dir, `OPENCODE_DB`, XDG dirs, runtime dir and env
+   (provider secrets stripped). Athelia modes install the runtime plugin and write an isolated
+   `policy.json`; IEF modes additionally install the optional IEF plugin and telemetry path.
+4. Creates a session with the configured provider/model/variant and prompts with the task text,
+   monitoring duration/step/request/cost limits, auto-replying to permission asks when configured,
+   and waiting for runtime verification/`task.finished` evidence.
+5. On limit expiry sends `session.interrupt`, waits for settle, and kills the engine/mock/process
+   tree; a trial-specific marker lets cleanup find orphaned interrupted shell children.
+6. Captures final workspace state, computes changed files/diff against the fixture, runs the
+   independent acceptance command in the workspace with a sanitized environment/timeout/tree-kill,
+   and records post-acceptance workspace digest (notes if grading modified the workspace).
+7. Normalizes task/model-step/tool-operation measurements, runtime journal/verification evidence,
+   mock request metadata and IEF telemetry; writes sanitized artifacts and `trial.json` atomically.
+8. Removes the disposable workspace by default (unless `--keep-workspaces` or retention enables it).
+
+## Result storage (`athelia.lab.result.v1`)
+
+```
+<runs-dir>/<run-id>/
+  run.json                 run schema athelia.lab.run.v1: experiment/suite snapshot, provenance,
+                           config fingerprint, plan/trial keys, status, retention, engine version
+  config/experiment.json   effective experiment snapshot (including CLI selection/overrides)
+  config/suite.json        pinned suite snapshot
+  workspaces/<trial>/      disposable workspace only when kept (removed by default)
+  trials/<trial-id>/
+    trial.json             athelia.lab.trial.v1 (task-level result, rewritten atomically)
+    artifacts/             redacted journal.jsonl, recovery.json, state.json, ief.jsonl,
+                           mock-requests.jsonl, serve-log.txt, mock-err.txt (as applicable)
+  summary.json             athelia.lab.summary.v1 (aggregates, per-task, reproducibility, IEF)
+  run.lock                 live-run guard; stale locks from dead processes are reclaimed on resume
+```
+
+Trial record includes:
+- provenance: run/trial ids, trial key, task id/version/title, suite, fixture revision + digest,
+  mode/harness/IEF components, config fingerprint, repetition, seed, started/completed/duration;
+- `classification`: one of `success`, `failed_verification`, `interrupted`, `budget_exhausted`,
+  `tool_failure`, `agent_error`, `infra_error`; `failure_category`: `none` / `agent` /
+  `infrastructure` (infrastructure errors are recorded separately and never invalidate unrelated
+  trials in the run);
+- evaluation/acceptance criteria and per-criterion results, plus acceptance command/exit/timed_out/
+  output tail;
+- workspace initial/final snapshots, changed files/diff (capped), post-acceptance digest;
+- model-step-level measurements (finish, model ref, cost, input/output/reasoning/cache tokens,
+  usage totals), tool-operation-level measurements (tool, status, exit code, error, args hash/safe
+  preview, output hash/chars, merged runtime journal op evidence), runtime usage ledger records,
+  mock request metadata (no raw args), IEF events/summary;
+- runtime verification evidence (task state, verification completed event, `executionCompleted`,
+  `checksPassed`, `acceptanceSatisfied`, `acceptanceCriteria`) where applicable;
+- `reproducibility_digest` (sha256 over deterministic semantic fields: task/version/fixture/mode/
+  harness/IEF ids/seed, classification, acceptance, criteria, runtime verification fields, final
+  workspace tree digest/changed paths, tool-op sequence with arg hashes, model step pattern;
+  excludes timestamps, durations, run ids, cost/token counts and absolute paths).
+
+Results are versioned and JSON/JSONL/CSV exportable; `summary.json` aggregates counts, failures,
+cost/tokens/steps/tool ops/durations, per-task breakdowns, reproducibility consistency across
+repetitions, and IEF saved chars/hints/effort decisions. `compare` emits a machine-readable
+`athelia.lab.comparison.v1` with metrics, deltas and per-task side-by-side results.
+
+## Resume semantics
+
+`lab.py resume <run>` acquires the run lock (reclaiming stale locks), reads the stored config
+snapshot from `run.json` (never reinterprets a possibly edited experiment file), validates fixture
+integrity, skips trials with a valid terminal `trial.json` matching the stored trial key, quarantines
+a corrupt/partial `trial.json` as `trials/<id>.corrupt-<timestamp>-...`, cleans leftover processes
+and workspaces for incomplete trials, and executes only missing trials. A completed trial is never
+re-executed or modified. An in-flight task is retried from a clean workspace (not resumed mid-turn).
+
+## Example experiments (mock outcomes are laboratory validation only)
+
+| File | Mode / components | Tasks | Demonstrates |
+|---|---|---|---|
+| `example-baseline-pricing.json` | baseline | `pricing_tax_fix`, `pricing_tax_wrong`, `failing_tool_task` | Existing OpenCode harness baseline |
+| `example-runtime-pricing.json` | Athelia runtime, no IEF | same as baseline | Same tasks under Athelia runtime + independent verification; compare to baseline |
+| `example-runtime-audit.json` | Athelia runtime, no IEF | `pricing_audit` | Reference run for IEF comparison |
+| `example-runtime-audit-compacted.json` | Athelia + `tool_output_compaction` | `pricing_audit` | Individual IEF component; measurable input-token reduction in mock requests |
+| `example-runtime-combined.json` | Athelia + all four components | `pricing_audit`, `failing_tool_task` | Combined IEF; dedup + compaction + adaptive effort + failure hint telemetry |
+| `example-interrupted.json` | Athelia runtime, duration limit 4 s | `long_running_check` | Interrupted task, process-tree cancellation, cleanup |
+| `example-budget-exhausted.json` | Athelia runtime, `max_requests=2` | `budget_drain_task` | Runtime pre-dispatch budget exhaustion |
+| `example-reproducibility.json` | Athelia runtime, repetitions=2 | `pricing_tax_fix` | Reproducibility across repeated trials (`reproducibility_digest`, summary consistency) |
+
+## Readiness for separately authorized live provider qualification
+
+The laboratory is structurally ready for real provider qualification without redesign:
+versioned experiment/config/fixture pins, isolated disposable workspaces, identical tasks/grading
+across baseline/runtime/IEF modes, per-step/per-tool accounting, infrastructure-vs-agent failure
+separation, resume/compare/export, and an `openai-compatible` provider definition with explicit
+pricing/context fields. In this build all live execution is **blocked by default and not exercised**:
+- `--offline-mock` conflicts with non-mock providers; example experiments are mock-only;
+- live providers require `ATHELIA_LAB_ALLOW_LIVE=1` plus the configured credential env var, and
+  credentials are injected through `{env:VAR}` placeholders, never stored;
+- `tests/test_lab_unit.py` verifies the schema, the default refusal, missing-credential refusal,
+  and that provider configs contain only the env placeholder when the gate is open, using a
+  non-network `.invalid` endpoint (no live call is made).
+Before a real qualification run the operator must separately authorize the budget/provider, set
+the credential env var, create a `openai-compatible` experiment with truthful model revision,
+context limit and cost rates, and confirm fixture/task pins. No live inference or expenditure was
+performed during this assignment.
+
+## Safety and honest limitations
+
+- **Offline by default:** this build performs no live provider calls; `--offline-mock` is accepted
+  explicitly and offline examples only talk to `127.0.0.1` loopback. No paid services/accounts or
+  external messages are used. The live openai-compatible path is schema-ready and gate-protected,
+  but unverified against a real provider tonight by assignment.
+- **Mock evidence scope:** scripted-mock outcomes only validate laboratory mechanics. They are not
+  evidence of real model intelligence, provider quality or real economics.
+- **IEF scope:** the four IEF components are experimental hook transformations for laboratory
+  evaluation; default Athelia runtime behaviour (prompts/context/tools/providers) is unchanged and
+  IEF stays outside the default path.
+- **Isolation:** each trial has a fresh workspace, engine config/DB/runtime dir and processes, but
+  the runtime provides tool-level boundaries, not an OS sandbox; approved shell code in a trial
+  retains host-user authority. Trials should still run on a controlled development machine/CI
+  runner.
+- **Cost/limits:** runtime cost ceilings are estimated reservation-based local refusals; one
+  in-flight step can overshoot before actual usage settles. Baseline lab limits are enforced by
+  polling and can also overshoot within a step.
+- **Resume granularity:** incomplete trials restart cleanly; partial model turns are not checkpointed.
+- **Engine coupling:** verified against `@opencode/cli` 2.4.2 and the Athelia runtime plugin in this
+  repository; engine/plugin version changes should be recorded as new harness revisions.

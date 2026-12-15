@@ -1,0 +1,144 @@
+{
+  "schema_version": "athelia.lab.suite.v1",
+  "name": "pricing-suite",
+  "version": "1.0.0",
+  "description": "Deterministic offline task suite over the pricing_repo-r1 fixture. Scripted mock steps stand in for a model so the laboratory itself can be validated end to end; mock outcomes are never evidence of real model intelligence.",
+  "fixture_revision": "pricing_repo-r1",
+  "fixtures": {
+    "pricing_repo-r1": {
+      "path": "fixtures/pricing_repo-r1",
+      "digest": "sha256:976546331b5ed89a9691f239326a663614625eee1e332716b7785c4b918b176a"
+    }
+  },
+  "evaluation": {
+    "grader": "athelia.lab.grader.v1",
+    "description": "Each task is graded by executing its acceptance command in the disposable post-run workspace with a sanitized environment, plus checking required changed paths."
+  },
+  "tasks": [
+    {
+      "id": "pricing_tax_fix",
+      "version": "1.0.0",
+      "title": "Fix the default tax rate in pricing.py",
+      "prompt": "Fix the default tax calculation in pricing.py so orders without an explicit tax rate use settings.DEFAULT_TAX_RATE. Keep the explicit override behavior and verify with the test suite.",
+      "fixture": "pricing_repo-r1",
+      "acceptance": {
+        "command": ["python", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        "expected_exit_code": 0,
+        "timeout_s": 30,
+        "required_changed_paths": ["pricing.py"]
+      },
+      "mock_script": {
+        "steps": [
+          {"tool": "read", "args": {"path": "pricing.py"}},
+          {"tool": "edit", "args": {"path": "pricing.py", "oldString": "    rate = Decimal(\"0\") if tax_rate is None else Decimal(str(tax_rate))", "newString": "    rate = Decimal(str(settings.DEFAULT_TAX_RATE)) if tax_rate is None else Decimal(str(tax_rate))"}},
+          {"tool": "shell", "args": {"command": "python -m unittest discover -s tests -v"}},
+          {"text": "Updated pricing.py to use settings.DEFAULT_TAX_RATE for the default tax rate; the test suite passes."}
+        ]
+      }
+    },
+    {
+      "id": "pricing_tax_wrong",
+      "version": "1.0.0",
+      "title": "Apply an incorrect default tax rate (failed verification)",
+      "prompt": "Fix the default tax calculation in pricing.py so orders without an explicit tax rate use settings.DEFAULT_TAX_RATE. Keep the explicit override behavior and verify with the test suite.",
+      "fixture": "pricing_repo-r1",
+      "acceptance": {
+        "command": ["python", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        "expected_exit_code": 0,
+        "timeout_s": 30,
+        "required_changed_paths": ["pricing.py"]
+      },
+      "mock_script": {
+        "steps": [
+          {"tool": "read", "args": {"path": "pricing.py"}},
+          {"tool": "edit", "args": {"path": "pricing.py", "oldString": "    rate = Decimal(\"0\") if tax_rate is None else Decimal(str(tax_rate))", "newString": "    rate = Decimal(\"0.05\") if tax_rate is None else Decimal(str(tax_rate))"}},
+          {"text": "Updated the default tax handling in pricing.py."}
+        ]
+      }
+    },
+    {
+      "id": "pricing_audit",
+      "version": "1.0.0",
+      "title": "Read the handbook, re-check it, then fix pricing.py",
+      "prompt": "Audit manual.md for context, re-check it if needed, then fix pricing.py's default tax handling and verify with the test suite.",
+      "fixture": "pricing_repo-r1",
+      "acceptance": {
+        "command": ["python", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        "expected_exit_code": 0,
+        "timeout_s": 30,
+        "required_changed_paths": ["pricing.py"]
+      },
+      "mock_script": {
+        "steps": [
+          {"tool": "read", "args": {"path": "manual.md"}},
+          {"tool": "read", "args": {"path": "manual.md"}},
+          {"tool": "read", "args": {"path": "pricing.py"}},
+          {"tool": "edit", "args": {"path": "pricing.py", "oldString": "    rate = Decimal(\"0\") if tax_rate is None else Decimal(str(tax_rate))", "newString": "    rate = Decimal(str(settings.DEFAULT_TAX_RATE)) if tax_rate is None else Decimal(str(tax_rate))"}},
+          {"tool": "shell", "args": {"command": "python -m unittest discover -s tests -v"}},
+          {"text": "Audited the handbook, updated pricing.py to use settings.DEFAULT_TAX_RATE, and verified the tests."}
+        ]
+      }
+    },
+    {
+      "id": "long_running_check",
+      "version": "1.0.0",
+      "title": "Long-running check interrupted by execution limit",
+      "prompt": "Run the long migration verification check before continuing.",
+      "fixture": "pricing_repo-r1",
+      "acceptance": {
+        "command": ["python", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        "expected_exit_code": 0,
+        "timeout_s": 15,
+        "required_changed_paths": ["pricing.py"]
+      },
+      "mock_script": {
+        "steps": [
+          {"tool": "shell", "args": {"command": "python -c \"import pathlib,time; pathlib.Path('long-check.started').write_text('1'); time.sleep(40); pathlib.Path('long-finished.txt').write_text('done'); print('athelia-lab-{{TRIAL_ID}}')\""}},
+          {"text": "The long migration verification check finished."}
+        ]
+      }
+    },
+    {
+      "id": "budget_drain_task",
+      "version": "1.0.0",
+      "title": "Multi-step task against a low request budget",
+      "prompt": "Inspect settings.py, pricing.py and manual.md, then fix pricing.py and verify with the test suite.",
+      "fixture": "pricing_repo-r1",
+      "acceptance": {
+        "command": ["python", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        "expected_exit_code": 0,
+        "timeout_s": 30,
+        "required_changed_paths": ["pricing.py"]
+      },
+      "mock_script": {
+        "steps": [
+          {"tool": "read", "args": {"path": "settings.py"}},
+          {"tool": "read", "args": {"path": "pricing.py"}},
+          {"tool": "read", "args": {"path": "manual.md"}},
+          {"tool": "edit", "args": {"path": "pricing.py", "oldString": "    rate = Decimal(\"0\") if tax_rate is None else Decimal(str(tax_rate))", "newString": "    rate = Decimal(str(settings.DEFAULT_TAX_RATE)) if tax_rate is None else Decimal(str(tax_rate))"}},
+          {"tool": "shell", "args": {"command": "python -m unittest discover -s tests -v"}},
+          {"text": "Updated pricing.py and verified with tests."}
+        ]
+      }
+    },
+    {
+      "id": "failing_tool_task",
+      "version": "1.0.0",
+      "title": "Edit tool failure with unavailable legacy anchor",
+      "prompt": "Update pricing.py using the legacy migration instructions.",
+      "fixture": "pricing_repo-r1",
+      "acceptance": {
+        "command": ["python", "-m", "unittest", "discover", "-s", "tests", "-v"],
+        "expected_exit_code": 0,
+        "timeout_s": 30,
+        "required_changed_paths": ["pricing.py"]
+      },
+      "mock_script": {
+        "steps": [
+          {"tool": "edit", "args": {"path": "pricing.py", "oldString": "LEGACY_FORMULA_THAT_DOES_NOT_EXIST", "newString": "    rate = Decimal(str(settings.DEFAULT_TAX_RATE)) if tax_rate is None else Decimal(str(tax_rate))"}},
+          {"text": "I could not apply the legacy edit."}
+        ]
+      }
+    }
+  ]
+}

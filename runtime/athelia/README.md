@@ -14,8 +14,10 @@ runtime/athelia/
   plugin/athelia-runtime.js     runtime plugin (plain ESM JS, node builtins only)
   verify/rt_harness.py          isolated loopback harness (scripted mock + opencode serve)
   verify/scripted_mock.py       deterministic OpenAI-compatible mock with scripted steps/usage
-  verify/run_tests.py           20 offline scenarios for P0.2–P0.6
+  verify/run_tests.py           31 offline scenarios for P0.2–P0.6 + ARCH-02 hardening
   verify/fixtures/pricing_repo/ small Python fixture repo
+  lab/                          ATH-ELIA-LAB-01 experimentation laboratory (CLI, suites, experiments,
+                                optional experimental IEF plugin, result store, offline tests)
   install.py                    copies the plugin into an engine config dir's plugin/ folder
 ```
 
@@ -98,6 +100,17 @@ startup; trust changes are mirrored to the runtime dir and failures are surfaced
 card. The card also reads `state.json` / `recovery.json` to show runtime version, journal health,
 applicable policy, latest task verification/usage and recovery/charge summary; when the runtime
 is not connected it says so explicitly. `install.py` is provided for standalone/harness installs.
+
+## Experimentation laboratory (ATH-ELIA-LAB-01)
+
+`runtime/athelia/lab/` is the experimental laboratory for reproducible, versioned experiments over
+this execution infrastructure. It runs each trial in a clean disposable workspace against an
+isolated `opencode serve` + deterministic loopback mock; it supports the OpenCode baseline,
+Athelia runtime with IEF disabled, individual experimental IEF components and combined components
+(optional `lab/ief/athelia-ief.js` plugin, never installed in the default runtime path). It stores
+versioned task/model-step/tool-operation results, supports compare/export/resume, and is offline
+mock only in this build (`$0` live inference). See `runtime/athelia/lab/README.md` for CLI,
+experiment schema, result format, example experiments and tests (`python runtime/athelia/lab/run_tests.py`).
 
 ## Verification (offline, loopback only)
 

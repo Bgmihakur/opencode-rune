@@ -1,0 +1,858 @@
+"""Experiment runner: disposable workspaces, isolated engine trials, resume, classification."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from . import LAB_ROOT, RUN_SCHEMA, TRIAL_SCHEMA
+from .config import ConfigError, ensure_provider_authorized, load_suite, resolve_experiment
+from .engine import EngineRunError, EngineSetupError, EngineTrial, engine_version, kill_recorded_pids, resolve_engine_bin
+from .grader import changed_files_summary, evaluate_criteria, finalize_acceptance, run_acceptance, substitute_placeholders
+from .storage import (
+    AGENT_FAILURE_CLASSES,
+    RunLock,
+    StorageError,
+    build_plan,
+    build_summary,
+    collect_trials,
+    create_run,
+    default_runs_dir,
+    load_run,
+    load_trial_result,
+    quarantine_trial_dir,
+    resolve_run_dir,
+    save_run,
+    trial_dir as trial_dir_path,
+    write_summary,
+    write_trial_result,
+)
+from .util import (
+    Redactor,
+    atomic_write_json,
+    atomic_write_text,
+    clip,
+    iter_workspace_files,
+    kill_marker_processes,
+    kill_tree,
+    now_iso,
+    platform_info,
+    read_json,
+    read_jsonl,
+    remove_tree,
+    sha256_file,
+    sha256_json,
+    sha256_text,
+    snapshot_workspace,
+    stable_json,
+    tree_digest,
+)
+
+
+def prepare_trial_workspace(fixture_root: Path, workspace: Path, task: dict[str, Any]) -> None:
+    """Create the clean disposable workspace from the immutable fixture copy."""
+    if workspace.exists():
+        remove_tree(workspace)
+    workspace.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(Path(fixture_root), workspace, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"))
+
+
+def _msg_created(m: dict[str, Any]) -> float:
+    t = m.get("time")
+    if isinstance(t, dict):
+        v = t.get("created") or t.get("completed") or 0
+        return float(v) if isinstance(v, (int, float)) else 0.0
+    if isinstance(t, (int, float)):
+        return float(t)
+    return 0.0
+
+
+def _state_error(state: dict[str, Any]) -> str | None:
+    for key in ("error", "errorMessage"):
+        v = state.get(key)
+        if isinstance(v, dict):
+            v = v.get("message") or v.get("name") or str(v)
+        if v:
+            return clip(str(v), 800)
+    md = state.get("metadata")
+    if isinstance(md, dict):
+        v = md.get("error")
+        if v:
+            return clip(str(v), 800)
+    return None
+
+
+def _args_preview(tool: str, args: Any) -> Any:
+    if not isinstance(args, dict):
+        return {"_type": type(args).__name__}
+    out: dict[str, Any] = {}
+    for k, v in args.items():
+        if k in ("oldString", "newString", "content", "patch", "file_text"):
+            out[k] = f"<{len(str(v))} chars>" if isinstance(v, str) else "<content>"
+        elif isinstance(v, str):
+            out[k] = clip(v, 300)
+        elif isinstance(v, (int, float, bool)) or v is None:
+            out[k] = v
+        else:
+            out[k] = clip(stable_json(v), 200)
+    return out
+
+
+def normalize_steps_and_ops(raw: dict[str, Any]) -> dict[str, Any]:
+    messages = [m for m in (raw.get("messages") or []) if isinstance(m, dict)]
+    assistants = [m for m in messages if m.get("type") == "assistant"]
+    # Engine /message returns newest first; sort deterministically by creation time then id.
+    assistants_sorted = sorted(enumerate(assistants), key=lambda pair: (_msg_created(pair[1]), pair[0]))
+    assistants_sorted = [m for _, m in assistants_sorted]
+    journal = (raw.get("runtime") or {}).get("journal") or []
+    ops_by_call: dict[str, dict[str, Any]] = {}
+    for e in journal:
+        if not isinstance(e, dict) or not str(e.get("event", "")).startswith("op."):
+            continue
+        cid = e.get("callID")
+        if not cid and isinstance(e.get("opId"), str) and ":" in e["opId"]:
+            cid = e["opId"].split(":")[-1]
+        if not cid:
+            continue
+        rec = ops_by_call.setdefault(cid, {"events": []})
+        rec["events"].append(e)
+        if e.get("event") in ("op.completed", "op.failed", "op.blocked"):
+            rec["terminal"] = e
+    steps: list[dict[str, Any]] = []
+    tool_ops: list[dict[str, Any]] = []
+    for step_idx, m in enumerate(assistants_sorted):
+        tokens = m.get("tokens") if isinstance(m.get("tokens"), dict) else {}
+        cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+        usage = {
+            "input_tokens": int(tokens.get("input") or 0),
+            "output_tokens": int(tokens.get("output") or 0),
+            "reasoning_tokens": int(tokens.get("reasoning") or 0),
+            "cache_read_tokens": int(cache.get("read") or 0),
+            "cache_write_tokens": int(cache.get("write") or 0),
+        }
+        usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+        parts = m.get("parts") or m.get("content") or []
+        step_tool_calls = []
+        for part in parts if isinstance(parts, list) else []:
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            tool = part.get("name") or part.get("tool") or "unknown"
+            call_id = part.get("id") or ""
+            state = part.get("state") if isinstance(part.get("state"), dict) else {}
+            inp = state.get("input") if isinstance(state.get("input"), dict) else {}
+            status = state.get("status") or "unknown"
+            md = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
+            exit_code = md.get("exit") if isinstance(md.get("exit"), int) else None
+            content = state.get("content")
+            if isinstance(content, list):
+                out_text = "\n".join((c or {}).get("text", "") for c in content if isinstance(c, dict))
+            elif isinstance(content, str):
+                out_text = content
+            else:
+                out_text = ""
+            err = _state_error(state)
+            if status == "error" and not err:
+                err = "tool execution error"
+            tpart = part.get("time") if isinstance(part.get("time"), dict) else {}
+            dur = None
+            if isinstance(tpart.get("start"), (int, float)) and isinstance(tpart.get("end"), (int, float)):
+                dur = int(tpart["end"] - tpart["start"])
+            jrec = ops_by_call.get(call_id)
+            runtime_op = None
+            if jrec:
+                term = jrec.get("terminal") or {}
+                runtime_op = {
+                    "journalEvents": [e.get("event") for e in jrec.get("events", [])],
+                    "terminalEvent": term.get("event"),
+                    "status": term.get("status"),
+                    "fingerprint": term.get("fingerprint"),
+                    "error": term.get("error"),
+                    "resultHash": term.get("resultHash"),
+                    "fileStates": [
+                        {"path": fs.get("path"), "preHash": fs.get("preHash"), "plannedPostHash": fs.get("plannedPostHash"), "postHash": fs.get("postHash")}
+                        for fs in (term.get("fileStates") or []) if isinstance(fs, dict)
+                    ],
+                }
+            op = {
+                "index": len(tool_ops),
+                "step_index": step_idx,
+                "callID": call_id,
+                "tool": tool,
+                "status": status,
+                "exit_code": exit_code,
+                "duration_ms": dur,
+                "error": err,
+                "args_sha256": sha256_json(inp),
+                "args_preview": _args_preview(tool, inp),
+                "output_chars": len(out_text),
+                "output_sha256": sha256_text(out_text) if out_text else None,
+                "runtime": runtime_op,
+            }
+            tool_ops.append(op)
+            step_tool_calls.append({"callID": call_id, "tool": tool, "status": status, "exit_code": exit_code})
+        model_info = m.get("model")
+        if isinstance(model_info, dict):
+            model_ref = "/".join(str(model_info.get(k)) for k in ("providerID", "id") if model_info.get(k))
+            if model_info.get("variant"):
+                model_ref += "#" + str(model_info.get("variant"))
+        else:
+            model_ref = str(model_info) if model_info else None
+        steps.append({
+            "index": step_idx,
+            "assistant_message_id": m.get("id"),
+            "assistant_message_type": m.get("type"),
+            "agent": m.get("agent"),
+            "model": model_ref,
+            "finish": m.get("finish"),
+            "raw_finish": m.get("rawFinish"),
+            "cost_usd": float(m.get("cost") or 0.0),
+            "usage": usage,
+            "tool_calls": step_tool_calls,
+        })
+    usage_total = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "total_tokens": 0, "cost_usd": 0.0}
+    for s in steps:
+        u = s["usage"]
+        for k in ("input_tokens", "output_tokens", "reasoning_tokens", "cache_read_tokens", "cache_write_tokens", "total_tokens"):
+            usage_total[k] += u[k]
+        usage_total["cost_usd"] += s["cost_usd"]
+    usage_total["cost_usd"] = round(usage_total["cost_usd"], 9)
+    runtime_usage = []
+    for e in journal:
+        if isinstance(e, dict) and e.get("event") == "usage.step":
+            runtime_usage.append({k: e.get(k) for k in ["assistantMessageID", "sessionID", "taskID", "model", "modelRef", "finish", "rawFinish", "costUsd", "inputTokens", "freshInput", "cachedInput", "outputTokens", "reasoningTokens", "cacheReadTokens", "cacheWriteTokens", "billableTokens", "totalTokens", "charged", "source"] if k in e})
+    return {"model_steps": steps, "tool_operations": tool_ops, "usage": usage_total, "runtime_usage": runtime_usage}
+
+
+def _op_failed(op: dict[str, Any]) -> bool:
+    if op.get("status") in ("error", "failed"):
+        return True
+    if op.get("error"):
+        return True
+    ec = op.get("exit_code")
+    if isinstance(ec, int) and ec != 0:
+        return True
+    return False
+
+
+def sanitize_mock_requests(raw_reqs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for r in raw_reqs:
+        if not isinstance(r, dict):
+            continue
+        item: dict[str, Any] = {k: r.get(k) for k in ["seq", "primary", "step", "script_id", "kind", "tool", "accepted", "model", "reasoning_effort", "max_tokens"] if k in r}
+        if isinstance(r.get("usage"), dict):
+            item["usage"] = r["usage"]
+        if "args" in r:
+            item["args_sha256"] = sha256_json(r.get("args"))
+            item["args_keys"] = sorted(r.get("args", {}).keys()) if isinstance(r.get("args"), dict) else []
+        if isinstance(r.get("http_error"), dict):
+            item["http_error"] = r["http_error"]
+        out.append(item)
+    return out
+
+
+def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
+    counts = Counter(e.get("event") or "unknown" for e in events if isinstance(e, dict))
+    saved = sum(int(e.get("elidedChars") or 0) for e in events if e.get("event") == "observation.dedup")
+    compacted = sum(int(e.get("savedChars") or 0) for e in events if e.get("event") == "tool_output.compacted")
+    hints = sum(1 for e in events if e.get("event") == "failure_hint.injected")
+    efforts = [{"requestIndex": e.get("requestIndex"), "effort": e.get("effort"), "reason": e.get("reason")} for e in events if e.get("event") == "adaptive_effort.selected"]
+    return {
+        "components": [c["id"] for c in components],
+        "ready": any(e.get("event") == "ief.ready" for e in events),
+        "events_count": len(events),
+        "event_counts": dict(sorted(counts.items())),
+        "dedup_saved_chars": saved,
+        "compaction_saved_chars": compacted,
+        "total_saved_chars": saved + compacted,
+        "failure_hints_injected": hints,
+        "effort_decisions": efforts,
+    }
+
+
+def _verification_from_runtime(raw: dict[str, Any]) -> dict[str, Any]:
+    journal = (raw.get("runtime") or {}).get("journal") or []
+    rw = raw.get("runtime_wait") or {}
+    task_finished = rw.get("task_finished")
+    task_started = rw.get("task_started")
+    task_id = (task_finished or task_started or {}).get("taskID")
+    verifs = [e for e in journal if isinstance(e, dict) and e.get("event") == "verification.completed" and (not task_id or e.get("taskID") == task_id)]
+    last_v = verifs[-1] if verifs else None
+    runtime_state = task_finished.get("state") if isinstance(task_finished, dict) else None
+    if runtime_state is None and last_v:
+        runtime_state = last_v.get("state")
+    if runtime_state is None:
+        state = (raw.get("runtime") or {}).get("state")
+        if isinstance(state, dict):
+            tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+            vals = list(tasks.values()) if isinstance(tasks, dict) else []
+            vals = sorted([v for v in vals if isinstance(v, dict)], key=lambda v: v.get("updatedAt") or 0)
+            if vals:
+                runtime_state = vals[-1].get("state")
+    verification = {
+        "runtime_task_id": task_id,
+        "runtime_task_state": runtime_state,
+        "task_started": task_started,
+        "task_finished": task_finished,
+        "last_verification_event": last_v,
+        "verification": last_v.get("verification") if last_v else None,
+        "executionCompleted": last_v.get("executionCompleted") if last_v else None,
+        "checksPassed": last_v.get("checksPassed") if last_v else None,
+        "acceptanceSatisfied": last_v.get("acceptanceSatisfied") if last_v else None,
+        "acceptanceCriteria": last_v.get("acceptanceCriteria") if last_v else None,
+    }
+    return verification
+
+
+def _effective_runtime_state(raw: dict[str, Any]) -> str | None:
+    return _verification_from_runtime(raw).get("runtime_task_state")
+
+
+def classify_trial(raw: dict[str, Any], acceptance: dict[str, Any], tool_ops: list[dict[str, Any]],
+                   runtime_task_state: str | None, runtime_budget_events: list[dict[str, Any]],
+                   runtime_journal: list[dict[str, Any]]) -> tuple[str, str | None]:
+    limit = raw.get("limit_triggered")
+    if limit in ("max_steps", "max_requests", "max_estimated_cost_usd", "max_tokens"):
+        return "budget_exhausted", limit
+    j_budget = [e for e in runtime_journal if isinstance(e, dict) and e.get("event") == "budget.exceeded"]
+    if runtime_budget_events or j_budget:
+        return "budget_exhausted", "runtime_budget_exceeded"
+    if limit == "max_execution_duration" or raw.get("interrupted_by_lab") or runtime_task_state == "interrupted":
+        return "interrupted", limit or ("runtime_interrupted" if runtime_task_state == "interrupted" else None)
+    if raw.get("idle_outcome") == "cancelled":
+        return "interrupted", limit or "engine_cancelled"
+    if acceptance.get("passed"):
+        return "success", limit
+    tool_failures = [op for op in tool_ops if _op_failed(op)]
+    if tool_failures:
+        return "tool_failure", limit
+    if raw.get("idle_outcome") in ("failed", "error"):
+        return "agent_error", limit
+    if runtime_task_state == "blocked":
+        return "agent_error", limit or "runtime_blocked"
+    if raw.get("session_done") or raw.get("idle_outcome") == "succeeded":
+        return "failed_verification", limit
+    return "agent_error", limit or "engine_incomplete"
+
+
+def make_reproducibility_digest(trial: dict[str, Any]) -> str:
+    payload = {
+        "schema": "athelia.lab.repro.v1",
+        "task_id": trial.get("task_id"),
+        "task_version": trial.get("task_version"),
+        "fixture_revision": trial.get("fixture_revision"),
+        "mode": trial.get("mode"),
+        "harness": trial.get("harness"),
+        "ief_components": trial.get("ief_components"),
+        "seed": trial.get("seed"),
+        "classification": trial.get("classification"),
+        "acceptance": {
+            "passed": (trial.get("acceptance") or {}).get("passed"),
+            "exit_code": (trial.get("acceptance") or {}).get("exit_code"),
+            "timed_out": (trial.get("acceptance") or {}).get("timed_out"),
+            "required_changed_paths_ok": (trial.get("acceptance") or {}).get("required_changed_paths_ok"),
+        },
+        "evaluation": {
+            "passed": (trial.get("evaluation") or {}).get("passed"),
+            "criteria": [(c.get("id"), c.get("passed")) for c in ((trial.get("evaluation") or {}).get("criteria") or [])],
+        },
+        "verification": {
+            "runtime_task_state": (trial.get("verification") or {}).get("runtime_task_state"),
+            "verification": {
+                k: ((trial.get("verification") or {}).get("verification") or {}).get(k)
+                for k in ["ran", "passed", "exitCode", "timedOut", "cancelled", "skipReason"]
+            },
+        },
+        "workspace": {
+            "final_tree_digest": ((trial.get("workspace") or {}).get("final") or {}).get("tree_digest"),
+            "added": ((trial.get("workspace") or {}).get("changes") or {}).get("added"),
+            "modified": ((trial.get("workspace") or {}).get("changes") or {}).get("modified"),
+            "deleted": ((trial.get("workspace") or {}).get("changes") or {}).get("deleted"),
+        },
+        "tool_operations": [
+            {"tool": op.get("tool"), "status": op.get("status"), "exit_code": op.get("exit_code"), "args_sha256": op.get("args_sha256")}
+            for op in ((trial.get("measurements") or {}).get("tool_operations") or [])
+        ],
+        "model_steps_pattern": [
+            {"finish": s.get("finish"), "tools": [t.get("tool") for t in s.get("tool_calls", [])]}
+            for s in ((trial.get("measurements") or {}).get("model_steps") or [])
+        ],
+    }
+    return sha256_json(payload)
+
+
+class LabRunner:
+    def __init__(self, run_dir: Path, run_doc: dict[str, Any], keep_workspaces_override: bool | None = None):
+        self.run_dir = Path(run_dir)
+        self.run_doc = run_doc
+        self.keep_workspaces_override = keep_workspaces_override
+        self.experiment = run_doc["experiment"]
+        self.suite = run_doc["suite"]
+        self.retention = run_doc.get("retention") or self.experiment.get("retention") or {}
+        self.tasks_by_id = {t["id"]: t for t in self.suite["tasks"]}
+        fixture_meta = self.suite["fixtures"][self.experiment["repository_fixture_revision"]]
+        self.fixture_root = (LAB_ROOT / fixture_meta["path"]).resolve()
+        self.plugins = (run_doc.get("provenance") or {}).get("plugins") or {}
+        self.run_lock = None
+
+    # ---- helpers ---------------------------------------------------------------------------
+    def _cleanup_previous_attempt(self, trial_id: str) -> None:
+        td = trial_dir_path(self.run_dir, trial_id)
+        ws = self.run_dir / "workspaces" / trial_id
+        kill_recorded_pids(td)
+        kill_marker_processes(f"athelia-lab-{trial_id}")
+        if td.exists():
+            remove_tree(td)
+        if ws.exists():
+            remove_tree(ws)
+
+    def _safe_persist_artifacts(self, trial_id: str, raw: dict[str, Any] | None, engine_dir: Path, redactor: Redactor) -> dict[str, Any]:
+        try:
+            return self._persist_artifacts(trial_id, raw, engine_dir, redactor)
+        except Exception as e:  # noqa: BLE001
+            try:
+                remove_tree(engine_dir)
+            except Exception:
+                pass
+            return {"files": {}, "raw_removed": False, "error": redactor.string(f"artifact persistence failed: {type(e).__name__}: {e}")}
+
+    def _persist_artifacts(self, trial_id: str, raw: dict[str, Any] | None, engine_dir: Path, redactor: Redactor) -> dict[str, Any]:
+        td = trial_dir_path(self.run_dir, trial_id)
+        if not self.retention.get("keep_artifacts", True):
+            remove_tree(engine_dir)
+            return {"files": {}, "raw_removed": True, "retention": "artifacts_disabled"}
+        art_dir = td / "artifacts"
+        art_dir.mkdir(parents=True, exist_ok=True)
+        max_bytes = int(self.retention.get("max_artifact_bytes", 1048576))
+        files: dict[str, dict[str, Any]] = {}
+
+        def put(rel: str, content: str) -> None:
+            p = art_dir / rel
+            atomic_write_text(p, content)
+            files[rel] = {"bytes": p.stat().st_size, "sha256": sha256_file(p)}
+
+        runtime_dir = engine_dir / "runtime"
+        journal_p = runtime_dir / "journal.jsonl"
+        if journal_p.is_file():
+            lines = journal_p.read_text(encoding="utf-8", errors="replace").splitlines()
+            clean = redactor.redact_lines(lines, max_bytes=max_bytes)
+            put("journal.jsonl", "\n".join(clean) + ("\n" if clean else ""))
+        for name in ("recovery.json", "state.json"):
+            p = runtime_dir / name
+            if p.is_file():
+                try:
+                    doc = redactor.value(read_json(p))
+                    put(name, json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+                except Exception:
+                    pass
+        ief_p = engine_dir / "ief.jsonl"
+        if ief_p.is_file():
+            lines = ief_p.read_text(encoding="utf-8", errors="replace").splitlines()
+            clean = redactor.redact_lines(lines, max_bytes=max_bytes)
+            put("ief.jsonl", "\n".join(clean) + ("\n" if clean else ""))
+        if raw is not None:
+            reqs = sanitize_mock_requests(raw.get("mock_requests") or [])
+            clean_reqs = [redactor.value(r) for r in reqs]
+            if clean_reqs:
+                put("mock-requests.jsonl", "\n".join(json.dumps(r, ensure_ascii=False) + "\n" for r in clean_reqs))
+        serve_p = engine_dir / "serve.out"
+        if serve_p.is_file():
+            tail = serve_p.read_text(encoding="utf-8", errors="replace")[-4000:]
+            put("serve-log.txt", redactor.string(tail, cap=False))
+        mock_err_p = engine_dir / "mock.err"
+        if mock_err_p.is_file():
+            tail = mock_err_p.read_text(encoding="utf-8", errors="replace")[-2000:]
+            if tail.strip():
+                put("mock-err.txt", redactor.string(tail, cap=False))
+        if raw is not None and raw.get("serve_log_tail"):
+            if "serve-log.txt" not in files:
+                put("serve-log.txt", redactor.string(raw["serve_log_tail"], cap=False))
+        # Remove raw engine/runtime artifacts after sanitized artifacts are durable.
+        remove_tree(engine_dir)
+        return {"files": files, "raw_removed": True, "retention": "redacted_artifacts"}
+
+    def _cleanup_workspace(self, workspace: Path) -> tuple[bool, str | None]:
+        keep = self.retention.get("keep_workspaces", False)
+        if self.keep_workspaces_override is not None:
+            keep = bool(self.keep_workspaces_override)
+        if keep:
+            return True, None
+        ok = remove_tree(workspace)
+        return False, None if ok else f"workspace cleanup failed: {workspace}"
+
+    def _base_trial(self, entry: dict[str, Any], task: dict[str, Any], started_at: str, t0: float) -> dict[str, Any]:
+        exp = self.experiment
+        return {
+            "schema_version": TRIAL_SCHEMA,
+            "run_id": self.run_doc["run_id"],
+            "trial_id": entry["trial_id"],
+            "trial_key": entry["trial_key"],
+            "index": entry["index"],
+            "task_id": task["id"],
+            "task_version": task["version"],
+            "task_title": task.get("title"),
+            "suite": {"name": self.suite["name"], "version": self.suite["version"]},
+            "fixture_revision": exp["repository_fixture_revision"],
+            "fixture_digest": self.run_doc["fixture_digest"],
+            "mode": self.run_doc["mode"],
+            "harness": exp["harness"],
+            "ief_components": [c["id"] for c in exp["ief_components"]],
+            "config_fingerprint": self.run_doc["config_fingerprint"],
+            "repetition": entry["repetition"],
+            "seed": entry["seed"],
+            "started_at": started_at,
+            "completed_at": None,
+            "duration_ms": 0,
+            "classification": "infra_error",
+            "failure_category": "infrastructure",
+            "completed": True,
+            "prompt": {"sha256": sha256_text(task["prompt"]), "chars": len(task["prompt"])},
+            "task": {"id": task["id"], "version": task["version"], "fixture": task["fixture"]},
+            "execution": {
+                "session_id": None, "idle_outcome": None, "limit_triggered": None,
+                "interrupted_by_lab": False, "forced_termination": False, "permission_decisions": [],
+                "engine_died": False, "session_done": False,
+            },
+            "verification": {
+                "runtime_enabled": exp["harness"] == "athelia", "runtime_task_id": None,
+                "runtime_task_state": None, "verification": None,
+                "executionCompleted": None, "checksPassed": None, "acceptanceSatisfied": None,
+                "acceptanceCriteria": None, "last_verification_event": None, "task_finished": None,
+            },
+            "acceptance": {
+                "command": substitute_placeholders(list(task["acceptance"]["command"]), {"TRIAL_ID": entry["trial_id"]}),
+                "expected_exit_code": task["acceptance"]["expected_exit_code"], "exit_code": None,
+                "timed_out": False, "duration_ms": 0, "output_tail": "", "output_chars": 0,
+                "launch_error": None, "required_changed_paths": list(task["acceptance"].get("required_changed_paths", [])),
+                "missing_required_changed_paths": [], "required_changed_paths_ok": False, "passed": False,
+                "ran": False,
+            },
+            "evaluation": {"criteria": [], "rule": "all_required_criteria_pass", "passed": False, "detail": ""},
+            "workspace": {"initial": None, "final": None, "changes": None, "post_acceptance_tree_digest": None,
+                          "acceptance_modified_workspace": None, "kept": False, "path": None, "cleanup_error": None},
+            "measurements": {
+                "model_steps": [], "usage": {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
+                                               "cache_read_tokens": 0, "cache_write_tokens": 0, "total_tokens": 0, "cost_usd": 0.0},
+                "tool_operations": [], "runtime_usage": [], "runtime_journal_event_counts": {},
+                "runtime_budget_events": [], "runtime_cancel_tree_killed": [], "mock_requests": [],
+                "ief": {"components": [c["id"] for c in exp["ief_components"]], "ready": False, "events": [], "summary": summarize_ief(exp["ief_components"], [])},
+            },
+            "artifacts": {},
+            "reproducibility_digest": None,
+            "error": None,
+            "infra_error": None,
+        }
+
+    def _finalize_trial_workspace(self, trial: dict[str, Any], workspace: Path, initial: dict[str, Any] | None,
+                                  final: dict[str, Any] | None, post_acc: dict[str, Any] | None, redactor: Redactor) -> None:
+        changes = None
+        if initial and final:
+            patch_max = max(1000, int(self.retention.get("max_string_chars", 8192)) - 1000)
+            changes = changed_files_summary(initial, final, self.fixture_root, workspace, redactor,
+                                            store_diff=bool(self.retention.get("store_diff", True)), max_patch_chars=patch_max)
+        trial["workspace"]["initial"] = initial
+        trial["workspace"]["final"] = final
+        trial["workspace"]["changes"] = changes
+        if final and post_acc:
+            trial["workspace"]["post_acceptance_tree_digest"] = post_acc.get("tree_digest")
+            trial["workspace"]["acceptance_modified_workspace"] = post_acc.get("tree_digest") != final.get("tree_digest")
+        kept, cleanup_err = self._cleanup_workspace(workspace)
+        trial["workspace"]["kept"] = kept
+        trial["workspace"]["path"] = str(workspace) if kept else None
+        trial["workspace"]["cleanup_error"] = cleanup_err
+
+    # ---- a single trial --------------------------------------------------------------------
+    def run_trial(self, entry: dict[str, Any]) -> dict[str, Any]:
+        trial_id = entry["trial_id"]
+        task = self.tasks_by_id[entry["task_id"]]
+        td = trial_dir_path(self.run_dir, trial_id)
+        workspace = self.run_dir / "workspaces" / trial_id
+        started_at = now_iso()
+        t0 = time.time()
+        trial = self._base_trial(entry, task, started_at, t0)
+        if self.retention.get("store_prompt_text"):
+            trial["prompt"]["text"] = task["prompt"]
+        self._cleanup_previous_attempt(trial_id)
+        td.mkdir(parents=True, exist_ok=True)
+        redactor = Redactor(max_chars=int(self.retention.get("max_string_chars", 8192)))
+        engine_dir = td / "engine"
+        engine: EngineTrial | None = None
+        raw: dict[str, Any] | None = None
+        infra_error: str | None = None
+        initial = final = post_acc = None
+        changes = None
+        acceptance_raw = None
+
+        try:
+            prepare_trial_workspace(self.fixture_root, workspace, task)
+            initial = snapshot_workspace(workspace)
+            engine = EngineTrial(
+                trial_id=trial_id, trial_dir=td, workspace=workspace, task=task,
+                experiment=self.experiment, fixture_root=self.fixture_root, run_dir=self.run_dir, plugins=self.plugins,
+            )
+            raw = engine.run()
+        except EngineSetupError as e:
+            infra_error = f"engine_setup_error: {e}"
+        except EngineRunError as e:
+            infra_error = f"engine_run_error: {e}"
+        except Exception as e:  # noqa: BLE001
+            infra_error = f"{type(e).__name__}: {e}"
+        finally:
+            if engine is not None:
+                try:
+                    engine.close()
+                except Exception:
+                    pass
+            kill_recorded_pids(td)
+            kill_marker_processes(f"athelia-lab-{trial_id}")
+
+        # Evaluate workspace even for interrupted/failed agent runs (and if workspace was created).
+        if workspace.exists():
+            final = snapshot_workspace(workspace)
+            try:
+                patch_max = max(1000, int(self.retention.get("max_string_chars", 8192)) - 1000)
+                changes = changed_files_summary(initial, final, self.fixture_root, workspace, redactor,
+                                                store_diff=bool(self.retention.get("store_diff", True)), max_patch_chars=patch_max) if initial else None
+                acceptance_raw = run_acceptance(workspace, task, redactor, trial_id)
+                if acceptance_raw.get("launch_error"):
+                    infra_error = infra_error or f"grading_error: {acceptance_raw['launch_error']}"
+                post_acc = snapshot_workspace(workspace)
+            except Exception as e:  # noqa: BLE001
+                infra_error = infra_error or f"grading_error: {type(e).__name__}: {e}"
+
+        trial["completed_at"] = now_iso()
+        trial["duration_ms"] = int((time.time() - t0) * 1000)
+
+        if infra_error is not None:
+            trial["classification"] = "infra_error"
+            trial["failure_category"] = "infrastructure"
+            trial["infra_error"] = redactor.string(infra_error)
+            trial["error"] = None
+            trial["acceptance"]["ran"] = acceptance_raw is not None
+            if acceptance_raw is not None and changes is not None:
+                trial["acceptance"].update(finalize_acceptance(acceptance_raw, changes, task))
+            trial["execution"]["limit_triggered"] = None
+            trial["evaluation"] = evaluate_criteria(self.experiment["evaluation"]["criteria"], "infra_error", "infrastructure", trial["acceptance"], None)
+            self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor)
+            try:
+                trial["artifacts"] = self._safe_persist_artifacts(trial_id, raw, engine_dir, redactor)
+            except Exception as e:  # noqa: BLE001
+                trial["artifacts"] = {"error": redactor.string(str(e))}
+            trial = redactor.value(trial)
+            write_trial_result(self.run_dir, trial)
+            return trial
+
+        assert raw is not None
+        norm = normalize_steps_and_ops(raw)
+        verification = _verification_from_runtime(raw)
+        runtime_journal = (raw.get("runtime") or {}).get("journal") or []
+        runtime_budget_events = raw.get("runtime_budget_events") or [
+            e for e in runtime_journal if isinstance(e, dict) and e.get("event") == "budget.exceeded"
+        ]
+        components = self.experiment["ief_components"]
+        ief_events = raw.get("ief_events") or []
+        ief_summary = summarize_ief(components, ief_events)
+        # IEF plugin must be active iff components are configured; otherwise this is an infrastructure defect.
+        if components and not ief_summary.get("ready"):
+            trial["classification"] = "infra_error"
+            trial["failure_category"] = "infrastructure"
+            trial["infra_error"] = "IEF components configured but the experimental IEF plugin did not report ready"
+            trial["acceptance"]["ran"] = acceptance_raw is not None
+            if acceptance_raw is not None and changes is not None:
+                trial["acceptance"].update(finalize_acceptance(acceptance_raw, changes, task))
+            trial["evaluation"] = evaluate_criteria(self.experiment["evaluation"]["criteria"], "infra_error", "infrastructure", trial["acceptance"], None)
+            self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor)
+            trial["artifacts"] = self._safe_persist_artifacts(trial_id, raw, engine_dir, redactor)
+            trial = redactor.value(trial)
+            write_trial_result(self.run_dir, trial)
+            return trial
+        if not components and ief_events:
+            # Without components the IEF plugin should never be installed.
+            pass
+
+        acceptance = finalize_acceptance(acceptance_raw, changes, task) if acceptance_raw is not None and changes is not None else dict(trial["acceptance"])
+        acceptance["ran"] = acceptance_raw is not None
+        classification, effective_limit = classify_trial(raw, acceptance, norm["tool_operations"], verification.get("runtime_task_state"), runtime_budget_events, runtime_journal)
+        failure_category = "none" if classification == "success" else "agent"
+        trial["classification"] = classification
+        trial["failure_category"] = failure_category
+        trial["acceptance"] = acceptance
+        trial["execution"] = {
+            "session_id": raw.get("session_id"),
+            "idle_outcome": raw.get("idle_outcome"),
+            "limit_triggered": effective_limit,
+            "interrupted_by_lab": bool(raw.get("interrupted_by_lab")),
+            "forced_termination": bool(raw.get("forced_termination")),
+            "permission_decisions": raw.get("permission_decisions") or [],
+            "engine_died": bool(raw.get("engine_died")),
+            "session_done": bool(raw.get("session_done")),
+        }
+        trial["verification"] = {
+            "runtime_enabled": self.experiment["harness"] == "athelia",
+            "runtime_task_id": verification.get("runtime_task_id"),
+            "runtime_task_state": verification.get("runtime_task_state"),
+            "verification": verification.get("verification"),
+            "executionCompleted": verification.get("executionCompleted"),
+            "checksPassed": verification.get("checksPassed"),
+            "acceptanceSatisfied": verification.get("acceptanceSatisfied"),
+            "acceptanceCriteria": verification.get("acceptanceCriteria"),
+            "last_verification_event": verification.get("last_verification_event"),
+            "task_finished": verification.get("task_finished"),
+        }
+        trial["evaluation"] = evaluate_criteria(self.experiment["evaluation"]["criteria"], classification, failure_category, acceptance, effective_limit)
+        if classification != "success":
+            if classification == "failed_verification":
+                trial["error"] = "acceptance criteria failed or verification checks failed"
+            elif classification == "tool_failure":
+                errs = [op.get("tool") for op in norm["tool_operations"] if _op_failed(op)]
+                trial["error"] = f"tool failure(s) observed: {errs}"
+            elif classification == "interrupted":
+                trial["error"] = f"execution interrupted ({effective_limit or 'interrupted'})"
+            elif classification == "budget_exhausted":
+                trial["error"] = f"budget/limit exhausted ({effective_limit})"
+            elif classification == "agent_error":
+                trial["error"] = f"execution did not complete cleanly (idle_outcome={raw.get('idle_outcome')}, runtime_state={verification.get('runtime_task_state')})"
+        trial["measurements"] = {
+            "model_steps": norm["model_steps"],
+            "usage": norm["usage"],
+            "tool_operations": norm["tool_operations"],
+            "runtime_usage": norm["runtime_usage"],
+            "mock_requests": sanitize_mock_requests(raw.get("mock_requests") or []),
+            "runtime_journal_event_counts": dict(sorted(Counter(e.get("event") for e in runtime_journal if isinstance(e, dict)).items())),
+            "runtime_budget_events": runtime_budget_events,
+            "runtime_cancel_tree_killed": [e for e in runtime_journal if isinstance(e, dict) and e.get("event") == "cancel.tree_killed"],
+            "ief": {
+                "components": [c["id"] for c in components],
+                "ready": ief_summary.get("ready", False),
+                "events": ief_events,
+                "summary": ief_summary,
+            },
+        }
+        self._finalize_trial_workspace(trial, workspace, initial, final, post_acc, redactor)
+        trial["artifacts"] = self._safe_persist_artifacts(trial_id, raw, engine_dir, redactor)
+        trial["reproducibility_digest"] = make_reproducibility_digest(trial)
+        trial = redactor.value(trial)
+        write_trial_result(self.run_dir, trial)
+        return trial
+
+    # ---- plan execution --------------------------------------------------------------------
+    def _emergency_infra_trial(self, entry: dict[str, Any], err: Exception) -> dict[str, Any]:
+        """Record an unexpected per-trial exception as infra_error without aborting unrelated trials."""
+        trial_id = entry["trial_id"]
+        task = self.tasks_by_id[entry["task_id"]]
+        td = trial_dir_path(self.run_dir, trial_id)
+        workspace = self.run_dir / "workspaces" / trial_id
+        started = now_iso()
+        t0 = time.time()
+        trial = self._base_trial(entry, task, started, t0)
+        redactor = Redactor(max_chars=int(self.retention.get("max_string_chars", 8192)))
+        try:
+            kill_recorded_pids(td)
+            kill_marker_processes(f"athelia-lab-{trial_id}")
+            remove_tree(td)
+            remove_tree(workspace)
+            td.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        trial["completed_at"] = now_iso()
+        trial["duration_ms"] = int((time.time() - t0) * 1000)
+        trial["classification"] = "infra_error"
+        trial["failure_category"] = "infrastructure"
+        trial["infra_error"] = redactor.string(f"unexpected trial runner exception: {type(err).__name__}: {err}")
+        trial["evaluation"] = evaluate_criteria(self.experiment["evaluation"]["criteria"], "infra_error", "infrastructure", trial["acceptance"], None)
+        trial["artifacts"] = {}
+        trial = redactor.value(trial)
+        try:
+            write_trial_result(self.run_dir, trial)
+        except Exception:
+            pass
+        return trial
+
+    def execute(self) -> dict[str, Any]:
+        plan = self.run_doc.get("plan", [])
+        keys = self.run_doc.get("trial_keys", {})
+        total = len(plan)
+        for entry in plan:
+            tid = entry["trial_id"]
+            existing = load_trial_result(self.run_dir, tid, keys.get(tid))
+            if existing is not None:
+                print(f"[skip] {tid} ({existing.get('classification')})", file=sys.stderr, flush=True)
+                continue
+            # If a trial dir exists but has no valid terminal result, quarantine corrupt trial.json if present.
+            td = trial_dir_path(self.run_dir, tid)
+            if td.exists() and (td / "trial.json").is_file():
+                quarantine_trial_dir(self.run_dir, tid)
+            print(f"[run ] {tid}", file=sys.stderr, flush=True)
+            try:
+                trial = self.run_trial(entry)
+            except Exception as e:  # noqa: BLE001
+                trial = self._emergency_infra_trial(entry, e)
+            trials_so_far = collect_trials(self.run_dir, self.run_doc)
+            summary = build_summary(self.run_doc, trials_so_far)
+            summary["status"] = "running"
+            write_summary(self.run_dir, summary)
+            print(f"       -> {trial.get('classification')} acceptance={trial.get('acceptance', {}).get('passed')} cost=${(trial.get('measurements', {}).get('usage') or {}).get('cost_usd', 0):.6f}", file=sys.stderr, flush=True)
+        trials = collect_trials(self.run_dir, self.run_doc)
+        infra = sum(1 for t in trials if t.get("classification") == "infra_error")
+        self.run_doc["status"] = "completed_with_infrastructure_errors" if infra else "completed"
+        save_run(self.run_dir, self.run_doc)
+        summary = build_summary(self.run_doc, trials)
+        write_summary(self.run_dir, summary)
+        return summary
+
+
+def _new_run(run_doc: dict[str, Any], resolved: dict[str, Any], experiment_path: str | None, experiment_sha: str | None,
+             run_id: str | None, runs_dir: Path, keep_workspaces: bool | None) -> Path:
+    engine_bin = resolve_engine_bin()
+    eng_ver = engine_version(engine_bin)
+    run_dir = create_run(
+        resolved, runs_dir, run_id=run_id, experiment_path=experiment_path,
+        experiment_file_sha256=experiment_sha, engine_info=eng_ver, platform_info=platform_info(),
+    )
+    return run_dir
+
+
+def run_experiment(doc: dict[str, Any], *, runs_dir: Path | None = None, run_id: str | None = None,
+                   task_filter: list[str] | None = None, repetitions_override: int | None = None,
+                   experiment_path: str | None = None, experiment_file_sha256: str | None = None,
+                   keep_workspaces: bool | None = None) -> tuple[Path, dict[str, Any]]:
+    resolved = resolve_experiment(doc, task_filter=task_filter, repetitions_override=repetitions_override)
+    ensure_provider_authorized(resolved["experiment"])
+    rd = Path(runs_dir) if runs_dir else default_runs_dir()
+    run_dir = _new_run({}, resolved, experiment_path, experiment_file_sha256, run_id, rd, keep_workspaces)
+    run_doc = load_run(run_dir)
+    with RunLock(run_dir):
+        runner = LabRunner(run_dir, run_doc, keep_workspaces_override=keep_workspaces)
+        summary = runner.execute()
+    return run_dir, summary
+
+
+def resume_run(run_ref: str, *, runs_dir: Path | None = None, keep_workspaces: bool | None = None) -> tuple[Path, dict[str, Any]]:
+    rd = Path(runs_dir) if runs_dir else default_runs_dir()
+    run_dir = resolve_run_dir(run_ref, rd)
+    run_doc = load_run(run_dir)
+    ensure_provider_authorized(run_doc["experiment"])
+    # Verify fixture integrity before continuing (fixture must remain untouched).
+    fmeta = run_doc["suite"]["fixtures"][run_doc["fixture_revision"]]
+    fixture_root = (LAB_ROOT / fmeta["path"]).resolve()
+    actual = tree_digest(fixture_root)
+    expected = run_doc["fixture_digest"].split(":", 1)[1] if isinstance(run_doc["fixture_digest"], str) and ":" in run_doc["fixture_digest"] else run_doc["fixture_digest"]
+    if actual != expected:
+        raise ConfigError(f"fixture digest mismatch during resume: expected {expected}, actual {actual}; refusing to run with a modified fixture")
+    with RunLock(run_dir):
+        run_doc = load_run(run_dir)
+        runner = LabRunner(run_dir, run_doc, keep_workspaces_override=keep_workspaces)
+        summary = runner.execute()
+    return run_dir, summary
+
+
+def find_trial_result(run_ref: str, trial_id: str, runs_dir: Path | None = None) -> dict[str, Any] | None:
+    rd = Path(runs_dir) if runs_dir else default_runs_dir()
+    run_dir = resolve_run_dir(run_ref, rd)
+    run_doc = load_run(run_dir)
+    return load_trial_result(run_dir, trial_id, run_doc.get("trial_keys", {}).get(trial_id))
