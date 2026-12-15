@@ -82,8 +82,14 @@ pub(in crate::timeline) fn sealed_row<S: TimelineHost>(
         Vec::new()
     };
     let turn_media = if !interrupted { reply.and_then(|i| render_turn_media(s, p, t, i)) } else { None };
+    let wrapped = super::wrap_tail(lane, None, turn_media, plugin_footer);
+    // The settle lane's footer is positioned against the reply row above it, so the latest
+    // turn's expandable work thread goes under the lane rather than between reply and footer.
     let thread = if interrupted { None } else { s.work_thread(p, &t.session, reply, anchor) };
-    super::wrap_tail(lane, thread, turn_media, plugin_footer)
+    match thread {
+        Some(thread) => wrapped.child(thread.mt(8.0)),
+        None => wrapped,
+    }
 }
 
 /// The 20 pt Copy icon button: wired for press when `enabled`, inert placeholder while hidden so
