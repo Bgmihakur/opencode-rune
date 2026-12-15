@@ -37,6 +37,11 @@ pub(super) fn composer_stamp(s: &App, p: &Pal) -> u64 {
             super::draft_location::used_state(),
             s.draft_project()
                 .is_some_and(|proj| opencode_kit::model::project_git(&proj.id)),
+            s.draft_dir().to_owned(),
+            (
+                rune::Tracked::id(&s.workspace_state),
+                rune::Tracked::version(&s.workspace_state),
+            ),
         ),
         super::composer::selected_model_badge(s),
         // The Athelia homepage also reflects the real picker selection (execution strategy,
@@ -99,6 +104,7 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
                 .items_center()
                 .child(composer(s, p).max_w(athelia_home::CONTENT_W))
                 .child(super::draft_location::location(s, p, show_status).mt(4.0))
+                .child(super::workspace_validation::card(s, p).mt(6.0))
                 .child(athelia_home::strategy(s, p, show_hints).mt(8.0))
                 .children((!after.is_empty()).then(|| {
                     col()

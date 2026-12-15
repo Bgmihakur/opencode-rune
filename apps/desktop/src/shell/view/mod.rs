@@ -20,6 +20,7 @@ mod athelia_home;
 mod chrome;
 mod composer;
 pub(crate) mod execution;
+pub(crate) mod workspace_validation;
 mod draft;
 pub(crate) mod draft_location;
 mod header;

@@ -173,6 +173,8 @@ pub struct App {
     pub(crate) execution_visibility: rune::Tracked<crate::view::execution::Visibility>,
     /// The last operation auto-followed into the side pane (guards against reopening every frame).
     pub(crate) execution_follow: crate::view::execution::FollowState,
+    /// Workspace trust list + validation refresh nonce (ATH-ELIA-ARCH-01 / P0.1).
+    pub(crate) workspace_state: rune::Tracked<crate::view::workspace_validation::WorkspaceState>,
     /// Theme, motion, text rendering, background, locale, project icons, and window frame state.
     pub appearance_state: AppearanceState,
     /// Composer auxiliary inputs: history, attachments, quotes, comments, pickers, mentions, slash,
