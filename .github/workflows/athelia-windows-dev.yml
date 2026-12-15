@@ -1,0 +1,51 @@
+name: athelia-windows-dev
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [athelia/windows-dev]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      OPENCODE_RUNE_VERSION: "0.0.0-athelia-dev"
+      OPENCODE_RUNE_BUILD_CHANNEL: "dev"
+      OPENCODE_RUNE_WINDOW_TITLE: "Athelia"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain 1.99.1
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
+          rustup override set 1.99.1
+          rustc --version
+          cargo --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+          key: athelia-windows-dev
+      - name: Build Athelia (Rune desktop, dev-fast, knobs only)
+        shell: pwsh
+        run: |
+          cargo build --profile dev-fast -p opencode-desktop --no-default-features --features knobs
+      - name: Locate binary
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem target -Recurse -Filter opencode-desktop.exe -ErrorAction SilentlyContinue | Select-Object FullName,Length
+      - name: Upload binary + runtime assets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: athelia-rune-windows-dev
+          path: |
+            target/**/opencode-desktop.exe
+            plugins/**
+            apps/desktop/assets/**
+          if-no-files-found: warn
