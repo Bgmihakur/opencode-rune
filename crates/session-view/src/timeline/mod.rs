@@ -589,7 +589,9 @@ fn timeline_inner<S: TimelineHost>(s: &S, p: &Pal, id: &str, t: Option<&Transcri
     if lane > 0.0 { facts.0 |= crate::recall::ScrollFacts::ACTIVITY_LANE; }
     marks.set_scroll_facts(facts);
     let top_slot = header.or_else(|| {
-        (top > 0.0).then(|| el().key("header-spacer").w_full().h(crate::style::HEADER_H).shrink_by(0.0).inert().a11y_hidden())
+        // The spacer matches the reserved top clearance (`HEADER_H` normally; larger when the
+        // observable execution strip is mounted) so the first rows start below the mask.
+        (top > 0.0).then(|| el().key("header-spacer").w_full().h(top).shrink_by(0.0).inert().a11y_hidden())
     });
     let near_id = id.to_owned();
     marks.view(col())
