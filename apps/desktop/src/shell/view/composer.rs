@@ -354,6 +354,8 @@ impl ComposerHost for App {
         let queued = matches!(rune::Tracked::untracked(&self.route), Route::Session { id, .. } if self.inbox_for(id).is_some_and(|i| i.queued().next().is_some()));
         if self.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() {
             t!("prompt.placeholder.shell", example = "git status")
+        } else if matches!(*rune::Tracked::untracked(&self.route), Route::Draft(_)) && !self.composer_busy() && !queued {
+            t!("rune.athelia.placeholder").to_owned()
         } else if self.composer_busy() || queued {
             t!("ui.promptInput.placeholder.followUp", slash = "/", at = "@")
         } else {
