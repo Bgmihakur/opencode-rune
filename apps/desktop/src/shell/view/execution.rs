@@ -4,16 +4,20 @@
 //! - the Athelia state glyph reflects Idle / Processing / Executing / Waiting / Completed / Failed;
 //! - the activity strip lists the latest turn's actual tool operations, their observed status,
 //!   and durations only when both start and end timestamps exist in the transcript;
-//! - operation history expands the same real operations, and hobbyist-follow only opens files
-//!   that an actual read/edit touched, through the existing side-pane file infrastructure;
+//! - the live stage under the strip follows the current operation with the real artifact it
+//!   touches: the actual file content for reads, the real applied patch (or file content) for
+//!   edits, and the actual command output for shell calls. It closes when the turn settles;
+//! - operation history expands the same real operations, and follow mode only opens files that
+//!   an actual read/edit touched, through the existing side-pane file infrastructure;
 //! - no progress percentages, fabricated steps, reasoning text, or artificial delays are used.
 //!
 //! The strip sits under the session header and reserves a variable top inset in the timeline
 //! (compact when Live activity is off) while its region rebuilds independently (1 Hz only while
 //! an operation is live).
 
+use crate::files::FilesHost as _;
 use opencode_i18n::t;
-use opencode_kit::model::{Message, Part, ToolStatus, Transcript};
+use opencode_kit::model::{Message, Part, ToolPart, ToolStatus, Transcript};
 use rune::{AnimRate, LoopSpec};
 use serde_json::json;
 
@@ -26,6 +30,10 @@ pub(super) const COMPACT_INSET: f32 = 62.0;
 const CARD_H: f32 = 74.0;
 const COMPACT_CARD_H: f32 = 40.0;
 const HISTORY_MAX_H: f32 = 210.0;
+const STAGE_FILE_LINES: usize = 6;
+const STAGE_DIFF_LINES: usize = 6;
+const STAGE_SHELL_LINES: usize = 5;
+const STAGE_OUTPUT_LIMIT: usize = 8192;
 
 const GLOBAL: &str = "opencode.global.dat";
 const VISIBILITY_KEY: &str = "athelia.execution.visibility";
@@ -38,6 +46,8 @@ const META: TextStyle = TextStyle::new(11.0, 440.0)
     .tracking(0.02)
     .features("\"tnum\"");
 const HISTORY_TITLE: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0).tracking(-0.02);
+const STAGE_PATH: TextStyle = TextStyle::new(12.0, 530.0).mono().lh(16.0);
+const STAGE_CODE: TextStyle = TextStyle::new(11.5, 430.0).mono().lh(17.0);
 
 /// Athelia's restrained intelligence mark: a fine ring, radial ticks, and a warm center point.
 static ATHELIA_RING: Icon = Icon {
@@ -123,10 +133,12 @@ impl Visibility {
     }
 }
 
-/// Per-window guard: the operation last auto-followed into the side pane.
+/// Per-window guards: the operation last auto-followed into the side pane, and the last live
+/// stage file request (ensure/reload) already issued.
 #[derive(Default)]
 pub(crate) struct FollowState {
     pub last: Option<String>,
+    pub stage: Option<String>,
 }
 
 fn mutate_visibility(s: &mut App, f: impl FnOnce(&mut Visibility)) {
@@ -171,7 +183,7 @@ fn return_to_conversation(s: &mut App, tx: &mut Tx) {
 
 /// Height the timeline must reserve for the strip: detailed or compact essential status.
 pub(super) fn inset(s: &App) -> f32 {
-    if s.execution_visibility.live {
+    if rune::Tracked::untracked(&s.execution_visibility).live {
         INSET
     } else {
         COMPACT_INSET
@@ -261,12 +273,20 @@ struct FollowTarget {
     lines: Option<(u32, u32)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StageKind {
+    Read,
+    Edit,
+    Shell,
+}
+
 struct RawOp {
     label: String,
     status: ToolStatus,
     start: Option<i64>,
     step_completed: Option<i64>,
     follow: Option<FollowTarget>,
+    tool: ToolPart,
 }
 
 struct Op {
@@ -275,6 +295,7 @@ struct Op {
     start: Option<i64>,
     end: Option<i64>,
     follow: Option<FollowTarget>,
+    tool: ToolPart,
 }
 
 struct TurnView {
@@ -297,7 +318,34 @@ fn shorten(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn tool_operation(tool: &opencode_kit::model::ToolPart) -> String {
+fn clip_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn status_key(status: &ToolStatus) -> &'static str {
+    match status {
+        ToolStatus::Pending => "pending",
+        ToolStatus::Running => "running",
+        ToolStatus::Completed => "completed",
+        ToolStatus::Error => "error",
+    }
+}
+
+fn op_stage_kind(tool: &ToolPart) -> Option<StageKind> {
+    match tool.name.as_str() {
+        "read" => Some(StageKind::Read),
+        "edit" | "write" | "multiedit" | "patch" | "apply_patch" => Some(StageKind::Edit),
+        "shell" | "bash" => Some(StageKind::Shell),
+        _ => None,
+    }
+}
+
+fn tool_operation(tool: &ToolPart) -> String {
     let name = tool.name.as_str();
     let raw_title = tool.title();
     let target = if raw_title.trim().is_empty() {
@@ -346,7 +394,7 @@ fn tool_operation(tool: &opencode_kit::model::ToolPart) -> String {
     }
 }
 
-fn follow_target(tool: &opencode_kit::model::ToolPart, directory: &str) -> Option<FollowTarget> {
+fn follow_target(tool: &ToolPart, directory: &str) -> Option<FollowTarget> {
     let name = tool.name.as_str();
     if !matches!(name, "read" | "write" | "edit" | "multiedit") {
         return None;
@@ -448,6 +496,7 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
                 start: op_start,
                 step_completed: completed,
                 follow: follow_target(tool, &directory),
+                tool: tool.as_ref().clone(),
             });
         }
     }
@@ -484,6 +533,7 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
             start: raw[i].start,
             end,
             follow: raw[i].follow.clone(),
+            tool: raw[i].tool.clone(),
         });
     }
     let title = match state {
@@ -722,7 +772,7 @@ fn controls(s: &App, p: &Pal) -> El {
         control_button(
             p,
             "exec-history",
-            &ic::OUTLINE_DOTS,
+            &ic::BULLET_LIST,
             t!("rune.athelia.execution.history").to_owned(),
             if history {
                 t!("rune.athelia.execution.history_close").to_owned()
@@ -829,6 +879,621 @@ fn latest_follow(view: &TurnView) -> Option<FollowTarget> {
         ToolStatus::Running | ToolStatus::Completed => op.follow.clone(),
         _ => None,
     })
+}
+
+/// The operation whose real artifact the live stage should show right now.
+///
+/// While an operation is active it drives the stage (edits and shell commands open at once; a
+/// read opens when its reading is done). Between operations the last completed stageable result
+/// stays visible while the turn is still running, and the stage closes as soon as the turn
+/// settles. No timers or fabricated dwell times are involved.
+fn stage_op(view: &TurnView) -> Option<(usize, &Op, StageKind)> {
+    if !matches!(
+        view.state,
+        ExecState::Processing | ExecState::Executing | ExecState::Waiting
+    ) {
+        return None;
+    }
+    if let Some((idx, op)) = view
+        .ops
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, o)| matches!(o.status, ToolStatus::Pending | ToolStatus::Running))
+    {
+        let kind = op_stage_kind(&op.tool)?;
+        // A read's file preview opens once the reading is done; while it runs the stage closes.
+        if kind == StageKind::Read {
+            return None;
+        }
+        return Some((idx, op, kind));
+    }
+    let (idx, op) = view
+        .ops
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, o)| o.status == ToolStatus::Completed && op_stage_kind(&o.tool).is_some())?;
+    Some((idx, op, op_stage_kind(&op.tool)?))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiffKind {
+    Context,
+    Added,
+    Removed,
+}
+
+struct DiffPreview {
+    lines: Vec<(DiffKind, Option<u32>, String)>,
+    added: usize,
+    removed: usize,
+}
+
+/// Parses the first hunk of a real unified patch from edit/write metadata. Returns `None` when
+/// the metadata carries no parseable patch (the caller then shows real file content instead).
+fn diff_preview(patch: &str, max_lines: usize) -> Option<DiffPreview> {
+    let mut all: Vec<(DiffKind, Option<u32>, String)> = Vec::new();
+    let mut new_no: u32 = 0;
+    let mut in_hunk = false;
+    let mut seen_hunk = false;
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    for raw in patch.lines() {
+        let line = raw.trim_end_matches('\r');
+        if line.starts_with("Index: ") || line.starts_with("diff --git ") {
+            if in_hunk {
+                break;
+            }
+            continue;
+        }
+        if line.starts_with("@@ ") {
+            if seen_hunk {
+                break;
+            }
+            let plus = line
+                .split('+')
+                .nth(1)
+                .and_then(|rest| rest.split(|c: char| c == ',' || c == ' ').next())
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(1);
+            new_no = plus;
+            in_hunk = true;
+            seen_hunk = true;
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        if line.starts_with("@@") {
+            break;
+        }
+        let (kind, body) = if let Some(t) = line.strip_prefix('+') {
+            (DiffKind::Added, t)
+        } else if let Some(t) = line.strip_prefix('-') {
+            (DiffKind::Removed, t)
+        } else if let Some(t) = line.strip_prefix(' ') {
+            (DiffKind::Context, t)
+        } else if line.is_empty() {
+            (DiffKind::Context, "")
+        } else {
+            continue;
+        };
+        let (number, added_inc, removed_inc) = match kind {
+            DiffKind::Added => {
+                let n = new_no;
+                new_no = new_no.saturating_add(1);
+                (Some(n), 1, 0)
+            }
+            DiffKind::Removed => (None, 0, 1),
+            DiffKind::Context => {
+                let n = new_no;
+                new_no = new_no.saturating_add(1);
+                (Some(n), 0, 0)
+            }
+        };
+        added += added_inc;
+        removed += removed_inc;
+        all.push((kind, number, clip_chars(&body.replace('\t', "    "), 140)));
+        if all.len() >= 600 {
+            break;
+        }
+    }
+    if !all.iter().any(|(kind, _, _)| *kind != DiffKind::Context) {
+        return None;
+    }
+    let first_change = all
+        .iter()
+        .position(|(kind, _, _)| *kind != DiffKind::Context)
+        .unwrap_or(0);
+    let start = first_change.saturating_sub(2);
+    let lines: Vec<(DiffKind, Option<u32>, String)> =
+        all.into_iter().skip(start).take(max_lines).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(DiffPreview {
+        lines,
+        added,
+        removed,
+    })
+}
+
+fn edit_focus_string(tool: &ToolPart, prefer_new: bool) -> Option<String> {
+    let input = tool.payload.input();
+    let pick = |keys: &[&str]| -> Option<String> {
+        keys.iter().find_map(|k| {
+            input
+                .get(*k)
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+        })
+    };
+    let old = pick(&["oldString", "old_string", "oldText"]);
+    let new = pick(&["newString", "new_string", "newText", "content"]);
+    if prefer_new { new.or(old) } else { old.or(new) }
+}
+
+enum FilePreview {
+    Loading,
+    Text {
+        lines: Vec<(u32, String)>,
+        total: usize,
+        start: u32,
+        end: u32,
+        focus: Option<u32>,
+    },
+    Empty,
+    Binary,
+    Missing,
+    Failed,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn file_preview(
+    s: &App,
+    session: &str,
+    path: &str,
+    hint_start: Option<u32>,
+    focus: Option<&str>,
+    max_lines: usize,
+) -> FilePreview {
+    // Tracked read of the existing files engine: when the file's read lands (or an edit's forced
+    // refresh returns), the execution panel rebuilds with the new real content.
+    let Some(ws) = s.files().sessions.get(session) else {
+        return FilePreview::Loading;
+    };
+    let Some(doc) = ws.docs.get(path) else {
+        return FilePreview::Loading;
+    };
+    let content = doc.content();
+    if content.is_loading() {
+        return FilePreview::Loading;
+    }
+    if content.is_binary() {
+        return FilePreview::Binary;
+    }
+    if content.is_missing() {
+        return FilePreview::Missing;
+    }
+    if content.is_failed() {
+        return FilePreview::Failed;
+    }
+    if !content.is_text() {
+        return FilePreview::Failed;
+    }
+    let text = doc.text();
+    if text.is_empty() {
+        return FilePreview::Empty;
+    }
+    let all: Vec<&str> = text.lines().collect();
+    let total = all.len();
+    if total == 0 {
+        return FilePreview::Empty;
+    }
+    let mut start = hint_start.map(|n| n.max(1) as usize).unwrap_or(1);
+    let mut focus_line = None;
+    if let Some(needle) = focus {
+        let first = needle
+            .lines()
+            .map(str::trim_end)
+            .find(|l| !l.trim().is_empty());
+        if let Some(first) = first
+            && let Some(pos) = all
+                .iter()
+                .position(|l| l.trim_end() == first || l.trim() == first.trim())
+        {
+            focus_line = Some((pos + 1) as u32);
+            // Keep one real context line above the changed area when possible.
+            start = pos.max(1);
+        }
+    }
+    let start_idx = start.saturating_sub(1).min(total.saturating_sub(1));
+    let start_no = (start_idx + 1) as u32;
+    let mut lines = Vec::new();
+    for (i, line) in all.iter().skip(start_idx).take(max_lines).enumerate() {
+        let number = start_no + i as u32;
+        lines.push((number, clip_chars(&line.replace('\t', "    "), 140)));
+    }
+    let end_no = lines.last().map(|(n, _)| *n).unwrap_or(start_no);
+    FilePreview::Text {
+        lines,
+        total,
+        start: start_no,
+        end: end_no,
+        focus: focus_line,
+    }
+}
+
+fn stage_chip(p: &Pal, label: String, color: rune::Color) -> El {
+    row()
+        .key("stage-chip")
+        .h(18.0)
+        .px(6.0)
+        .center_y()
+        .radius(5.0)
+        .fill(color.alpha(0.12))
+        .child(text(label).font(META).color(color))
+}
+
+fn stage_card(op: &Op, p: &Pal, header: El, body: El) -> El {
+    col()
+        .key(format!("execution-stage-{}", op.tool.id))
+        .w_full()
+        .max_w(720.0)
+        .pt(9.0)
+        .pb(9.0)
+        .gap(6.0)
+        .radius(12.0)
+        .fill(p.bg_deep.alpha(0.92))
+        .border(1.0, p.border_muted)
+        .box_shadow(Pal::ring_out(p.ring))
+        .child(header)
+        .child(body)
+}
+
+fn file_line_row(p: &Pal, key: String, number: u32, line: &str, highlight: bool) -> El {
+    let mut row_el = row()
+        .key(key)
+        .w_full()
+        .h(17.0)
+        .px(6.0)
+        .gap(8.0)
+        .center_y()
+        .radius(4.0);
+    if highlight {
+        row_el = row_el.fill(p.accent.alpha(0.12));
+    }
+    row_el
+        .child(
+            text(format!("{number:>4}"))
+                .font(STAGE_CODE)
+                .color(if highlight { p.muted } else { p.faint })
+                .shrink(),
+        )
+        .child(
+            text(line.to_owned())
+                .font(STAGE_CODE)
+                .color(p.text)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+}
+
+fn diff_line_row(p: &Pal, key: String, kind: DiffKind, number: Option<u32>, line: &str) -> El {
+    let (fill, marker_color, text_color) = match kind {
+        DiffKind::Added => (Some(p.accent.alpha(0.14)), p.accent, p.text),
+        DiffKind::Removed => (Some(p.danger.alpha(0.12)), p.danger, p.muted),
+        DiffKind::Context => (None, p.faint, p.muted),
+    };
+    let marker = match kind {
+        DiffKind::Added => "+",
+        DiffKind::Removed => "-",
+        DiffKind::Context => " ",
+    };
+    let num = number
+        .map(|n| format!("{n:>4}"))
+        .unwrap_or_else(|| "    ".to_owned());
+    let mut row_el = row()
+        .key(key)
+        .w_full()
+        .h(17.0)
+        .px(6.0)
+        .gap(6.0)
+        .center_y()
+        .radius(4.0);
+    if let Some(fill) = fill {
+        row_el = row_el.fill(fill);
+    }
+    row_el
+        .child(text(marker).font(STAGE_CODE).color(marker_color).shrink())
+        .child(
+            text(num)
+                .font(STAGE_CODE)
+                .color(if kind == DiffKind::Added {
+                    p.muted
+                } else {
+                    p.faint
+                })
+                .shrink(),
+        )
+        .child(
+            text(line.to_owned())
+                .font(STAGE_CODE)
+                .color(text_color)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+}
+
+fn file_stage(s: &App, p: &Pal, session: &str, op: &Op, kind: StageKind) -> Option<El> {
+    let path = op.follow.as_ref()?.path.clone();
+    let (chip_label, chip_color) = match (kind, &op.status) {
+        (StageKind::Read, _) => (t!("rune.athelia.execution.stage.read").to_owned(), p.accent),
+        (StageKind::Edit, ToolStatus::Pending) => (
+            t!("rune.athelia.execution.stage.proposed").to_owned(),
+            p.warning,
+        ),
+        (StageKind::Edit, ToolStatus::Running) => (
+            t!("rune.athelia.execution.stage.editing").to_owned(),
+            p.accent,
+        ),
+        (StageKind::Edit, ToolStatus::Completed) => (
+            t!("rune.athelia.execution.stage.edited").to_owned(),
+            p.accent,
+        ),
+        (StageKind::Edit, ToolStatus::Error) => (
+            t!("rune.athelia.execution.stage.failed").to_owned(),
+            p.warning,
+        ),
+        _ => (String::new(), p.muted),
+    };
+    let mut meta_el: Option<El> = None;
+    let mut body = col().key("stage-body").w_full().px(6.0).gap(1.0).shrink();
+    let completed_edit = kind == StageKind::Edit && op.status == ToolStatus::Completed;
+    let mut rendered_diff = false;
+    if completed_edit
+        && let Some(patch) = op.tool.payload.file_patch(0)
+        && let Some(diff) = diff_preview(&patch, STAGE_DIFF_LINES)
+    {
+        rendered_diff = true;
+        let (added, removed) = op
+            .tool
+            .payload
+            .summary()
+            .files()
+            .first()
+            .map(|f| (f.additions, f.deletions))
+            .unwrap_or((diff.added as u64, diff.removed as u64));
+        meta_el = Some(
+            text(format!("+{added} -{removed}"))
+                .font(META)
+                .color(p.muted)
+                .shrink(),
+        );
+        for (i, (diff_kind, number, content)) in diff.lines.iter().enumerate() {
+            body = body.child(diff_line_row(
+                p,
+                format!("stage-diff-{i}"),
+                *diff_kind,
+                *number,
+                content,
+            ));
+        }
+    }
+    if !rendered_diff {
+        let focus = if kind == StageKind::Edit {
+            edit_focus_string(&op.tool, completed_edit)
+        } else {
+            None
+        };
+        let hint = op.follow.as_ref().and_then(|f| f.lines.map(|(a, _)| a));
+        match file_preview(s, session, &path, hint, focus.as_deref(), STAGE_FILE_LINES) {
+            FilePreview::Loading => {
+                body = body.child(
+                    text(t!(
+                        "rune.athelia.execution.stage.loading",
+                        target = path.clone()
+                    ))
+                    .font(META)
+                    .color(p.muted)
+                    .px(6.0)
+                    .py(3.0),
+                );
+            }
+            FilePreview::Empty => {
+                body = body.child(
+                    text(t!("rune.athelia.execution.stage.empty"))
+                        .font(META)
+                        .color(p.muted)
+                        .px(6.0)
+                        .py(3.0),
+                );
+            }
+            FilePreview::Binary => {
+                body = body.child(
+                    text(t!("rune.athelia.execution.stage.binary"))
+                        .font(META)
+                        .color(p.muted)
+                        .px(6.0)
+                        .py(3.0),
+                );
+            }
+            FilePreview::Missing => {
+                body = body.child(
+                    text(t!("rune.athelia.execution.stage.missing"))
+                        .font(META)
+                        .color(p.muted)
+                        .px(6.0)
+                        .py(3.0),
+                );
+            }
+            FilePreview::Failed => {
+                body = body.child(
+                    text(t!("rune.athelia.execution.stage.unavailable"))
+                        .font(META)
+                        .color(p.muted)
+                        .px(6.0)
+                        .py(3.0),
+                );
+            }
+            FilePreview::Text {
+                lines,
+                total,
+                start,
+                end,
+                focus,
+            } => {
+                meta_el = Some(
+                    text(t!(
+                        "rune.athelia.execution.stage.lines",
+                        start = start,
+                        end = end,
+                        total = total
+                    ))
+                    .font(META)
+                    .color(p.muted)
+                    .shrink(),
+                );
+                for (number, content) in lines {
+                    let highlight = focus == Some(number);
+                    body = body.child(file_line_row(
+                        p,
+                        format!("stage-line-{number}"),
+                        number,
+                        &content,
+                        highlight,
+                    ));
+                }
+            }
+        }
+    }
+    let header = row()
+        .key("stage-head")
+        .w_full()
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .shrink()
+        .child(icon(&ic::FILE_DOCUMENT, 13.0).color(p.icon_muted).shrink())
+        .child(
+            text(path)
+                .font(STAGE_PATH)
+                .color(p.text)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .children(meta_el)
+        .child(stage_chip(p, chip_label, chip_color));
+    Some(stage_card(op, p, header, body))
+}
+
+fn shell_stage(p: &Pal, op: &Op) -> El {
+    let summary = op.tool.payload.summary();
+    let command = summary
+        .input
+        .command()
+        .map(str::to_owned)
+        .or_else(|| summary.command().map(str::to_owned))
+        .unwrap_or_else(|| op.label.clone());
+    let completed = op.status == ToolStatus::Completed;
+    let failed = op.status == ToolStatus::Error;
+    let (chip_label, chip_color) = if completed {
+        match summary.exit() {
+            Some(0) => (
+                t!("rune.athelia.execution.stage.exit", code = 0).to_owned(),
+                p.success,
+            ),
+            Some(code) => (
+                t!("rune.athelia.execution.stage.exit", code = code).to_owned(),
+                p.warning,
+            ),
+            None => (t!("rune.athelia.execution.stage.done").to_owned(), p.muted),
+        }
+    } else if failed {
+        (
+            t!("rune.athelia.execution.stage.failed").to_owned(),
+            p.warning,
+        )
+    } else {
+        (
+            t!("rune.athelia.execution.stage.running").to_owned(),
+            p.accent,
+        )
+    };
+    let raw = op
+        .tool
+        .payload
+        .output_prefix(&op.status, STAGE_OUTPUT_LIMIT)
+        .map(|c| c.into_owned())
+        .unwrap_or_default();
+    let truncated = op.tool.payload.output_len(&op.status) > STAGE_OUTPUT_LIMIT;
+    let normalized = raw.replace('\r', "");
+    let mut lines: Vec<String> = normalized
+        .split('\n')
+        .map(|l| clip_chars(&l.replace('\t', "    "), 140))
+        .collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.len() > STAGE_SHELL_LINES {
+        lines = lines.split_off(lines.len() - STAGE_SHELL_LINES);
+    }
+    let mut body = col().key("stage-body").w_full().px(12.0).gap(1.0).shrink();
+    if lines.is_empty() {
+        body = body.child(
+            text(t!("rune.athelia.execution.stage.no_output"))
+                .font(STAGE_CODE)
+                .color(p.faint),
+        );
+    } else {
+        for (i, line) in lines.iter().enumerate() {
+            body = body.child(
+                text(line.clone())
+                    .key(format!("stage-out-{i}"))
+                    .font(STAGE_CODE)
+                    .color(if failed {
+                        p.warning
+                    } else {
+                        p.text.alpha(0.88)
+                    })
+                    .truncate(),
+            );
+        }
+        if truncated {
+            body = body.child(
+                text(t!("rune.athelia.execution.stage.truncated"))
+                    .font(META)
+                    .color(p.faint),
+            );
+        }
+    }
+    let header = row()
+        .key("stage-head")
+        .w_full()
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .shrink()
+        .child(icon(&ic::TERMINAL, 13.0).color(p.icon_muted).shrink())
+        .child(
+            text(format!("$ {command}"))
+                .font(STAGE_PATH)
+                .color(p.text)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(stage_chip(p, chip_label, chip_color));
+    stage_card(op, p, header, body)
 }
 
 /// The pinned live execution strip, mounted under the session header when the latest turn has
@@ -990,12 +1655,46 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
             )
     };
     root = root.child(strip);
+    let staged = live.then(|| stage_op(&view)).flatten();
+    if let Some((_, op, kind)) = staged {
+        let stage = match kind {
+            StageKind::Shell => Some(shell_stage(p, op)),
+            StageKind::Read | StageKind::Edit => file_stage(s, p, session, op, kind),
+        };
+        if let Some(stage) = stage {
+            root = root.child(stage.mt(6.0));
+        }
+    }
     if live && s.execution_visibility.history {
         root = root.child(history_card(s, p, session, &view).mt(6.0));
     }
+    let stage_req: Option<(String, String, bool, bool)> = staged.and_then(|(_, op, kind)| {
+        let path = op.follow.as_ref()?.path.clone();
+        let key = format!(
+            "{session}:{}:{}:{:x}",
+            op.tool.id,
+            status_key(&op.status),
+            op.tool.payload.summary().metadata_hash
+        );
+        let force = kind == StageKind::Edit
+            && matches!(op.status, ToolStatus::Running | ToolStatus::Completed);
+        let ensure = kind == StageKind::Read
+            || (kind == StageKind::Edit && op.status == ToolStatus::Pending);
+        Some((key, path, force, ensure))
+    });
     let follow = latest_follow(&view);
     let follow_session = session.to_owned();
     root = root.on_layout_tx(move |s: &mut App, _rect, tx: &mut Tx| {
+        if let Some((key, path, force, ensure)) = &stage_req
+            && s.execution_follow.stage.as_deref() != Some(key.as_str())
+        {
+            s.execution_follow.stage = Some(key.clone());
+            if *force {
+                crate::files::read_file(s, &follow_session, path, true);
+            } else if *ensure {
+                s.ensure_file_loaded(&follow_session, path);
+            }
+        }
         if !s.execution_visibility.follow || s.execution_visibility.pinned {
             return;
         }

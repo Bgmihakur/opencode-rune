@@ -176,6 +176,10 @@ pub(super) fn session_body(
         0.0
     };
     let execution_top = (execution_reserve, execution_inset.to_bits());
+    let execution_vis = {
+        let vis = *rune::Tracked::untracked(&s.execution_visibility);
+        (vis.live, vis.follow, vis.pinned, vis.history)
+    };
     let header_ctx = with_header.then(|| {
         let t = rune::Tracked::untracked(&s.transcripts)
             .get(header_target)
@@ -281,7 +285,7 @@ pub(super) fn session_body(
             session_view::timeline::projection_wanted(),
             web_gen,
             location_missing,
-            execution_top,
+            (execution_top, execution_vis),
         ),
         (session_surfaces_ver, session_tip_ver),
         (
@@ -568,6 +572,7 @@ pub(super) fn session_body(
                 loading,
                 opening_inert,
                 execution_inset.to_bits(),
+                execution_vis,
             );
             rune::region_with(key, inputs, || {
                 super::execution::overlay(s, p, header_target)

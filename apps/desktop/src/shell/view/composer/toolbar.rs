@@ -23,6 +23,10 @@ struct ToolbarModelMeta {
     presets: bool,
     show_agent: bool,
     has_effort: bool,
+    /// The Athelia homepage controls reasoning through its strategy segments, so the native
+    /// effort trigger in the composer toolbar is hidden there (advanced values live under
+    /// Custom, which opens the real effort picker).
+    homepage: bool,
     badge_stamp: Option<(bool, Option<u64>)>,
     measured: OnceCell<ToolbarMeasured>,
 }
@@ -113,11 +117,13 @@ impl ToolbarModelMeta {
                 (has_effort, badge_stamp)
             })
         };
+        let homepage = matches!(rune::Tracked::untracked(&s.route), Route::Draft(_));
         Self {
             selected,
             presets,
             show_agent,
             has_effort,
+            homepage,
             badge_stamp,
             measured: OnceCell::new(),
         }
@@ -201,7 +207,7 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
         (s.narrow(), s.layout.narrow.sm()),
         crate::keymap::overrides::version(),
         crate::speech::listening(s),
-        (queues, editing_ready, has_queue, meta.has_effort),
+        (queues, editing_ready, has_queue, meta.has_effort, meta.homepage),
         (
             &meta.selected.model,
             &meta.selected.agent,
@@ -298,9 +304,12 @@ fn items_inner(
     let fold_with = |effort_w: Option<f32>| {
         folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, has_mic, dictating)
     };
-    let fold = fold_with(m.effort_w.filter(|_| !m.default_effort));
-    let effort_shows =
-        meta.has_effort && fold.effort && (!m.default_effort || fold_with(m.effort_w) == fold);
+    let native_effort = !meta.homepage;
+    let fold = fold_with(m.effort_w.filter(|_| native_effort && !m.default_effort));
+    let effort_shows = native_effort
+        && meta.has_effort
+        && fold.effort
+        && (!m.default_effort || fold_with(m.effort_w) == fold);
     let agent = m.agent.as_deref().and_then(|name| match fold.agent {
         Agent::Name => Some(picker_trigger(s, p, Kind::Agent, name, p.muted, fold.chevrons)),
         Agent::Icon => Some(agent_icon(s, p, name)),
@@ -369,7 +378,7 @@ fn trailing_inner(s: &App, p: &Pal, scope: &str, meta: &ToolbarModelMeta) -> Vec
 fn fold_for_mic(s: &App, scope: &str, dictating: bool, meta: &ToolbarModelMeta) -> narrow::Toolbar {
     let m = meta.measured(s);
     let shell_w = shell_exit_w(s);
-    let eff = m.effort_w.filter(|_| !m.default_effort);
+    let eff = m.effort_w.filter(|_| !meta.homepage && !m.default_effort);
     folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, true, dictating)
 }
 

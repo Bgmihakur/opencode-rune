@@ -260,7 +260,7 @@ pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
                 .child(
                     text(t!("rune.athelia.strategy.label"))
                         .font(SECTION)
-                        .color(p.faint),
+                        .color(p.muted),
                 )
                 .child(segments),
         );
@@ -268,7 +268,7 @@ pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
         control = control.child(
             text(description)
                 .font(CARD_DESC)
-                .color(p.faint)
+                .color(p.muted)
                 .align(rune::Align::Center),
         );
     }
@@ -450,7 +450,7 @@ fn recent_row(s: &App, p: &Pal, ses: &SessionInfo) -> El {
                         .dir(rune::Direction::Auto),
                 ),
         )
-        .child(text(when).font(SMALL).color(p.faint).shrink())
+        .child(text(when).font(SMALL).color(p.muted).shrink())
 }
 
 /// "Continue working": resume one of the three most recent genuine sessions, or jump to the

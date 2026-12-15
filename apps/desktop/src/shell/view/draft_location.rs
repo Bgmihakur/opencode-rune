@@ -33,7 +33,13 @@ pub(in crate::shell::view) fn location(s: &App, p: &Pal, show_status: bool) -> E
     let button = trigger(p, "project", t!("session.new.project.trigger.tooltip"))
         .help(format!("{name}\n{dir}"))
         .help_keys(crate::keymap::Bind::SelectProject.keycaps())
-        .hover(p.layer2)
+        .h(36.0)
+        .pl(10.0)
+        .pr(12.0)
+        .gap(8.0)
+        .fill(p.layer2)
+        .border(1.0, p.border)
+        .hover(p.layer3)
         .press(p.pressed)
         .on_press(|s: &mut App, tx: &mut Tx| {
             tx.instant();
@@ -42,12 +48,12 @@ pub(in crate::shell::view) fn location(s: &App, p: &Pal, show_status: bool) -> E
         .child(crate::icons::badge(s, p, project, &name))
         .child(
             text(name.clone())
-                .font(UI_MED)
+                .font(rune::TextStyle::new(13.5, 560.0).lh(18.0).tracking(-0.04))
                 .color(p.text)
                 .group_color(p.text)
                 .truncate_fade(),
         )
-        .child(icon(&ic::CHEVRON_DOWN, 14.0).color(p.icon_muted));
+        .child(icon(&ic::CHEVRON_DOWN, 14.0).color(p.icon));
     let server = crate::servers::runtime::active(s);
     let branch = s.sidebar_inbox.branches.get(server, dir);
     let settled = !s.live() || s.sidebar_inbox.branches.settled(server, dir);
