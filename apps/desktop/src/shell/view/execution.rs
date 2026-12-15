@@ -32,9 +32,9 @@ pub(super) const COMPACT_INSET: f32 = 62.0;
 const CARD_H: f32 = 74.0;
 const COMPACT_CARD_H: f32 = 40.0;
 const HISTORY_MAX_H: f32 = 210.0;
-const STAGE_FILE_LINES: usize = 6;
-const STAGE_DIFF_LINES: usize = 6;
-const STAGE_SHELL_LINES: usize = 5;
+const STAGE_FILE_LINES: usize = 5;
+const STAGE_DIFF_LINES: usize = 5;
+const STAGE_SHELL_LINES: usize = 4;
 const STAGE_OUTPUT_LIMIT: usize = 8192;
 
 const GLOBAL: &str = "opencode.global.dat";
@@ -43,15 +43,21 @@ const VISIBILITY_KEY: &str = "athelia.execution.visibility";
 const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(18.0).tracking(-0.05);
 const OP_FONT: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).tracking(-0.01);
 const OP_ACTIVE: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0).tracking(-0.01);
+const THREAD_ROW_FONT: TextStyle = TextStyle::new(12.5, 460.0).lh(17.0).tracking(-0.02);
+const THREAD_ROW_OPEN: TextStyle = TextStyle::new(12.5, 600.0).lh(17.0).tracking(-0.02);
+const CHIP_FONT: TextStyle = TextStyle::new(10.5, 570.0)
+    .lh(14.0)
+    .tracking(0.03)
+    .features("\"tnum\"");
 const META: TextStyle = TextStyle::new(11.0, 440.0)
     .lh(16.0)
     .tracking(0.02)
     .features("\"tnum\"");
 const HISTORY_TITLE: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0).tracking(-0.02);
 const STAGE_PATH: TextStyle = TextStyle::new(12.0, 530.0).mono().lh(16.0);
-const STAGE_CODE: TextStyle = TextStyle::new(11.5, 430.0).mono().lh(18.0);
-const THREAD_TITLE: TextStyle = TextStyle::new(12.0, 620.0).lh(16.0).tracking(0.04);
-const STAGE_OUT_H: f32 = 19.0;
+const STAGE_CODE: TextStyle = TextStyle::new(11.5, 430.0).mono().lh(17.0);
+const THREAD_TITLE: TextStyle = TextStyle::new(12.5, 620.0).lh(16.0).tracking(-0.01);
+const STAGE_OUT_H: f32 = 18.0;
 
 /// Warm golden thread accent used for rails, gutters, focus lines and thread chrome.
 fn thread_gold(p: &Pal) -> rune::Color {
@@ -161,6 +167,9 @@ pub(crate) struct FollowState {
 pub(crate) struct ThreadUi {
     pub open: Option<String>,
     pub auto: Option<String>,
+    /// Set once the reader clicks a line; after the turn settles, lines stay collapsed unless
+    /// the reader explicitly opened one (then the live auto-expanded line is not carried over).
+    pub manual: bool,
 }
 
 fn toggle_thread_op(s: &mut App, id: String, tx: &mut Tx) {
@@ -170,6 +179,7 @@ fn toggle_thread_op(s: &mut App, id: String, tx: &mut Tx) {
     } else {
         Some(id)
     };
+    ui.manual = true;
     *s.execution_thread = ui;
     tx.instant();
 }
@@ -1166,37 +1176,37 @@ fn file_preview(
 fn stage_chip(_p: &Pal, key: &str, label: String, color: rune::Color) -> El {
     row()
         .key(key)
-        .h(20.0)
+        .h(19.0)
         .px(7.0)
         .gap(5.0)
         .center_y()
-        .radius(6.0)
-        .fill(color.alpha(0.14))
-        .border(0.5, color.alpha(0.35))
-        .child(el().size(5.0, 5.0).radius(2.5).fill(color))
-        .child(text(label).font(META).color(color))
+        .radius(10.0)
+        .fill(color.alpha(0.10))
+        .border(0.5, color.alpha(0.24))
+        .child(el().size(4.5, 4.5).radius(2.25).fill(color))
+        .child(text(label).font(CHIP_FONT).color(color))
 }
 
-fn stat_pill(p: &Pal, key: &str, label: String, color: rune::Color) -> El {
+fn stat_pill(_p: &Pal, key: &str, label: String, color: rune::Color) -> El {
     row()
         .key(key)
-        .h(20.0)
-        .px(6.0)
+        .h(19.0)
+        .px(7.0)
         .center_y()
-        .radius(6.0)
-        .fill(color.alpha(0.14))
-        .border(0.5, color.alpha(0.30))
-        .child(text(label).font(META).color(color))
+        .radius(10.0)
+        .fill(color.alpha(0.12))
+        .border(0.5, color.alpha(0.26))
+        .child(text(label).font(CHIP_FONT).color(color))
 }
 
 fn stage_card(op: &Op, p: &Pal, header: El, body: El) -> El {
     col()
         .key(format!("execution-stage-{}", op.tool.id))
         .w_full()
-        .pt(8.0)
-        .pb(8.0)
-        .gap(5.0)
-        .radius(11.0)
+        .pt(6.0)
+        .pb(6.0)
+        .gap(4.0)
+        .radius(10.0)
         .fill(p.layer2.alpha(0.55))
         .border(1.0, thread_gold(p).alpha(0.24))
         .box_shadow(Pal::ring_out(p.ring))
@@ -1208,13 +1218,13 @@ fn icon_tile(p: &Pal, glyph: &'static Icon) -> El {
     let gold = thread_gold(p);
     row()
         .key("tile")
-        .size(24.0, 24.0)
+        .size(22.0, 22.0)
         .radius(7.0)
         .fill(gold.alpha(0.14))
         .border(0.5, gold.alpha(0.30))
         .center()
         .shrink()
-        .child(icon(glyph, 13.0).color(gold))
+        .child(icon(glyph, 12.0).color(gold))
 }
 
 fn syntax_spans(line: &str, p: &Pal) -> Vec<rune::Span> {
@@ -1617,7 +1627,7 @@ fn file_stage(
     let mut header = row()
         .key("stage-head")
         .w_full()
-        .px(10.0)
+        .px(11.0)
         .gap(8.0)
         .center_y()
         .shrink()
@@ -1683,8 +1693,9 @@ fn shell_stage(p: &Pal, op: &Op) -> El {
     let mut body = col()
         .key("stage-body")
         .w_full()
-        .px(10.0)
-        .pb(2.0)
+        .px(13.0)
+        .pt(1.0)
+        .pb(3.0)
         .gap(1.0)
         .shrink();
     if lines.is_empty() {
@@ -1729,7 +1740,7 @@ fn shell_stage(p: &Pal, op: &Op) -> El {
     let header = row()
         .key("stage-head")
         .w_full()
-        .px(10.0)
+        .px(11.0)
         .gap(8.0)
         .center_y()
         .shrink()
@@ -1850,11 +1861,16 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
         return None;
     }
     let ui = (*s.execution_thread).clone();
-    let open_id = ui
-        .open
-        .as_deref()
-        .filter(|id| view.ops.iter().any(|o| o.tool.id.as_ref() == *id))
-        .map(str::to_owned);
+    // Live turns auto-expand the newest line; a settled turn comes back collapsed unless the
+    // reader explicitly picked a line to keep open, so the reply text is never crowded out.
+    let open_id = (live_turn || ui.manual)
+        .then(|| {
+            ui.open
+                .as_deref()
+                .filter(|id| view.ops.iter().any(|o| o.tool.id.as_ref() == *id))
+                .map(str::to_owned)
+        })
+        .flatten();
     let ready = view.state == ExecState::Waiting;
     let reduced = session_view::TimelineHost::reduced_motion(s);
     let gold = thread_gold(p);
@@ -1862,27 +1878,30 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
         .then(|| view.ops.last().map(|o| o.tool.id.to_string()))
         .flatten();
     let meta = t!("rune.athelia.execution.operations", count = view.ops.len());
-    let state_chip = live_turn.then(|| {
+    let (chip_label, chip_color) = if live_turn {
         let color = match view.state {
             ExecState::Waiting | ExecState::Failed => p.warning,
             _ => gold,
         };
-        stage_chip(p, "thread-state-chip", view.title.clone(), color)
-    });
+        (view.title.clone(), color)
+    } else {
+        (t!("rune.athelia.thread.completed").to_owned(), gold)
+    };
+    let state_chip = Some(stage_chip(p, "thread-state-chip", chip_label, chip_color));
     let head = row()
         .key("thread-head")
         .w_full()
-        .px(12.0)
-        .pt(10.0)
-        .pb(8.0)
-        .gap(8.0)
+        .px(14.0)
+        .pt(11.0)
+        .pb(9.0)
+        .gap(9.0)
         .center_y()
         .shrink()
-        .child(glyph(view.state, 17.0, reduced, p))
+        .child(glyph(view.state, 18.0, reduced, p))
         .child(
             text(t!("rune.athelia.thread.title"))
                 .font(THREAD_TITLE)
-                .color(gold)
+                .color(p.text)
                 .shrink(),
         )
         .children(state_chip)
@@ -1892,7 +1911,7 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
         .key("thread-divider")
         .w_full()
         .h(1.0)
-        .fill(gold.alpha(0.22));
+        .fill(gold.alpha(0.18));
     let mut rows = col()
         .key("thread-ops")
         .w_full()
@@ -1915,7 +1934,7 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
         } else if op.status == ToolStatus::Error {
             p.warning
         } else {
-            p.text.alpha(0.86)
+            p.text.alpha(0.82)
         };
         let toggle_id = id.clone();
         let mut row_el = row()
@@ -1924,23 +1943,23 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
             .label(op.label.clone())
             .focusable(true)
             .w_full()
-            .h(32.0)
-            .px(6.0)
-            .gap(8.0)
+            .h(34.0)
+            .px(8.0)
+            .gap(9.0)
             .center_y()
-            .radius(7.0)
+            .radius(8.0)
             .focus_inset(p)
             .hover(p.hover)
             .press(p.pressed)
             .on_press(move |s: &mut App, tx: &mut Tx| toggle_thread_op(s, toggle_id.clone(), tx));
         if is_open {
-            row_el = row_el.fill(gold.alpha(0.10)).border(0.5, gold.alpha(0.25));
+            row_el = row_el.fill(gold.alpha(0.08)).border(0.5, gold.alpha(0.22));
         }
         row_el = row_el
             .child(
                 el().key("bar")
                     .w(2.0)
-                    .h(14.0)
+                    .h(16.0)
                     .radius(1.0)
                     .shrink()
                     .fill(if is_open { gold } else { p.bg_base.alpha(0.0) }),
@@ -1948,7 +1967,11 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
             .child(op_mark(p, op, active || is_open))
             .child(
                 text(op.label.clone())
-                    .font(if is_open { OP_ACTIVE } else { OP_FONT })
+                    .font(if is_open {
+                        THREAD_ROW_OPEN
+                    } else {
+                        THREAD_ROW_FONT
+                    })
                     .color(ink)
                     .truncate()
                     .grow(1.0)
@@ -1963,7 +1986,7 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
                     } else {
                         &ic::CHEVRON_RIGHT
                     },
-                    13.0,
+                    12.0,
                 )
                 .color(if is_open { gold } else { p.icon_muted })
                 .shrink(),
@@ -1974,8 +1997,8 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
                 col()
                     .key(format!("thread-detail-wrap-{index}"))
                     .w_full()
-                    .pl(26.0)
-                    .pr(6.0)
+                    .pl(30.0)
+                    .pr(8.0)
                     .pt(2.0)
                     .pb(8.0)
                     .child(detail),
@@ -1986,9 +2009,9 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
         .key(format!("execution-thread-{session}"))
         .w_full()
         .max_w(720.0)
-        .radius(14.0)
-        .fill(p.layer1.alpha(0.94))
-        .border(1.0, gold.alpha(0.34))
+        .radius(16.0)
+        .fill(p.layer1.alpha(0.96))
+        .border(1.0, gold.alpha(0.26))
         .box_shadow(Pal::ring_out(p.ring))
         .shrink()
         .child(head)
@@ -2007,6 +2030,7 @@ pub(super) fn turn_thread(s: &App, p: &Pal, session: &str, live_turn: bool) -> O
                 *s.execution_thread = ThreadUi {
                     open: Some(target.clone()),
                     auto: Some(target.clone()),
+                    manual: false,
                 };
             }
         }
@@ -2232,7 +2256,9 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
     // Only the strip area paints the opaque timeline mask. The work thread renders inline
     // inside the running/settled turn in the conversation (see `turn_thread`), not under the strip.
     let strip_h = if live { CARD_H } else { COMPACT_CARD_H };
-    let strip_pb = (inset - 8.0 - strip_h).max(6.0);
+    // Keep the strip's opaque mask tight below the card so scrolled conversation text is not
+    // clipped by a tall dead band while the strip is visible.
+    let strip_pb = (inset - 8.0 - strip_h).clamp(4.0, 10.0);
     let strip_wrap = col()
         .key("execution-strip-wrap")
         .w_full()
