@@ -1163,7 +1163,7 @@ fn file_preview(
     }
 }
 
-fn stage_chip(p: &Pal, key: impl Into<String>, label: String, color: rune::Color) -> El {
+fn stage_chip(_p: &Pal, key: &str, label: String, color: rune::Color) -> El {
     row()
         .key(key)
         .h(20.0)
@@ -1762,8 +1762,8 @@ fn generic_detail(p: &Pal, op: &Op) -> El {
         .output_prefix(&op.status, 1024)
         .map(|c| c.into_owned())
         .unwrap_or_default();
-    let lines: Vec<&str> = out
-        .replace('\r', "")
+    let normalized = out.replace('\r', "");
+    let lines: Vec<&str> = normalized
         .split('\n')
         .filter(|l| !l.trim().is_empty())
         .map(|l| l.trim_end())
