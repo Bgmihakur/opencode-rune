@@ -179,9 +179,12 @@ class Handler(BaseHTTPRequestHandler):
                 out.append(chunk({"tool_calls": [{"index": 0, "id": f"call_{rid}_{myseq}", "type": "function", "function": {"name": tname, "arguments": ""}}]}))
                 out.append(chunk({"tool_calls": [{"index": 0, "function": {"arguments": args}}]}))
                 try:
-                    # Stream the tool name first, optionally hold before the arguments arrive (the
-                    # engine starts executing once arguments are complete), then finish.
+                    # Stream the tool name (and optional preamble text) first, optionally hold
+                    # before the arguments arrive (the engine executes once arguments complete).
                     self.wfile.write(out[0].encode("utf-8"))
+                    pre_text = decision.get("preamble")
+                    if pre_text:
+                        self.wfile.write(chunk({"content": str(pre_text) + " "}).encode("utf-8"))
                     self.wfile.write(out[1].encode("utf-8"))
                     self.wfile.flush()
                     if hold > 0:

@@ -449,7 +449,7 @@ def t_p03_exact_approvals():
         c.ck("runtime grant created on always", len(created) == 1 and created[0]["resources"] == [cmd_c] and created[0]["action"] == "shell", created)
         c.ck("runtime grant bound to canonical workspace", len(created) == 1 and created[0].get("workspace") and os.path.normcase(os.path.realpath(created[0]["workspace"])) == os.path.normcase(os.path.realpath(work)), created)
         rg = json.loads((r.runtime / "runtime-grants.json").read_text(encoding="utf-8")) if (r.runtime / "runtime-grants.json").exists() else {"grants": []}
-        c.ck("runtime grant persisted exact + workspace", any(g["resources"] == [cmd_c] and g.get("workspace") and os.path.normcase(os.path.realpath(g["workspace"])) == os.path.normcase(os.path.realpath(work)) and g.get("binding") == "workspace+action+exact-resources" for g in rg.get("grants", [])), rg)
+        c.ck("runtime grant persisted exact + workspace + policy", any(g["resources"] == [cmd_c] and g.get("workspace") and os.path.normcase(os.path.realpath(g["workspace"])) == os.path.normcase(os.path.realpath(work)) and g.get("policyIdentity") and g.get("binding") == "workspace+policy+action+exact-resources" for g in rg.get("grants", [])), rg)
         # same exact command auto-allowed without prompt
         r.reset_script([H.shell_step(cmd_c), {"text": "ok"}])
         sid4 = r.create_session()
@@ -1008,13 +1008,13 @@ def t_p03_journal_redaction():
     name = "p03_redaction"
     body = "JOURNAL_SECRET_BODY_9f3c7a"
     fake_token = "sk-live-SECRETTOKEN123456789"
-    cmd = "python -c \"import os; print('TOKEN=%s SECRET=%s' % ('%s', os.environ.get('ATHELIA_TEST_SECRET')))\"" % ("%s", "%s", fake_token)
+    cmd = "python -c \"import os; print('TOKEN=" + fake_token + " SECRET=' + str(os.environ.get('ATHELIA_TEST_SECRET')))\""
     script = {"steps": [{"tool": "write", "args": {"path": "note.txt", "content": body}},
                         H.shell_step(cmd), {"text": "written"}]}
-    r = H.Run(name, script=script, policy=policy_doc(name, requireApproval=["shell"], grants=grants_for(cmd))).setup()
+    r = H.Run(name, script=script, policy=policy_doc(name, requireApproval=["shell"])).setup()
     try:
         sid = r.create_session()
-        drive(r, sid, "Store prompt secret PROMPT_SECRET_PHRASE_8b21 safely.")
+        drive(r, sid, "Store prompt secret PROMPT_SECRET_PHRASE_8b21 safely.", auto=["once"])
         time.sleep(0.4)
         blob = ""
         for p in r.runtime.rglob("*"):
@@ -1258,6 +1258,63 @@ def t_p06_retry_reservation_accounting():
     return c.finish()
 
 
+def t_p08_malformed_policy():
+    c = Checker("p08_malformed_policy_fails_closed")
+    name = "p08_malformed"
+    r = H.Run(name, script={"steps": [{"tool": "read", "args": {"path": "settings.py"}}, H.edit_step(), {"text": "done"}]}, policy=None).setup()
+    try:
+        (r.runtime / "policy.json").write_text("{ this is not valid json", encoding="utf-8")
+        sid = r.create_session()
+        drive(r, sid, "Read and try edit under malformed policy.")
+        evs = r.journal()
+        c.ck("malformed policy does not crash plugin", any(e.get("event") == "task.finished" for e in evs))
+        c.ck("malformed policy: read allowed, edit blocked untrusted", any(e.get("event") == "op.completed" and e.get("tool") == "read" for e in evs) and any(e.get("event") == "op.blocked" and e.get("tool") == "edit" and e.get("code") == "untrusted" for e in evs))
+        c.ck("malformed policy: file unchanged", "DEFAULT_TAX_RATE)) if tax_rate is None" not in r.read_work("pricing.py"))
+        st = r.state() or {}
+        c.ck("malformed policy: default untrusted + healthy journal", st.get("journal", {}).get("ok") is True and st.get("policy", {}).get("trusted") is False and st.get("policy", {}).get("trustSource") == "default-untrusted", st.get("policy"))
+        (r.runtime / "policy.json").write_text(json.dumps({"workspaces": [1, 2, 3], "defaults": "oops", "grants": "bad"}), encoding="utf-8")
+        r.reset_script([H.edit_step(), {"text": "done"}])
+        sid2 = r.create_session()
+        drive(r, sid2, "Try edit under wrong-typed policy.")
+        c.ck("wrong-typed policy stays fail-closed", not any(e.get("event") == "op.completed" and e.get("tool") == "edit" for e in r.journal()) and "DEFAULT_TAX_RATE)) if tax_rate is None" not in r.read_work("pricing.py"))
+        c.ck("wrong-typed policy: runtime still healthy", (r.state() or {}).get("journal", {}).get("ok") is True)
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    return c.finish()
+
+
+def t_p03_trust_revocation_authoritative():
+    c = Checker("p03_trust_revocation_authoritative")
+    name = "p03_trust_revoke"
+    work = work_of(name)
+    r = H.Run(name, script={"steps": [H.edit_step(), {"text": "edited"}]}, policy=policy_doc(name, trusted=True)).setup()
+    try:
+        sid = r.create_session()
+        drive(r, sid, "Edit under policy trust.")
+        c.ck("policy trust applies without desktop trust file", "DEFAULT_TAX_RATE)) if tax_rate is None" in r.read_work("pricing.py"))
+        shutil.copy2(H.FIXTURE / "pricing.py", r.work / "pricing.py")
+        r.write_trust([])
+        r.reset_script([H.edit_step(), {"text": "should be blocked"}])
+        sid2 = r.create_session()
+        drive(r, sid2, "Edit after desktop revoke.")
+        c.ck("desktop revoke overrides static policy trusted entry", "DEFAULT_TAX_RATE)) if tax_rate is None" not in r.read_work("pricing.py"))
+        c.ck("revoked workspace edit blocked untrusted", any(e.get("event") == "op.blocked" and e.get("tool") == "edit" and e.get("code") == "untrusted" for e in r.journal()))
+        st = r.state() or {}
+        c.ck("state trustSource desktop-trust.json + untrusted", st.get("policy", {}).get("trustSource") == "desktop-trust.json" and st.get("policy", {}).get("trusted") is False, st.get("policy"))
+        r.write_trust([work])
+        r.reset_script([H.edit_step(), {"text": "edited again"}])
+        sid3 = r.create_session()
+        drive(r, sid3, "Edit after desktop trust.")
+        c.ck("desktop trust enables edit again", "DEFAULT_TAX_RATE)) if tax_rate is None" in r.read_work("pricing.py"))
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    return c.finish()
+
+
 def t_p07_concurrent_sessions():
     c = Checker("p07_concurrent_sessions_isolated")
     name = "p07_concurrent"
@@ -1339,6 +1396,8 @@ TESTS = [
     t_p06_reservation_recovery,
     t_p06_retry_reservation_accounting,
     t_p07_concurrent_sessions,
+    t_p08_malformed_policy,
+    t_p03_trust_revocation_authoritative,
 ]
 
 if __name__ == "__main__":

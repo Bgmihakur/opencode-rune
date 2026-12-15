@@ -72,11 +72,16 @@ The engine discovers `<config dir>/plugin/athelia-runtime.js` (verified against 
   calls open a circuit breaker after `maxFailureRepeats` in a task; shell timeout is clamped to
   `shellTimeoutMs`.
 - **P0.5 Independent verification** — at execution settle the runtime itself runs the configured
-  verify command (never the model) in the workspace with sanitized env and timeout and records
-  exit code, duration, output tail, applied ops with hashes and changed files. Task states:
+  verify command (never the model) in the workspace with sanitized env and bounded timeout and
+  records exit code, duration, output tail, applied ops with hashes and changed files. It
+  respects execution policy: verification never runs for a blocked, untrusted or read-only task
+  (skip reason recorded), a blocked/interrupted task never becomes verified, and the verifier is
+  an async child process that is cancellable (engine interrupt event or `cancel-verification`
+  control file in the runtime dir); cancellation/timeout kills its process tree. Records
+  distinguish `executionCompleted`, `checksPassed` and `acceptanceSatisfied`. Task states:
   `verified`, `completed` (no verify configured), `unverified` (verify could not be established:
-  spawn error/timeout), `failed` (execution failed or checks failed — catches false completion),
-  `interrupted`, `blocked` (runtime refused a required action).
+  skipped by policy/spawn error/timeout), `failed` (execution failed or checks failed — catches
+  false completion), `interrupted`, `blocked` (runtime refused a required action).
 - **P0.6 Provider / economics infrastructure** — usage ledger per model step from engine
   `session.step.ended` events: model ref (provider/model#variant), fresh input, cached input,
   output, reasoning, cache read/write, cost USD, finish reason; engine cost reconciles exactly
@@ -84,6 +89,15 @@ The engine discovers `<config dir>/plugin/athelia-runtime.js` (verified against 
   `maxTokens`) refuse the next model request locally before any provider call
   (`budget.exceeded`, task `blocked`); open model steps at cancellation/crash are recorded as
   `usage.ambiguous` with `reconciliation: pending`.
+
+## Packaging and health
+
+The Rune desktop embeds this plugin (`include_str!` in `workspace_validation.rs`) and installs it
+into the engine config dir (`$OPENCODE_CONFIG_DIR/plugin/` or `~/.config/opencode/plugin/`) at app
+startup; trust changes are mirrored to the runtime dir and failures are surfaced in the workspace
+card. The card also reads `state.json` / `recovery.json` to show runtime version, journal health,
+applicable policy, latest task verification/usage and recovery/charge summary; when the runtime
+is not connected it says so explicitly. `install.py` is provided for standalone/harness installs.
 
 ## Verification (offline, loopback only)
 

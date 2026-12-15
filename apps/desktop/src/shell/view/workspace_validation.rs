@@ -78,7 +78,6 @@ impl WorkspaceState {
         if s.persists() {
             crate::storage::set_json(GLOBAL, TRUST_KEY, &json!({ "trusted": self.trusted }));
         }
-        self.sync_runtime_trust();
     }
 
     /// Mirror the desktop trust list to the Athelia runtime's trust file so the engine-side
