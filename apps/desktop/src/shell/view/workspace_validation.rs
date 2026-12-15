@@ -201,7 +201,7 @@ fn runtime_rows(p: &Pal) -> Vec<El> {
         )
     };
     let pol = state.as_ref().map(|s| &s["policy"]);
-    let trust = pol
+    let mut trust = pol
         .map(|v| {
             let trusted = v["trusted"].as_bool().unwrap_or(false);
             let src = v["trustSource"].as_str().unwrap_or("");
@@ -212,7 +212,25 @@ fn runtime_rows(p: &Pal) -> Vec<El> {
                 _ => "untrusted",
             }
         })
-        .unwrap_or("unknown");
+        .unwrap_or("unknown")
+        .to_owned();
+    // Desktop trust.json is authoritative and changes immediately on Trust/Revoke; overlay it
+    // over the runtime's last snapshot so the card never shows a stale policy while the engine
+    // has not yet written a new state event.
+    if let Some(tj) = runtime_json("trust.json")
+        && let Some(list) = tj["trusted"].as_array()
+        && let Some(canon) = pol.and_then(|v| v["canonical"].as_str())
+    {
+        let trusted = list
+            .iter()
+            .filter_map(|x| x.as_str())
+            .any(|root| opencode_kit::path::same(root, canon));
+        trust = if trusted {
+            "trusted (desktop)".to_owned()
+        } else {
+            "untrusted".to_owned()
+        };
+    }
     let access = pol
         .map(|v| {
             if v["readOnly"].as_bool().unwrap_or(false) {
@@ -240,7 +258,7 @@ fn runtime_rows(p: &Pal) -> Vec<El> {
         "{} · verify: {}",
         t!(
             "rune.athelia.workspace_check.runtime_policy",
-            trust = trust.to_owned(),
+            trust = trust.clone(),
             access = access.to_owned(),
             approval = approval
         ),
@@ -250,7 +268,7 @@ fn runtime_rows(p: &Pal) -> Vec<El> {
             "off"
         }
     );
-    let mut head = row()
+    let head = row()
         .key("ws-runtime-head")
         .w_full()
         .gap(8.0)

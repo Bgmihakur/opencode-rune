@@ -106,12 +106,17 @@ python runtime/athelia/verify/run_tests.py
 ```
 
 Uses only `127.0.0.1` loopback servers and the deterministic scripted mock. Results are written
-to `%TEMP%\athelia-runtime-verify\results\results.json`. The suite covers 20 scenarios / 140
+to `%TEMP%\athelia-runtime-verify\results\results.json`. The suite covers 31 scenarios / 242
 checks (journal, crash-after-edit fault injection, external crash during a shell side effect,
-pending approval restore, untrusted/trust toggle, read-only, path/junction boundary, exact/
-revocable approvals, secret redaction + shell deny + network, cancellation tree kill, retry veto,
-failure circuit breaker, shell timeout, false-completion failure, unverified, completed, usage
-ledger + model identity, request budget, cost budget, ambiguous charge on cancel).
+pending approval restore, journal write failures incl. disk-full/interrupted-write/ACL access
+denied, untrusted/trust toggle, trust revocation authority, read-only, path/junction boundary,
+exact/revocable/expiring workspace+policy-bound approvals across two repositories, secret and
+journal redaction, shell deny + network, cancellation tree kill, retry veto, failure circuit
+breaker, shell timeout, false-completion failure, unverified, completed, policy-gated
+verification, cancellation during verification, usage ledger + model identity, request budget,
+cost budget with reservations/settle/variance, estimated ceiling, crash unresolved reservation,
+retry reservation accounting, ambiguous charge on cancel, concurrent sessions, malformed
+policy).
 
 ## Honest limitations
 
