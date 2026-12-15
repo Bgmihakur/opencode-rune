@@ -234,7 +234,10 @@ fn detect_git(start: &Path) -> Option<GitInfo> {
 }
 
 /// Hardened read-only `git status --porcelain=v2 --branch`: repo hooks, fsmonitor and untracked
-/// cache are disabled, user/system config are bypassed, and the process is bounded by a timeout.
+/// cache are disabled via command-line config (which outranks every config file), optional locks
+/// are off, and the process is bounded by a timeout. User/system config is kept so line-ending
+/// and ignore semantics match the user's normal Git; status never runs filters or external diff
+/// drivers, so no repository-configured program is invoked.
 fn git_changes(root: &str) -> GitChange {
     let mut cmd = Command::new("git");
     cmd.current_dir(root)
@@ -253,23 +256,17 @@ fn git_changes(root: &str) -> GitChange {
         ])
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    if cfg!(windows) {
-        cmd.env("GIT_CONFIG_GLOBAL", "NUL");
+    #[cfg(windows)]
+    {
         // A GUI process spawning a console-subsystem tool without CREATE_NO_WINDOW makes
         // Windows allocate a console (conhost) first, which can add seconds of latency and
         // blew the timeout in offline validation. CREATE_NO_WINDOW starts git directly.
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-    } else {
-        cmd.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = match cmd.spawn() {
         Ok(child) => child,
