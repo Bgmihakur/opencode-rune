@@ -273,7 +273,7 @@ struct FollowTarget {
     lines: Option<(u32, u32)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum StageKind {
     Read,
     Edit,
@@ -1534,8 +1534,10 @@ fn stage_request(session: &str, op: &Op, kind: StageKind) -> Option<(String, Str
 /// calls show the real command and output. The next operation replaces it; the settled turn
 /// closes it automatically.
 pub(super) fn inline_stage(s: &App, p: &Pal, session: &str) -> Option<El> {
-    let live = rune::Tracked::untracked(&s.execution_visibility).live;
-    if !live {
+    let vis = *rune::Tracked::untracked(&s.execution_visibility);
+    // Live activity off -> no stage; expanded operation history is an overlay under the strip,
+    // so the inline stage steps aside while it is open instead of colliding beneath it.
+    if !vis.live || vis.history {
         return None;
     }
     let view = build_turn(s, session)?;
@@ -1561,17 +1563,45 @@ pub(super) fn inline_stage(s: &App, p: &Pal, session: &str) -> Option<El> {
     }))
 }
 
-/// Memo stamp for the inline live stage: refreshes the timeline area when the shown session's
-/// file documents load or refresh (read landing, edit reload) while a live stage is visible.
+/// Memo stamp for the inline live stage: refreshes the timeline area when the selected stage
+/// operation/state changes (so read previews open when the read lands and each tool swap mounts
+/// its own card) or when the shown session's file documents load/refresh.
 pub(super) fn inline_stage_stamp(s: &App, session: &str) -> u64 {
-    let live = rune::Tracked::untracked(&s.execution_visibility).live;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let vis = *rune::Tracked::untracked(&s.execution_visibility);
     let docs = s
         .files_untracked()
         .sessions
         .get(session)
         .map(|ws| ws.docs_rev)
         .unwrap_or(0);
-    docs.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(live)
+    let Some(view) = build_turn(s, session) else {
+        return docs ^ u64::from(vis.live);
+    };
+    let state_tag = match view.state {
+        ExecState::Idle => 0u8,
+        ExecState::Processing => 1,
+        ExecState::Executing => 2,
+        ExecState::Waiting => 3,
+        ExecState::Completed => 4,
+        ExecState::Failed => 5,
+    };
+    let selected = (vis.live && !vis.history)
+        .then(|| stage_op(&view))
+        .flatten();
+    let mut h = DefaultHasher::new();
+    (state_tag, vis.live, vis.history, docs).hash(&mut h);
+    if let Some((idx, op, kind)) = selected {
+        (
+            idx,
+            op.tool.id.as_ref(),
+            status_key(&op.status),
+            op.tool.payload.summary().metadata_hash,
+            kind,
+        )
+            .hash(&mut h);
+    }
+    h.finish()
 }
 
 /// The pinned live execution strip, mounted under the session header when the latest turn has
