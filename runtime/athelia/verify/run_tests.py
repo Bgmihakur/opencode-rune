@@ -37,6 +37,12 @@ def grants_for(*commands):
     return [{"id": "g%d" % i, "action": "shell", "resources": [c]} for i, c in enumerate(commands)]
 
 
+def policy_identity(work, require_approval):
+    ws = os.path.realpath(work).replace("\\", "/").lower()
+    payload = json.dumps({"requireApproval": sorted(require_approval), "workspace": ws}, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def drive(r, sid, text, auto=None, timeout=60, settle=0.6):
     auto = list(auto or [])
     st, resp = r.prompt(sid, text)
@@ -192,6 +198,11 @@ def t_p02_crash_after_edit():
         # model saw an error for the blocked call
         msgs = json.dumps(r.messages(sid2))
         c.ck("model received duplicate-side-effect refusal", "duplicate side effect" in msgs.lower())
+        # Finding 1 regression: a blocked task stays blocked and the verifier must not run.
+        c.ck("blocked replay task stays blocked", final_state(r) == "blocked", final_state(r))
+        v_last = last_verification(r)
+        c.ck("verification skipped for blocked task", v_last and v_last.get("state") == "blocked" and v_last.get("verification", {}).get("ran") is False and v_last.get("verification", {}).get("skipReason") == "task_blocked", v_last and v_last.get("verification"))
+        c.ck("no verifier process started after blocked replay", len([e for e in evs if e.get("event") == "verification.started"]) == 0)
     except Exception as e:
         return c.finish(f"{e}\n{traceback.format_exc()}")
     finally:
@@ -436,8 +447,9 @@ def t_p03_exact_approvals():
         c.ck("cmd-c asked first", len(log) == 1 and log[0]["decision"] == "always", log)
         created = [e for e in r.journal() if e.get("event") == "grant.created"]
         c.ck("runtime grant created on always", len(created) == 1 and created[0]["resources"] == [cmd_c] and created[0]["action"] == "shell", created)
+        c.ck("runtime grant bound to canonical workspace", len(created) == 1 and created[0].get("workspace") and os.path.normcase(os.path.realpath(created[0]["workspace"])) == os.path.normcase(os.path.realpath(work)), created)
         rg = json.loads((r.runtime / "runtime-grants.json").read_text(encoding="utf-8")) if (r.runtime / "runtime-grants.json").exists() else {"grants": []}
-        c.ck("runtime grant persisted exact", any(g["resources"] == [cmd_c] for g in rg.get("grants", [])), rg)
+        c.ck("runtime grant persisted exact + workspace", any(g["resources"] == [cmd_c] and g.get("workspace") and os.path.normcase(os.path.realpath(g["workspace"])) == os.path.normcase(os.path.realpath(work)) and g.get("binding") == "workspace+action+exact-resources" for g in rg.get("grants", [])), rg)
         # same exact command auto-allowed without prompt
         r.reset_script([H.shell_step(cmd_c), {"text": "ok"}])
         sid4 = r.create_session()
@@ -797,8 +809,9 @@ def t_p06_budget_requests():
         reqs = [m for m in r.mock_requests() if m.get("primary")]
         ex = [e for e in evs if e.get("event") == "budget.exceeded"]
         c.ck("only two provider requests accepted", len(reqs) == 2, len(reqs))
-        c.ck("budget exceeded at model_context", ex and ex[0].get("stage") == "model_context" and "requests 2/2" in ex[0].get("reason", ""), ex)
+        c.ck("budget exceeded at model_context", ex and ex[0].get("stage") == "model_context" and "requests 2/2" in ex[0].get("reason", "") and "enforced request limit" in ex[0].get("reason", ""), ex)
         c.ck("blocked flag recorded", any(e.get("event") == "task.finished" and e.get("state") == "blocked" for e in evs), [e.get("state") for e in evs if e.get("event") == "task.finished"])
+        c.ck("reservations created/settled for the two allowed requests", len([e for e in evs if e.get("event") == "budget.reservation_created"]) == 2 and len([e for e in evs if e.get("event") == "budget.reservation_settled"]) == 2)
     except Exception as e:
         return c.finish(f"{e}\n{traceback.format_exc()}")
     finally:
@@ -810,7 +823,7 @@ def t_p06_budget_cost():
     c = Checker("p06_hard_budget_cost_local_refusal")
     name = "p06_budget_cost"
     work = work_of(name)
-    pol = policy_doc(name, budget={"maxRequests": 20, "maxCostUsd": 0.02})
+    pol = policy_doc(name, budget={"maxRequests": 20, "maxCostUsd": 0.02, "reservePerRequestUsd": 0.004})
     script = {"steps": [
         {"tool": "read", "args": {"path": "settings.py"}, "usage": {"prompt_tokens": 15000, "cache_read": 0, "completion_tokens": 10}},
         {"tool": "read", "args": {"path": "pricing.py"}, "usage": {"prompt_tokens": 8000, "cache_read": 0, "completion_tokens": 10}},
@@ -829,8 +842,14 @@ def t_p06_budget_cost():
         steps = [e for e in evs if e.get("event") == "usage.step"]
         c.ck("cost accumulated above budget after 2 steps", len(steps) == 2 and sum(e["costUsd"] for e in steps) >= 0.02, [e.get("costUsd") for e in steps])
         c.ck("third request refused locally", len(reqs) == 2, len(reqs))
-        c.ck("budget.exceeded reason cost", ex and "cost $" in ex[0].get("reason", ""), ex)
+        c.ck("budget.exceeded reason cost", ex and ("cost $" in ex[0].get("reason", "") or "committed $" in ex[0].get("reason", "")), ex)
         c.ck("task state blocked", final_state(r) == "blocked", final_state(r))
+        res_created = [e for e in evs if e.get("event") == "budget.reservation_created"]
+        res_settled = [e for e in evs if e.get("event") == "budget.reservation_settled"]
+        c.ck("two pre-dispatch reservations created", len(res_created) == 2 and all(x.get("estimatedCostUsd") == 0.004 for x in res_created), [(x.get("reservationId"), x.get("estimatedCostUsd")) for x in res_created])
+        c.ck("two reservations settled with actual cost", len(res_settled) == 2 and [round(x.get("actualCostUsd", 0), 5) for x in res_settled] == [0.01502, 0.00802], [(x.get("actualCostUsd"), x.get("varianceUsd"), x.get("overrun")) for x in res_settled])
+        c.ck("reservation variance recorded", all(abs((x.get("varianceUsd", 0)) - (x.get("actualCostUsd", 0) - x.get("estimatedCostUsd", 0))) < 1e-12 for x in res_settled))
+        c.ck("second request reserve made ceiling hold", ex and ex[0].get("used", {}).get("requestUnits") == 2)
     except Exception as e:
         return c.finish(f"{e}\n{traceback.format_exc()}")
     finally:
@@ -842,7 +861,7 @@ def t_p06_ambiguous_cancel():
     c = Checker("p06_ambiguous_charge_on_cancel")
     name = "p06_ambiguous"
     work = work_of(name)
-    pol = policy_doc(name)
+    pol = policy_doc(name, budget={"maxRequests": 10, "maxCostUsd": 5.0, "reservePerRequestUsd": 0.01})
     script = {"steps": [{"text": "this generation is slow", "hold": 12.0}, {"text": "next"}]}
     r = H.Run(name, script=script, policy=pol).setup()
     try:
@@ -861,6 +880,428 @@ def t_p06_ambiguous_cancel():
         amb_id = amb[0].get("assistantMessageID") if amb else None
         c.ck("no settled usage for ambiguous step", not any(e.get("event") == "usage.step" and e.get("assistantMessageID") == amb_id for e in evs))
         c.ck("task interrupted", final_state(r) == "interrupted", final_state(r))
+        unres = [e for e in evs if e.get("event") == "budget.reservation_unresolved"]
+        c.ck("pre-dispatch reservation recorded then unresolved on cancel", len([e for e in evs if e.get("event") == "budget.reservation_created"]) == 1 and len(unres) == 1 and unres[0].get("reconciliation") == "pending" and unres[0].get("estimatedCostUsd") == 0.01, unres)
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    return c.finish()
+
+
+def t_p05_verification_respects_policy():
+    c = Checker("p05_verification_respects_policy")
+    marker = "verify_ran.flag"
+    verify_cmd = ["python", "-c", "open('verify_ran.flag','w').write('1'); print('checks pass')"]
+    # A) blocked task with a verify command that would pass if executed
+    name = "p05_policy_blocked"
+    pol = policy_doc(name, verify={"command": verify_cmd, "timeoutMs": 10000})
+    r = H.Run(name, script={"steps": [H.shell_step("git push --force origin main"), {"text": "claimed done"}]}, policy=pol).setup()
+    try:
+        sid = r.create_session()
+        drive(r, sid, "Try blocked push then claim done.")
+        v = last_verification(r)
+        c.ck("blocked task stays blocked despite configured passing verifier", final_state(r) == "blocked", final_state(r))
+        c.ck("blocked task verifier skipped with task_blocked", v and v.get("state") == "blocked" and v.get("verification", {}).get("ran") is False and v.get("verification", {}).get("skipReason") == "task_blocked", (final_state(r), v and v.get("verification")))
+        c.ck("verifier command did not execute for blocked task", not (r.work / marker).exists())
+        c.ck("no verification.started event for blocked task", not any(e.get("event") == "verification.started" for e in r.journal()))
+    finally:
+        r.close()
+    # B) untrusted workspace: configured verifier must not run
+    name = "p05_policy_untrusted"
+    pol = policy_doc(name, trusted=False, verify={"command": verify_cmd, "timeoutMs": 10000})
+    r = H.Run(name, script={"steps": [{"tool": "read", "args": {"path": "settings.py"}}, {"text": "done"}]}, policy=pol).setup()
+    try:
+        sid = r.create_session()
+        drive(r, sid, "Read only in untrusted workspace.")
+        v = last_verification(r)
+        c.ck("untrusted workspace verifier skipped (unverified)", final_state(r) == "unverified" and v and v.get("state") == "unverified" and v.get("verification", {}).get("ran") is False and v.get("verification", {}).get("skipReason") == "workspace_untrusted", (final_state(r), v and v.get("verification")))
+        c.ck("untrusted workspace verifier command did not execute", not (r.work / marker).exists())
+    finally:
+        r.close()
+    # C) read-only workspace: configured verifier must not run
+    name = "p05_policy_readonly"
+    pol = policy_doc(name, readOnly=True, verify={"command": verify_cmd, "timeoutMs": 10000})
+    r = H.Run(name, script={"steps": [{"tool": "read", "args": {"path": "settings.py"}}, {"text": "done"}]}, policy=pol).setup()
+    try:
+        sid = r.create_session()
+        drive(r, sid, "Read only in read-only workspace.")
+        v = last_verification(r)
+        c.ck("read-only workspace verifier skipped (unverified)", final_state(r) == "unverified" and v and v.get("state") == "unverified" and v.get("verification", {}).get("ran") is False and v.get("verification", {}).get("skipReason") == "workspace_read_only", (final_state(r), v and v.get("verification")))
+        c.ck("read-only workspace verifier command did not execute", not (r.work / marker).exists())
+    finally:
+        r.close()
+    return c.finish()
+
+
+def t_p03_grant_workspace_binding():
+    c = Checker("p03_grant_workspace_binding_cross_repo")
+    cmd = "python -c \"print('shared-command')\""
+    nameA = "p03_grant_a"
+    workA = work_of(nameA)
+    rA = H.Run(nameA, script={"steps": []}, policy=policy_doc(nameA, requireApproval=["shell"])).setup()
+    grants_doc = {"grants": []}
+    try:
+        rA.reset_script([H.shell_step(cmd), {"text": "ok"}])
+        sid = rA.create_session()
+        log = drive(rA, sid, "Run shared command.", auto=["always"], timeout=40)
+        c.ck("repo A asked then always granted", len(log) == 1 and log[0]["decision"] == "always", log)
+        gp = rA.runtime / "runtime-grants.json"
+        grants_doc = json.loads(gp.read_text(encoding="utf-8")) if gp.exists() else {"grants": []}
+        c.ck("grant stored with repo A canonical workspace", grants_doc["grants"] and os.path.normcase(os.path.realpath(grants_doc["grants"][0]["workspace"])) == os.path.normcase(os.path.realpath(workA)), grants_doc)
+        rA.reset_script([H.shell_step(cmd), {"text": "ok"}])
+        sid2 = rA.create_session()
+        log2 = drive(rA, sid2, "Run shared command again.", timeout=40)
+        c.ck("identical command auto-allowed in repo A", len(log2) == 0, log2)
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        rA.close()
+    nameB = "p03_grant_b"
+    workB = work_of(nameB)
+    rB = H.Run(nameB, script={"steps": [H.shell_step(cmd), {"text": "ok"}]}, policy=policy_doc(nameB, requireApproval=["shell"])).setup()
+    try:
+        (rB.runtime / "runtime-grants.json").write_text(json.dumps(grants_doc, indent=2), encoding="utf-8")
+        sid = rB.create_session()
+        rB.prompt(sid, "Run the identical command in repo B.")
+        pend = rB.wait_permission(sid, timeout=20)
+        c.ck("repo A grant does NOT authorize identical command in repo B", bool(pend) and pend.get("action") == "shell", pend)
+        if pend:
+            rB.reply_permission(sid, pend["id"], "once")
+        rB.wait_idle(sid, timeout=20)
+        time.sleep(0.5)
+        c.ck("repo B command ran only after explicit approval", any(e.get("event") == "op.completed" and e.get("tool") == "shell" for e in rB.journal()))
+        c.ck("repo A grant never used in repo B", len([e for e in rB.journal() if e.get("event") == "grant.used"]) == 0)
+        for g in grants_doc.get("grants", []):
+            g["workspace"] = workB
+            g["policyIdentity"] = policy_identity(workB, ["shell"])
+        (rB.runtime / "runtime-grants.json").write_text(json.dumps(grants_doc, indent=2), encoding="utf-8")
+        rB.reset_script([H.shell_step(cmd), {"text": "ok"}])
+        sid2 = rB.create_session()
+        log = drive(rB, sid2, "Run shared command with a repo-B-bound grant.", timeout=40)
+        c.ck("repo-B-bound grant auto-allows without prompt", len(log) == 0, log)
+        c.ck("grant.used records workspace B", any(e.get("event") == "grant.used" and e.get("workspace") and os.path.normcase(os.path.realpath(e["workspace"])) == os.path.normcase(os.path.realpath(workB)) for e in rB.journal()))
+        # Policy identity binding: changing requireApproval invalidates the old grant.
+        polB2 = policy_doc(nameB, requireApproval=["shell", "edit"])
+        rB.set_policy(polB2)
+        rB.reset_script([H.shell_step(cmd), {"text": "ok"}])
+        sid3 = rB.create_session()
+        log = drive(rB, sid3, "Run shared command after approval policy change.", timeout=40)
+        c.ck("grant inert after policy identity change (asks again)", len(log) == 1 and log[0]["action"] == "shell", log)
+        # Expiration: expired grant asks again.
+        rB.set_policy(policy_doc(nameB, requireApproval=["shell"]))
+        expired = [dict(grants_doc["grants"][0], workspace=workB, policyIdentity=policy_identity(workB, ["shell"]), expiresAt=int(time.time() * 1000) - 1000)]
+        (rB.runtime / "runtime-grants.json").write_text(json.dumps({"grants": expired}, indent=2), encoding="utf-8")
+        rB.reset_script([H.shell_step(cmd), {"text": "ok"}])
+        sid4 = rB.create_session()
+        log = drive(rB, sid4, "Run shared command with an expired grant.", timeout=40)
+        c.ck("expired grant asks again", len(log) == 1 and log[0]["action"] == "shell", log)
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        rB.close()
+    return c.finish()
+
+
+def t_p03_journal_redaction():
+    c = Checker("p03_journal_sensitive_data_redaction")
+    name = "p03_redaction"
+    body = "JOURNAL_SECRET_BODY_9f3c7a"
+    fake_token = "sk-live-SECRETTOKEN123456789"
+    cmd = "python -c \"import os; print('TOKEN=%s SECRET=%s' % ('%s', os.environ.get('ATHELIA_TEST_SECRET')))\"" % ("%s", "%s", fake_token)
+    script = {"steps": [{"tool": "write", "args": {"path": "note.txt", "content": body}},
+                        H.shell_step(cmd), {"text": "written"}]}
+    r = H.Run(name, script=script, policy=policy_doc(name, requireApproval=["shell"], grants=grants_for(cmd))).setup()
+    try:
+        sid = r.create_session()
+        drive(r, sid, "Store prompt secret PROMPT_SECRET_PHRASE_8b21 safely.")
+        time.sleep(0.4)
+        blob = ""
+        for p in r.runtime.rglob("*"):
+            if p.is_file():
+                blob += p.read_text(encoding="utf-8", errors="replace")
+        c.ck("runtime files omit written file body", body not in blob)
+        c.ck("runtime files omit raw prompt text", "PROMPT_SECRET_PHRASE_8b21" not in blob)
+        c.ck("runtime files omit env secret value", H.TEST_SECRET_VALUE not in blob)
+        c.ck("journal/command redacts token-like credential", fake_token not in blob and "sk-live-" not in blob)
+        comp = [e for e in r.journal() if e.get("event") == "op.completed" and e.get("tool") == "shell"]
+        c.ck("shell output contains redacted token and stripped env secret", comp and fake_token not in (comp[0].get("resultTail") or "") and "SECRET=None" in (comp[0].get("resultTail") or ""), comp and comp[0].get("resultTail"))
+        st = [(e.get("command") or "") for e in r.journal() if e.get("event") == "op.started" and e.get("tool") == "shell"]
+        c.ck("command metadata redacted in journal", st and fake_token not in st[0], st)
+        started = [e for e in r.journal() if e.get("event") == "op.started" and e.get("tool") == "write"]
+        inp = started[0].get("input") if started else ""
+        c.ck("write op records path/bytes without content", bool(started) and "bytes" in inp and body not in inp, inp)
+        ps = [e for e in r.journal() if e.get("event") == "task.started"]
+        c.ck("prompt stored as hash+length only", ps and ps[0].get("promptHash") and ps[0].get("promptChars", 0) > 0 and "prompt" not in ps[0])
+        c.ck("note written correctly", body in r.read_work("note.txt"))
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    return c.finish()
+
+
+def t_p02_journal_failures():
+    c = Checker("p02_journal_failures_prevent_mutations")
+    for mode, env_val, err_mark in [("disk_full", "journal_fail:disk_full", "ENOSPC"), ("interrupted_write", "journal_fail:interrupted_write", "EIO")]:
+        name = f"p02_jfail_{mode}"
+        r = H.Run(name, script={"steps": [H.edit_step(), {"text": "should not run"}]}, policy=policy_doc(name), env={"ATHELIA_RUNTIME_FAULT": env_val}).setup()
+        try:
+            sid = r.create_session()
+            r.prompt(sid, "Fix pricing.py.")
+            r.wait_idle(sid, timeout=20)
+            time.sleep(0.6)
+            evs = r.journal()
+            st = r.state() or {}
+            c.ck(f"{mode}: file unchanged", "DEFAULT_TAX_RATE)) if tax_rate is None" not in r.read_work("pricing.py"))
+            c.ck(f"{mode}: no op.started/op.completed recorded for edit", not any(e.get("event") in ("op.started", "op.completed") and e.get("tool") == "edit" for e in evs))
+            c.ck(f"{mode}: state reports journal failure", st.get("journal", {}).get("ok") is False and err_mark in (st.get("journal", {}).get("error") or ""), st.get("journal"))
+            c.ck(f"{mode}: model received durable-record refusal", "durable execution record" in json.dumps(r.messages(sid)))
+            c.ck(f"{mode}: runtime never reported verified/completed", last_verification(r) is None and final_state(r) not in ("verified", "completed"), (last_verification(r), final_state(r)))
+            if mode == "interrupted_write":
+                raw = (r.runtime / "journal.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+                bad = 0
+                for line in raw:
+                    if not line.strip():
+                        continue
+                    try:
+                        json.loads(line)
+                    except Exception:
+                        bad += 1
+                c.ck("interrupted_write: torn trailing line present and not a valid record", bad >= 1, bad)
+                old = (r.recovery() or {}).get("recoveredAt", 0)
+                r.env.pop("ATHELIA_RUNTIME_FAULT", None)
+                r.restart_serve()
+                rec = H.wait_for(lambda: r.recovery() if r.recovery() and r.recovery().get("recoveredAt", 0) != old else None, timeout=15, interval=0.25)
+                c.ck("interrupted_write: runtime restarts from torn journal", bool(rec) and r.recovery().get("inFlightOps") == [], r.recovery())
+        except Exception as e:
+            return c.finish(f"{e}\n{traceback.format_exc()}")
+        finally:
+            r.close()
+    # Real access-denied: deny write on the journal file after the plugin started.
+    name = "p02_jfail_acl"
+    r = H.Run(name, script={"steps": [H.edit_step(), {"text": "never"}]}, policy=policy_doc(name)).setup()
+    journal_file = r.runtime / "journal.jsonl"
+    user = os.environ.get("USERNAME", "")
+    try:
+        H.wait_for(lambda: journal_file.exists() and any(e.get("event") == "runtime.start" for e in r.journal()), timeout=15, interval=0.2)
+        ic = subprocess.run(["icacls", str(journal_file), "/deny", f"{user}:(W)"], capture_output=True, text=True)
+        c.ck("access_denied: ACL deny write applied to journal", ic.returncode == 0, ic.stderr or ic.stdout)
+        try:
+            with open(journal_file, "a", encoding="utf-8") as fh:
+                fh.write("probe")
+            c.ck("access_denied: journal is genuinely unwritable", False, "append unexpectedly succeeded")
+        except PermissionError:
+            c.ck("access_denied: journal is genuinely unwritable", True)
+        sid = r.create_session()
+        r.prompt(sid, "Fix pricing.py.")
+        r.wait_idle(sid, timeout=20)
+        time.sleep(0.6)
+        subprocess.run(["icacls", str(journal_file), "/remove:d", user], capture_output=True, text=True)
+        st = r.state() or {}
+        c.ck("access_denied: file unchanged", "DEFAULT_TAX_RATE)) if tax_rate is None" not in r.read_work("pricing.py"))
+        c.ck("access_denied: no provider request dispatched", len([m for m in r.mock_requests() if m.get("primary")]) == 0, len(r.mock_requests()))
+        c.ck("access_denied: state reports journal failure", st.get("journal", {}).get("ok") is False and bool(st.get("journal", {}).get("error")), st.get("journal"))
+        c.ck("access_denied: no edit op recorded", not any(e.get("event") in ("op.started", "op.completed") and e.get("tool") == "edit" for e in r.journal()))
+        c.ck("access_denied: never verified/completed", last_verification(r) is None and final_state(r) not in ("verified", "completed"))
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        subprocess.run(["icacls", str(journal_file), "/remove:d", user], capture_output=True, text=True)
+        r.close()
+    return c.finish()
+
+
+def t_p05_cancel_during_verification():
+    c = Checker("p05_cancel_during_verification")
+    name = "p05_cancel_verify"
+    work = work_of(name)
+    verify_cmd = ["python", "-c", "import time; open('verify_running.flag','w').write('1'); time.sleep(20)"]
+    pol = policy_doc(name, verify={"command": verify_cmd, "timeoutMs": 30000})
+    r = H.Run(name, script={"steps": [{"text": "done"}]}, policy=pol).setup()
+    try:
+        sid = r.create_session()
+        r.prompt(sid, "Finish so verification starts.")
+        started = H.wait_for(lambda: any(e.get("event") == "verification.started" for e in r.journal()) and (r.work / "verify_running.flag").exists(), timeout=20, interval=0.1)
+        c.ck("verification started", bool(started))
+        time.sleep(0.4)
+        tasks = [e for e in r.journal() if e.get("event") == "task.started"]
+        tid = tasks[-1]["taskID"] if tasks else None
+        c.ck("task id known", bool(tid))
+        t0 = time.time()
+        (r.runtime / "cancel-verification").write_text(tid or "*", encoding="utf-8")
+        fin = H.wait_for(lambda: any(e.get("event") == "task.finished" and e.get("taskID") == tid for e in r.journal()), timeout=12, interval=0.15)
+        elapsed = time.time() - t0
+        c.ck("task finalized quickly after verification cancel", bool(fin) and elapsed < 6.0, elapsed)
+        time.sleep(0.5)
+        evs = r.journal()
+        fin_ev = [e for e in evs if e.get("event") == "task.finished" and e.get("taskID") == tid]
+        c.ck("task state interrupted (not verified)", bool(fin_ev) and fin_ev[-1].get("state") == "interrupted", fin_ev)
+        v = last_verification(r)
+        c.ck("verification cancelled and not passed", v and v.get("state") == "interrupted" and v.get("verification", {}).get("cancelled") is True and v.get("verification", {}).get("passed") is False, v and v.get("verification"))
+        c.ck("verification.cancelled event logged", any(e.get("event") == "verification.cancelled" for e in evs))
+        ps = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*verify_running.flag*' } | Select-Object -ExpandProperty ProcessId"], capture_output=True, text=True)
+        c.ck("verifier process tree terminated", ps.stdout.strip() == "", ps.stdout.strip())
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    return c.finish()
+
+
+def t_p06_reservation_ceiling():
+    c = Checker("p06_reservation_estimated_ceiling")
+    name = "p06_reserve"
+    work = work_of(name)
+    pol = policy_doc(name, budget={"maxRequests": 10, "maxCostUsd": 0.02, "reservePerRequestUsd": 0.012})
+    script = {"steps": [
+        {"tool": "read", "args": {"path": "settings.py"}, "usage": {"prompt_tokens": 10000, "cache_read": 0, "completion_tokens": 10}},
+        {"tool": "read", "args": {"path": "pricing.py"}},
+        {"text": "never"},
+    ]}
+    r = H.Run(name, script=script, policy=pol).setup()
+    try:
+        sid = r.create_session()
+        r.prompt(sid, "Read under an estimated ceiling.")
+        r.wait_idle(sid, timeout=25)
+        time.sleep(0.6)
+        evs = r.journal()
+        reqs = [m for m in r.mock_requests() if m.get("primary")]
+        ex = [e for e in evs if e.get("event") == "budget.exceeded"]
+        res_c = [e for e in evs if e.get("event") == "budget.reservation_created"]
+        res_s = [e for e in evs if e.get("event") == "budget.reservation_settled"]
+        c.ck("first request reserved and settled", len(res_c) == 1 and len(res_s) == 1, (res_c, res_s))
+        c.ck("first actual cost reconciled", res_s and abs(res_s[0]["actualCostUsd"] - 0.01002) < 1e-9 and res_s[0].get("varianceUsd", 0) < 0, res_s and res_s[0])
+        c.ck("second request refused by estimated ceiling before dispatch", len(reqs) == 1, len(reqs))
+        c.ck("refusal reason identifies estimated ceiling", ex and "estimated ceiling" in ex[0].get("reason", "") and ex[0].get("used", {}).get("reservedUsd") == 0 and ex[0].get("used", {}).get("committedUsd", 0) >= 0.01002 - 1e-9, ex)
+        c.ck("task blocked", final_state(r) == "blocked", final_state(r))
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    return c.finish()
+
+
+def t_p06_reservation_recovery():
+    c = Checker("p06_reservation_unresolved_after_crash")
+    name = "p06_res_crash"
+    work = work_of(name)
+    pol = policy_doc(name, budget={"maxRequests": 10, "maxCostUsd": 5.0, "reservePerRequestUsd": 0.01})
+    script = {"steps": [{"text": "slow generation", "hold": 12.0}, {"text": "next"}]}
+    r = H.Run(name, script=script, policy=pol).setup()
+    try:
+        sid = r.create_session()
+        r.prompt(sid, "Start a slow model call.")
+        started = H.wait_for(lambda: any(e.get("event") == "budget.reservation_created" for e in r.journal()) and any(e.get("event") == "usage.step_started" for e in r.journal()), timeout=15, interval=0.1)
+        c.ck("reservation created before dispatch", bool(started))
+        time.sleep(0.4)
+        old = (r.recovery() or {}).get("recoveredAt", 0)
+        r.stop_serve(hard=True)
+        time.sleep(0.8)
+        r.restart_serve()
+        rec = H.wait_for(lambda: r.recovery() if r.recovery() and r.recovery().get("recoveredAt", 0) != old and r.recovery().get("unresolvedCharges", 0) >= 1 else None, timeout=15, interval=0.25)
+        rec = r.recovery() or {}
+        c.ck("recovery records unresolved charge + ambiguous usage", rec.get("unresolvedCharges") == 1 and rec.get("ambiguousCharges") == 1, {k: rec.get(k) for k in ("unresolvedCharges", "ambiguousCharges", "unresolvedReservations")})
+        evs = r.journal()
+        c.ck("budget.reservation_unresolved journaled for process restart", any(e.get("event") == "budget.reservation_unresolved" and e.get("reason") == "process_restarted" and e.get("reconciliation") == "pending" and e.get("estimatedCostUsd") == 0.01 for e in evs))
+        c.ck("usage.ambiguous journaled for open step", any(e.get("event") == "usage.ambiguous" and e.get("reason") == "process_restarted" for e in evs))
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    return c.finish()
+
+
+def t_p06_retry_reservation_accounting():
+    c = Checker("p06_retry_reservation_accounting")
+    # A) 429 then successful retry: one reservation reused, settled once with actual cost.
+    name = "p06_retry_ok"
+    work = work_of(name)
+    pol = policy_doc(name, budget={"maxRequests": 5, "maxCostUsd": 5.0, "reservePerRequestUsd": 0.004}, maxModelRetries=2)
+    r = H.Run(name, script={"steps": [{"http_error": {"status": 429, "message": "rl"}}, {"text": "recovered"}]}, policy=pol).setup()
+    try:
+        sid = r.create_session()
+        r.prompt(sid, "go")
+        r.wait_idle(sid, timeout=25)
+        time.sleep(0.8)
+        evs = r.journal()
+        c.ck("retry: one reservation created", len([e for e in evs if e.get("event") == "budget.reservation_created"]) == 1)
+        c.ck("retry: reservation reused for retry attempt", any(e.get("event") == "budget.reservation_reused_for_retry" for e in evs))
+        c.ck("retry: reservation settled once with actual cost", len([e for e in evs if e.get("event") == "budget.reservation_settled"]) == 1 and not any(e.get("event") == "budget.reservation_unresolved" for e in evs))
+        c.ck("retry: two physical requests, one settled usage step", len([m for m in r.mock_requests() if m.get("primary")]) == 2 and len([e for e in evs if e.get("event") == "usage.step"]) == 1)
+        c.ck("retry: task completed", final_state(r) == "completed", final_state(r))
+        tu = [e for e in evs if e.get("event") == "task.usage"][-1]["usage"]
+        c.ck("retry: physicalAttempts=2, logicalSteps=1 distinguished", tu.get("physicalAttempts") == 2 and tu.get("logicalSteps") == 1, {k: tu.get(k) for k in ("requests", "steps", "physicalAttempts", "logicalSteps")})
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    # B) retry vetoed: reservation becomes an unresolved charge, task failed, one provider request.
+    name = "p06_retry_veto"
+    work = work_of(name)
+    pol = policy_doc(name, budget={"maxRequests": 5, "maxCostUsd": 5.0, "reservePerRequestUsd": 0.004}, maxModelRetries=0)
+    r = H.Run(name, script={"steps": [{"http_error": {"status": 429, "message": "rl"}}, {"text": "never"}]}, policy=pol).setup()
+    try:
+        sid = r.create_session()
+        r.prompt(sid, "go")
+        r.wait_idle(sid, timeout=25)
+        time.sleep(0.8)
+        evs = r.journal()
+        unres = [e for e in evs if e.get("event") == "budget.reservation_unresolved"]
+        c.ck("veto: reservation created once and unresolved with execution_failed", len([e for e in evs if e.get("event") == "budget.reservation_created"]) == 1 and len(unres) == 1 and unres[0].get("reason") == "execution_failed" and unres[0].get("reconciliation") == "pending", unres)
+        c.ck("veto: only one provider request dispatched", len([m for m in r.mock_requests() if m.get("primary")]) == 1)
+        c.ck("veto: task failed", final_state(r) == "failed", final_state(r))
+    except Exception as e:
+        return c.finish(f"{e}\n{traceback.format_exc()}")
+    finally:
+        r.close()
+    return c.finish()
+
+
+def t_p07_concurrent_sessions():
+    c = Checker("p07_concurrent_sessions_isolated")
+    name = "p07_concurrent"
+    work = work_of(name)
+    pol = policy_doc(name, verify=None,
+                     budget={"maxRequests": 20, "maxCostUsd": 5.0, "reservePerRequestUsd": 0.005})
+    edit_alpha = {"tool": "edit", "args": {"path": "pricing.py", "oldString": H.OLD, "newString": H.NEW}, "hold": 2.5,
+                  "usage": {"prompt_tokens": 500, "cache_read": 100, "completion_tokens": 10}}
+    script = {"scripts": [
+        {"marker": "TASK_ALPHA", "steps": [edit_alpha, {"text": "ALPHA done", "hold": 0.8, "usage": {"prompt_tokens": 600, "cache_read": 200, "completion_tokens": 10}}]},
+        {"marker": "TASK_BETA", "steps": [{"tool": "write", "args": {"path": "beta.txt", "content": "beta content\n"}, "hold": 1.2,
+                                            "usage": {"prompt_tokens": 400, "cache_read": 0, "completion_tokens": 8}},
+                                           {"text": "BETA done", "usage": {"prompt_tokens": 450, "cache_read": 100, "completion_tokens": 9}}]},
+    ]}
+    r = H.Run(name, script=script, policy=pol).setup()
+    try:
+        sidA = r.create_session(title="Alpha")
+        sidB = r.create_session(title="Beta")
+        r.prompt(sidA, "TASK_ALPHA fix pricing.py")
+        time.sleep(0.3)
+        r.prompt(sidB, "TASK_BETA write beta.txt")
+        a_idle = r.wait_idle(sidA, timeout=45)
+        b_idle = r.wait_idle(sidB, timeout=45)
+        time.sleep(0.8)
+        c.ck("both sessions finished", a_idle and b_idle, (a_idle, b_idle))
+        evs = r.journal()
+        finA = [e for e in evs if e.get("event") == "task.finished" and e.get("sessionID") == sidA]
+        finB = [e for e in evs if e.get("event") == "task.finished" and e.get("sessionID") == sidB]
+        c.ck("alpha session completed independently", bool(finA) and finA[-1].get("state") == "completed", finA[-1].get("state") if finA else None)
+        c.ck("beta session completed independently", bool(finB) and finB[-1].get("state") == "completed", finB[-1].get("state") if finB else None)
+        c.ck("pricing fixed by alpha", "DEFAULT_TAX_RATE)) if tax_rate is None" in r.read_work("pricing.py"))
+        c.ck("beta.txt written independently", (r.work / "beta.txt").exists() and "beta content" in r.read_work("beta.txt"))
+        stepsA = [e for e in evs if e.get("event") == "usage.step" and e.get("sessionID") == sidA]
+        stepsB = [e for e in evs if e.get("event") == "usage.step" and e.get("sessionID") == sidB]
+        c.ck("each session has 2 usage steps", len(stepsA) == 2 and len(stepsB) == 2, (len(stepsA), len(stepsB)))
+        st = r.state() or {}
+        tasks_state = st.get("tasks", {})
+        ta = [v for v in tasks_state.values() if v.get("sessionID") == sidA]
+        tb = [v for v in tasks_state.values() if v.get("sessionID") == sidB]
+        c.ck("state.json tracks both sessions separately", bool(ta) and bool(tb) and ta[-1]["usage"]["steps"] == 2 and tb[-1]["usage"]["steps"] == 2, [(x.get("sessionID"), x.get("usage", {}).get("steps")) for x in tasks_state.values()])
+        c.ck("alpha usage isolated from beta cost", abs(ta[-1]["usage"]["costUsd"] - tb[-1]["usage"]["costUsd"]) > 1e-9, (ta[-1]["usage"]["costUsd"], tb[-1]["usage"]["costUsd"]))
+        reqs = [m for m in r.mock_requests() if m.get("primary")]
+        c.ck("scripted mock served both task scripts", {m.get("script_id") for m in reqs} == {"TASK_ALPHA", "TASK_BETA"}, [m.get("script_id") for m in reqs])
+        c.ck("four reservations created and settled", len([e for e in evs if e.get("event") == "budget.reservation_created"]) == 4 and len([e for e in evs if e.get("event") == "budget.reservation_settled"]) == 4)
     except Exception as e:
         return c.finish(f"{e}\n{traceback.format_exc()}")
     finally:
@@ -889,6 +1330,15 @@ TESTS = [
     t_p06_budget_requests,
     t_p06_budget_cost,
     t_p06_ambiguous_cancel,
+    t_p05_verification_respects_policy,
+    t_p03_grant_workspace_binding,
+    t_p03_journal_redaction,
+    t_p02_journal_failures,
+    t_p05_cancel_during_verification,
+    t_p06_reservation_ceiling,
+    t_p06_reservation_recovery,
+    t_p06_retry_reservation_accounting,
+    t_p07_concurrent_sessions,
 ]
 
 if __name__ == "__main__":

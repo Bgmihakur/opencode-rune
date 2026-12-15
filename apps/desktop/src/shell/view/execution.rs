@@ -1100,7 +1100,33 @@ fn parse_read_output(text: &str) -> Option<FilePreview> {
 
 fn historical_read_preview(op: &Op) -> Option<FilePreview> {
     let text = op.tool.payload.output(&op.status)?;
-    parse_read_output(&text)
+    let Some(FilePreview::Text { lines, total, .. }) = parse_read_output(&text) else {
+        return None;
+    };
+    let hint = op
+        .follow
+        .as_ref()
+        .and_then(|f| f.lines.map(|(a, _)| a))
+        .unwrap_or(1)
+        .max(1);
+    let start_idx = lines.iter().position(|(n, _)| *n >= hint).unwrap_or(0);
+    let shown: Vec<(u32, String)> = lines
+        .into_iter()
+        .skip(start_idx)
+        .take(STAGE_FILE_LINES)
+        .collect();
+    if shown.is_empty() {
+        return None;
+    }
+    let start = shown.first().map(|(n, _)| *n).unwrap_or(1);
+    let end = shown.last().map(|(n, _)| *n).unwrap_or(start);
+    Some(FilePreview::Text {
+        lines: shown,
+        total,
+        start,
+        end,
+        focus: None,
+    })
 }
 
 fn edit_focus_string(tool: &ToolPart, prefer_new: bool) -> Option<String> {
@@ -1386,14 +1412,34 @@ fn file_stage(
                     .shrink(),
                 );
             }
+            let mut rows: Vec<El> = Vec::with_capacity(diff.lines.len());
             for (i, (diff_kind, number, content)) in diff.lines.iter().enumerate() {
-                body = body.child(diff_line_row(
+                rows.push(diff_line_row(
                     p,
                     format!("stage-diff-{i}"),
                     *diff_kind,
                     *number,
                     content,
                 ));
+            }
+            // Keep the stage card compact: long diffs scroll inside the card (full diff access)
+            // instead of growing past the viewport and hiding the totals/partial badge.
+            if rows.len() > 12 {
+                let inner = col()
+                    .key("stage-diff-body")
+                    .w_full()
+                    .gap(1.0)
+                    .children(rows);
+                let scrolled = session_view::scroller::scroller("stage-diff-scroll").build::<App>(
+                    p,
+                    col().w_full().max_h(238.0).shrink().min_h(0.0),
+                    inner,
+                );
+                body = body.child(scrolled);
+            } else {
+                for row_el in rows {
+                    body = body.child(row_el);
+                }
             }
         }
     }

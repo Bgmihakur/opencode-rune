@@ -684,5 +684,15 @@
   "rune.athelia.execution.stage.awaiting_approval": "Awaiting approval",
   "rune.athelia.execution.stage.truncated_earlier": "Earlier output omitted",
   "rune.athelia.execution.stage.diff_partial": "Showing {{shown}} of {{total}} diff lines",
-  "rune.athelia.execution.stage.current_file": "Current file"
+  "rune.athelia.execution.stage.current_file": "Current file",
+  "rune.athelia.workspace_check.access_unchecked": "Access unchecked",
+  "rune.athelia.workspace_check.trust_sync_failed": "Runtime trust sync failed: {{error}}",
+  "rune.athelia.workspace_check.runtime_title": "Runtime",
+  "rune.athelia.workspace_check.runtime_healthy": "v{{version}} healthy",
+  "rune.athelia.workspace_check.runtime_unavailable": "Runtime not connected",
+  "rune.athelia.workspace_check.runtime_install_failed": "Runtime plugin install failed: {{error}}",
+  "rune.athelia.workspace_check.runtime_journal_failed": "Runtime journal unavailable: {{error}}",
+  "rune.athelia.workspace_check.runtime_policy": "Policy: {{trust}} · {{access}} · approval {{approval}}",
+  "rune.athelia.workspace_check.runtime_last": "Last task: {{state}} · ${{cost}} · {{attempts}} attempts / {{steps}} steps",
+  "rune.athelia.workspace_check.runtime_recovery": "Recovery: {{recovered}} recovered · {{lost}} lost approvals · {{unresolved}} unresolved charges"
 }

@@ -41,6 +41,7 @@ const RT_DIR = (() => {
 const JOURNAL = path ? path.join(RT_DIR, "journal.jsonl") : "journal.jsonl";
 const RECOVERY = path ? path.join(RT_DIR, "recovery.json") : "recovery.json";
 const STATE = path ? path.join(RT_DIR, "state.json") : "state.json";
+const CANCEL_VERIFY = path ? path.join(RT_DIR, "cancel-verification") : "cancel-verification";
 const POLICY = path ? path.join(RT_DIR, "policy.json") : "policy.json";
 const TRUST = path ? path.join(RT_DIR, "trust.json") : "trust.json";
 const RUNTIME_GRANTS = path ? path.join(RT_DIR, "runtime-grants.json") : "runtime-grants.json";
@@ -104,6 +105,49 @@ function realOrResolved(p) {
   }
   return resolved;
 }
+const REDACT_PATTERNS = [
+  /\bsk-[A-Za-z0-9_-]{12,}\b/g,
+  /\boc_sk_[A-Za-z0-9_]+/g,
+  /\bghp_[A-Za-z0-9]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]+/g,
+  /\bBearer\s+[A-Za-z0-9._-]{12,}/gi,
+];
+let SECRET_ENV_VALUES = null;
+function secretEnvValues() {
+  if (SECRET_ENV_VALUES) return SECRET_ENV_VALUES;
+  SECRET_ENV_VALUES = [];
+  try {
+    for (const [k, v] of Object.entries(process.env || {})) {
+      if (typeof v === "string" && v.length >= 6 && isSensitiveEnvKey(k, [])) SECRET_ENV_VALUES.push(v);
+    }
+  } catch {}
+  return SECRET_ENV_VALUES;
+}
+function redactString(value) {
+  let out = String(value);
+  for (const secret of secretEnvValues()) {
+    if (secret && out.includes(secret)) out = out.split(secret).join("[REDACTED]");
+  }
+  for (const re of REDACT_PATTERNS) out = out.replace(re, "[REDACTED]");
+  return out;
+}
+function redactValue(value, depth = 0) {
+  if (depth > 6) return value;
+  if (typeof value === "string") return redactString(value);
+  if (Array.isArray(value)) return value.map((v) => redactValue(v, depth + 1));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (typeof v === "string" && /(password|secret|api_?key|authorization|credential)/i.test(k) && !/(tokens|keys|values)$/i.test(k)) {
+        out[k] = v ? "[REDACTED]" : v;
+      } else {
+        out[k] = redactValue(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
+}
 function readJsonFile(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
 }
@@ -136,6 +180,9 @@ function fileState(p) {
 class Journal {
   constructor() {
     fs.mkdirSync(RT_DIR, { recursive: true });
+    this.broken = false;
+    this.lastError = null;
+    this.failures = 0;
     this.entries = [];
     if (fs.existsSync(JOURNAL)) {
       for (const line of fs.readFileSync(JOURNAL, "utf8").split(/\r?\n/)) {
@@ -197,9 +244,50 @@ class Journal {
       }
     }
   }
+  fail(message) {
+    this.broken = true;
+    this.lastError = message;
+    this.failures += 1;
+    console.error("[athelia-runtime] journal write failed:", message);
+  }
   write(e) {
-    const rec = { ts: nowMs(), v: VERSION, ...e };
-    try { fs.appendFileSync(JOURNAL, JSON.stringify(rec) + "\n", "utf8"); } catch (err) { console.error("[athelia-runtime] journal append failed", String(err)); }
+    // All persisted runtime records pass through redaction (env secret values + token patterns).
+    const rec = redactValue({ ts: nowMs(), v: VERSION, ...e });
+    // Test-only fault injection for durability tests: simulate disk full / interrupted write /
+    // access denied exactly when the runtime tries to record a side-effecting operation.
+    const fault = (typeof process !== "undefined" && process.env && process.env.ATHELIA_RUNTIME_FAULT) || "";
+    if (!this.broken && e.event === "op.started" && fault.startsWith("journal_fail:")) {
+      const mode = fault.slice("journal_fail:".length);
+      const line = JSON.stringify(rec) + "\n";
+      if (mode === "interrupted_write") {
+        try {
+          const fd = fs.openSync(JOURNAL, "a");
+          try { fs.writeSync(fd, line.slice(0, Math.max(8, Math.floor(line.length / 2)))); } finally { fs.closeSync(fd); }
+        } catch {}
+        this.fail("EIO: interrupted journal write (injected)");
+      } else if (mode === "disk_full") {
+        this.fail("ENOSPC: no space left on device (injected)");
+      } else {
+        this.fail("EACCES: permission denied (injected)");
+      }
+      return null;
+    }
+    if (this.broken) {
+      console.error("[athelia-runtime] journal unavailable; refusing to record", e.event);
+      return null;
+    }
+    let fd;
+    try {
+      fd = fs.openSync(JOURNAL, "a");
+      fs.writeSync(fd, JSON.stringify(rec) + "\n");
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = undefined;
+    } catch (err) {
+      try { if (fd !== undefined) fs.closeSync(fd); } catch {}
+      this.fail(String(err && err.message ? err.message : err));
+      return null;
+    }
     this.entries.push(rec);
     return rec;
   }
@@ -237,19 +325,41 @@ function workspacePolicyFor(dir) {
   if (!best) {
     best = { canonical: baseDir, key: baseDir, defaultPolicy: true };
   }
+  // One authoritative trust decision: when the desktop wrote trust.json it is the sole
+  // authority (so a desktop Revoke overrides any static policy entry). Without trust.json
+  // (headless/operator harness) the workspace policy entry's `trusted` flag applies.
   const trustList = loadTrustList();
-  const trusted = trustList.includes(normPath(best.canonical)) || best.trusted === true;
-  const grants = [...(Array.isArray(doc.grants) ? doc.grants : []), ...(Array.isArray(best.grants) ? best.grants : []), ...loadRuntimeGrants()];
+  const hasTrustFile = fs.existsSync(TRUST);
+  const trusted = hasTrustFile ? trustList.includes(normPath(best.canonical)) : best.trusted === true;
+  const trustSource = hasTrustFile ? "desktop-trust.json" : best.trusted === true ? "policy.json" : "default-untrusted";
+  // Every persistent grant is bound to canonical workspace identity, action, exact resources
+  // and the applicable policy identity (requireApproval set).
+  const requireApproval = Array.isArray(best.requireApproval) ? best.requireApproval : (Array.isArray(defaults.requireApproval) ? defaults.requireApproval : ["shell"]);
+  const policyIdentity = sha256(stableStringify({ workspace: normPath(best.canonical), requireApproval: [...requireApproval].sort() }));
+  const wsGrants = (Array.isArray(best.grants) ? best.grants : [])
+    .filter((g) => g && typeof g === "object")
+    .map((g) => ({ ...g, workspace: g.workspace || best.canonical, policyIdentity: g.policyIdentity || policyIdentity }));
+  const docGrants = (Array.isArray(doc.grants) ? doc.grants : []).filter((g) => g && typeof g === "object");
+  const runtimeGrants = loadRuntimeGrants().filter((g) => {
+    if (!g || typeof g !== "object") return false;
+    if (typeof g.workspace !== "string" || normPath(realOrResolved(g.workspace)) !== normPath(best.canonical)) return false;
+    // Grants created under a different policy identity (e.g. approval policy changed) are inert.
+    if (g.policyIdentity && g.policyIdentity !== policyIdentity) return false;
+    return true;
+  });
+  const grants = [...docGrants, ...wsGrants, ...runtimeGrants];
   const policy = {
     canonical: best.canonical,
     displayRoot: best.canonical,
     defaultPolicy: !!best.defaultPolicy,
     trusted,
+    trustSource,
     readOnly: best.readOnly === true || defaults.readOnly === true,
     allowNetworkTools: best.allowNetworkTools === true || defaults.allowNetworkTools === true,
     allowOutsideWorkspace: best.allowOutsideWorkspace === true || defaults.allowOutsideWorkspace === true,
     allowReplayAfterRecovery: best.allowReplayAfterRecovery === true || defaults.allowReplayAfterRecovery === true,
-    requireApproval: Array.isArray(best.requireApproval) ? best.requireApproval : (Array.isArray(defaults.requireApproval) ? defaults.requireApproval : ["shell"]),
+    requireApproval,
+    policyIdentity,
     grants,
     denyShellPatterns: [...(Array.isArray(defaults.denyShellPatterns) ? defaults.denyShellPatterns : []), ...(Array.isArray(best.denyShellPatterns) ? best.denyShellPatterns : [])],
     stripEnvPatterns: [...(Array.isArray(defaults.stripEnvPatterns) ? defaults.stripEnvPatterns : []), ...(Array.isArray(best.stripEnvPatterns) ? best.stripEnvPatterns : [])],
@@ -308,8 +418,14 @@ function sameResources(a, b) {
 }
 function findGrant(policy, action, resources) {
   const now = nowMs();
+  const canon = normPath(policy.canonical);
   for (const g of policy.grants || []) {
     if (!g || g.revoked === true) continue;
+    // Explicit workspace binding is mandatory: a grant from another repository never applies.
+    if (typeof g.workspace !== "string" || !g.workspace.trim()) continue;
+    if (normPath(realOrResolved(g.workspace)) !== canon) continue;
+    // Policy identity binding: grants become inert if the applicable approval policy changes.
+    if (!g.policyIdentity || g.policyIdentity !== policy.policyIdentity) continue;
     if (g.action !== action) continue;
     if (g.expiresAt && Number(g.expiresAt) <= now) continue;
     if (typeof g.remaining === "number" && g.remaining <= 0) continue;
@@ -339,14 +455,17 @@ function consumeGrant(grant) {
     }
   } catch {}
 }
-function addRuntimeGrant(action, resources, source) {
+function addRuntimeGrant(action, resources, source, workspace, policyIdentity) {
+  if (typeof workspace !== "string" || !workspace.trim() || !policyIdentity) return null;
   const doc = readJsonFile(RUNTIME_GRANTS, null) || { grants: [] };
   if (!Array.isArray(doc.grants)) doc.grants = [];
-  const existing = doc.grants.find((g) => g && g.action === action && sameResources(g.resources, resources) && g.revoked !== true);
+  const canon = normPath(realOrResolved(workspace));
+  const existing = doc.grants.find((g) => g && g.revoked !== true && g.action === action && sameResources(g.resources, resources) && g.policyIdentity === policyIdentity && typeof g.workspace === "string" && normPath(realOrResolved(g.workspace)) === canon);
   if (existing) return existing;
   const grant = {
     id: "grant_" + nowMs().toString(36) + "_" + Math.random().toString(36).slice(2, 8),
-    action, resources: [...resources], remaining: null, revoked: false, createdAt: nowMs(), source: source || "user-always",
+    workspace: realOrResolved(workspace), policyIdentity, action, resources: [...resources], remaining: null, revoked: false,
+    createdAt: nowMs(), source: source || "user-always", binding: "workspace+policy+action+exact-resources",
   };
   doc.grants.push(grant);
   writeJsonAtomic(RUNTIME_GRANTS, doc);
@@ -471,20 +590,68 @@ function createRuntime(ctx) {
   const opByCall = new Map();     // sessionID:callID -> opId
   const blockedTaskFlags = new Map(); // taskID -> { blocked:boolean, reasons:[] }
   const ambiguousRecorded = new Set();
+  const activeVerifications = new Map(); // taskID -> {taskID, sessionID, child, pid, cancelled, timedOut, ...}
+  const openReservations = new Map();    // reservationId -> {reservationId, sessionID, taskID, estimatedCostUsd, requestIndex, createdAt}
+  const sessionReservations = new Map(); // sessionID -> [reservationId] FIFO
+  const retryReservation = new Map();    // sessionID -> reservationId reused by a provider retry
+  const unresolvedReservations = [];     // {reservationId, taskID, sessionID, estimatedCostUsd, reason}
   let runtimeDir = RT_DIR;
   let faultArmed = process.env.ATHELIA_RUNTIME_FAULT || "";
+
+  function cancelVerification(entry, reason) {
+    if (!entry || entry.cancelled) return;
+    entry.cancelled = true;
+    entry.cancelReason = reason || "cancelled";
+    try { if (entry.pid) watcher.killTree(entry.pid); } catch {}
+    try { entry.child?.kill(); } catch {}
+  }
 
   function writeState(extra) {
     const tasks = {};
     for (const t of journal.tasks.values()) {
-      tasks[t.taskID] = { sessionID: t.sessionID, state: t.finished?.state || "running", startedAt: t.ts, finishedAt: t.finished?.ts || null };
+      const ver = [...journal.entries].reverse().find((e) => e.event === "verification.completed" && e.taskID === t.taskID);
+      tasks[t.taskID] = {
+        sessionID: t.sessionID,
+        state: t.finished?.state || (t.finalizing ? "finalizing" : "running"),
+        startedAt: t.ts,
+        finishedAt: t.finished?.ts || null,
+        executionState: ver?.executionState || t.finished?.executionState || null,
+        verification: ver ? {
+          state: ver.state, passed: !!ver.passed,
+          executionCompleted: ver.executionCompleted ?? (ver.executionState === "succeeded"),
+          checksPassed: !!ver.checksPassed,
+          acceptanceSatisfied: !!ver.acceptanceSatisfied,
+          acceptanceCriteria: ver.acceptanceCriteria || null,
+          ran: !!(ver.verification && ver.verification.ran),
+          skipped: !!(ver.verification && ver.verification.skipped),
+          skipReason: ver.verification?.skipReason || null,
+          cancelled: !!(ver.verification && ver.verification.cancelled),
+          cancelReason: ver.verification?.cancelReason || null,
+          exitCode: ver.verification?.exitCode ?? null,
+        } : null,
+        evidenceSummary: t.finished?.evidenceSummary || null,
+        usage: taskUsage(t.taskID),
+      };
     }
+    const pol = policyFor();
     writeJsonAtomic(STATE, {
       version: VERSION, pid: process.pid, updatedAt: nowMs(), runtimeDir,
+      journal: { ok: !journal.broken, error: journal.lastError || null, failures: journal.failures || 0 },
+      policy: {
+        canonical: pol.canonical, trusted: pol.trusted, trustSource: pol.trustSource || null,
+        readOnly: pol.readOnly, requireApproval: pol.requireApproval || [],
+        budget: pol.budget || {}, verifyConfigured: !!(pol.verify && Array.isArray(pol.verify.command) && pol.verify.command.length),
+        isolation: pol.isolation || null,
+      },
       activeTaskBySession: Object.fromEntries(journal.activeTaskBySession),
       lastTaskBySession: Object.fromEntries(journal.lastTaskBySession),
-      tasks, activeShells: [...activeShells.values()].map((s) => ({ pid: s.pid, sessionID: s.sessionID, shellID: s.shellID })),
+      tasks,
+      activeShells: [...activeShells.values()].map((s) => ({ pid: s.pid, sessionID: s.sessionID, shellID: s.shellID })),
+      openReservations: [...openReservations.values()].map((r) => ({ ...r })),
+      unresolvedReservations: unresolvedReservations.map((r) => ({ ...r })),
+      activeVerification: [...activeVerifications.values()].map((v) => ({ taskID: v.taskID, sessionID: v.sessionID, pid: v.pid || null })),
       recoveredBlocked: [...journal.recoveredBlocked].filter((x) => !x.startsWith("__")),
+      ...(extra || {}),
     });
   }
   function currentTask(sessionID) {
@@ -493,9 +660,26 @@ function createRuntime(ctx) {
   }
   function ensureTask(sessionID, origin) {
     let task = currentTask(sessionID);
-    if (task && !task.finished) return task;
+    if (task && !task.finished && !task.finalizing) return task;
+    if (task && task.finalizing) {
+      // A previous task is still verifying; a new prompt admitted in the meantime is queued.
+      const q = journal.queuedTasks.get(sessionID) || [];
+      const idx = q.findIndex((t) => t && !t.finished && !t.finalizing);
+      if (idx >= 0) {
+        const [next] = q.splice(idx, 1);
+        journal.queuedTasks.set(sessionID, q);
+        journal.activeTaskBySession.set(sessionID, next.taskID);
+        return next;
+      }
+      return null;
+    }
     const taskID = `task_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const ev = journal.write({ event: "task.started", taskID, sessionID, origin: origin || "synthetic", workspace: baseDir() });
+    if (!ev) {
+      // Do not fabricate an in-memory task when the durable record could not be written.
+      writeState();
+      return null;
+    }
     task = { ...ev, finished: null };
     journal.tasks.set(taskID, task);
     journal.activeTaskBySession.set(sessionID, taskID);
@@ -573,6 +757,24 @@ function createRuntime(ctx) {
       journal.openSteps.delete(st.assistantMessageID);
       ambiguous++;
     }
+    // Model requests that were reserved before dispatch but never settled => unresolved charges.
+    const settledReservationIds = new Set();
+    const unresolvedReservationIds = new Set();
+    for (const e of journal.entries) {
+      if (e.event === "budget.reservation_settled") settledReservationIds.add(e.reservationId);
+      if (e.event === "budget.reservation_unresolved") unresolvedReservationIds.add(e.reservationId);
+    }
+    const recoveredUnresolved = [];
+    for (const e of journal.entries) {
+      if (e.event !== "budget.reservation_created") continue;
+      if (settledReservationIds.has(e.reservationId) || unresolvedReservationIds.has(e.reservationId)) continue;
+      if (recoveredUnresolved.some((r) => r.reservationId === e.reservationId)) continue;
+      const rec = { reservationId: e.reservationId, sessionID: e.sessionID, taskID: e.taskID, estimatedCostUsd: e.estimatedCostUsd, reason: "process_restarted", reconciliation: "pending" };
+      recoveredUnresolved.push(rec);
+      unresolvedReservationIds.add(e.reservationId);
+      journal.write({ event: "budget.reservation_unresolved", ...rec });
+    }
+    journal.unresolvedOnRecovery = recoveredUnresolved;
     // Unfinished tasks => interrupted by process restart, no longer running.
     let interruptedTasks = 0;
     for (const t of journal.tasks.values()) {
@@ -620,9 +822,10 @@ function createRuntime(ctx) {
     const summary = {
       version: VERSION, recoveredAt: nowMs(), workspace: policy.canonical, defaultPolicy: policy.defaultPolicy,
       inFlightOps: inFlight.map((o) => ({ opId: o.opId, tool: o.tool, sessionID: o.sessionID, classification: journal.recoveredOps.find((r) => r.opId === o.opId)?.classification || "none" })),
-      applied, notApplied, unknown, interruptedTasks, ambiguousCharges: ambiguous, pendingApprovals: pending, lostPendingApprovals: lostPending,
+      applied, notApplied, unknown, interruptedTasks, ambiguousCharges: ambiguous, unresolvedCharges: recoveredUnresolved.length, unresolvedReservations: recoveredUnresolved,
+      pendingApprovals: pending, lostPendingApprovals: lostPending,
       blockedFingerprints: [...journal.recoveredBlocked].filter((x) => !x.startsWith("__")),
-      policy: { trusted: policy.trusted, readOnly: policy.readOnly, allowNetworkTools: policy.allowNetworkTools, allowOutsideWorkspace: policy.allowOutsideWorkspace, isolation: policy.isolation },
+      policy: { trusted: policy.trusted, trustSource: policy.trustSource, readOnly: policy.readOnly, allowNetworkTools: policy.allowNetworkTools, allowOutsideWorkspace: policy.allowOutsideWorkspace, requireApproval: policy.requireApproval, budget: policy.budget, isolation: policy.isolation },
     };
     journal.recoverySummary = summary;
     journal.write({ event: "recovery.completed", ...summary, inFlightOps: summary.inFlightOps });
@@ -693,54 +896,131 @@ function createRuntime(ctx) {
   }
 
   // ---- Verification (P0.5) -----------------------------------------------------------------
-  function runVerification(task, execState, policy, extra) {
+  // Independent verification respects execution policy: it never runs for a blocked task, an
+  // untrusted workspace or a read-only workspace, and a blocked task always remains blocked.
+  // The verifier is an async child process tracked for cancellation (engine interrupt event,
+  // runtime control file `cancel-verification`, or timeout -> owned tree killed).
+  async function runVerification(task, execState, policy, extra) {
     const verify = policy.verify;
     const taskID = task?.taskID || null;
     const sessionID = task?.sessionID || null;
     const ops = [...journal.ops.values()].filter((o) => o.taskID === taskID);
     const appliedOps = ops.filter((o) => o.terminalEvent === "op.completed");
     const changedFiles = [...new Set(appliedOps.flatMap((o) => (o.fileStates || []).map((f) => f.path)))];
-    let verification = { ran: false, passed: false, exitCode: null, durationMs: 0, command: null, outputTail: "", checks: [] };
+    const blocked = !!extra?.blocked;
     const hasVerify = !!(verify && Array.isArray(verify.command) && verify.command.length);
-    if (execState === "succeeded" && hasVerify) {
+    let verification = { ran: false, passed: false, exitCode: null, durationMs: 0, command: null, outputTail: "", checks: [], skipped: false, skipReason: null, cancelled: false, cancelReason: null };
+    let state;
+    if (execState === "interrupted") {
+      state = "interrupted";
+    } else if (blocked) {
+      // Never upgrade a blocked task with a passing verifier; do not execute repository checks.
+      state = "blocked";
+      if (hasVerify) {
+        verification.skipped = true;
+        verification.skipReason = "task_blocked";
+        journal.write({ event: "verification.skipped", taskID, sessionID, reason: "task_blocked" });
+      }
+    } else if (execState === "failed") {
+      state = "failed";
+    } else if (hasVerify && !policy.trusted) {
+      verification.skipped = true;
+      verification.skipReason = "workspace_untrusted";
+      journal.write({ event: "verification.skipped", taskID, sessionID, reason: "workspace_untrusted" });
+      state = "unverified";
+    } else if (hasVerify && policy.readOnly) {
+      verification.skipped = true;
+      verification.skipReason = "workspace_read_only";
+      journal.write({ event: "verification.skipped", taskID, sessionID, reason: "workspace_read_only" });
+      state = "unverified";
+    } else if (hasVerify && execState === "succeeded") {
       const cmd = verify.command.map(String);
       const timeout = Number(verify.timeoutMs || 60000);
       const { env: cleanEnv } = sanitizedEnv(process.env, policy.stripEnvPatterns);
       const started = nowMs();
       journal.write({ event: "verification.started", taskID, sessionID, command: cmd, cwd: baseDir(), timeoutMs: timeout });
-      const res = cp.spawnSync(cmd[0], cmd.slice(1), { cwd: baseDir(), env: cleanEnv, timeout, encoding: "utf8", windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
-      const durationMs = nowMs() - started;
-      const combined = `${res.stdout || ""}${res.stderr || ""}`;
-      const timedOut = !!res.error && (res.error.code === "ETIMEDOUT" || /timed?\s*out/i.test(String(res.error.message || "")));
-      const exitCode = typeof res.status === "number" ? res.status : null;
-      const spawnError = res.error && !timedOut ? String(res.error.message || res.error) : null;
-      const passed = !timedOut && !spawnError && exitCode === 0;
-      verification = {
-        ran: true, passed, exitCode, timedOut,
-        durationMs, command: cmd, outputTail: combined.slice(-2000), spawnError,
-        checks: [{ name: "verify_command", kind: "independent_test_run", passed, exitCode, timedOut }],
-      };
+      let child;
+      let spawnError = null;
+      try {
+        child = cp.spawn(cmd[0], cmd.slice(1), { cwd: baseDir(), env: cleanEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      } catch (err) {
+        spawnError = String(err && err.message ? err.message : err);
+      }
+      if (!child) {
+        verification = { ran: true, passed: false, exitCode: null, timedOut: false, cancelled: false, cancelReason: null, durationMs: nowMs() - started, command: cmd, outputTail: "", spawnError, skipped: false, skipReason: null, checks: [{ name: "verify_command", kind: "independent_test_run", passed: false, exitCode: null, timedOut: false, cancelled: false }] };
+        state = "unverified";
+      } else {
+        let out = "", errOut = "";
+        const entry = { taskID, sessionID, child, pid: child.pid || null, cancelled: false, cancelReason: null, timedOut: false, spawnError: null, finished: false };
+        activeVerifications.set(taskID, entry);
+        writeState();
+        child.stdout?.on("data", (d) => { out += d.toString("utf8"); if (out.length > 131072) out = out.slice(-65536); });
+        child.stderr?.on("data", (d) => { errOut += d.toString("utf8"); if (errOut.length > 131072) errOut = errOut.slice(-65536); });
+        const timer = setTimeout(() => {
+          if (entry.finished) return;
+          entry.timedOut = true;
+          try { if (entry.pid) watcher.killTree(entry.pid); } catch {}
+          try { child.kill(); } catch {}
+        }, timeout);
+        const res = await new Promise((resolve) => {
+          let settled = false;
+          const done = (r) => { if (settled) return; settled = true; resolve(r); };
+          child.on("error", (err) => { entry.spawnError = String(err && err.message ? err.message : err); done({ code: null, signal: null }); });
+          child.on("close", (code, signal) => { done({ code: typeof code === "number" ? code : null, signal: signal || null }); });
+        });
+        clearTimeout(timer);
+        entry.finished = true;
+        activeVerifications.delete(taskID);
+        const durationMs = nowMs() - started;
+        const combined = `${out}${errOut}`;
+        const timedOut = entry.timedOut;
+        const cancelled = entry.cancelled;
+        const exitCode = res.code;
+        const spawnErr = entry.spawnError || null;
+        const passed = !timedOut && !cancelled && !spawnErr && exitCode === 0;
+        verification = {
+          ran: true, passed, exitCode, signal: res.signal, timedOut, cancelled, cancelReason: entry.cancelReason,
+          durationMs, command: cmd, outputTail: combined.slice(-2000), spawnError: spawnErr, skipped: false, skipReason: null,
+          checks: [{ name: "verify_command", kind: "independent_test_run", passed, exitCode, timedOut, cancelled }],
+        };
+        if (cancelled) {
+          journal.write({ event: "verification.cancelled", taskID, sessionID, reason: entry.cancelReason || "cancelled", durationMs, exitCode });
+          state = "interrupted";
+        } else if (passed) {
+          state = "verified";
+        } else if (timedOut || spawnErr) {
+          state = "unverified";
+        } else {
+          state = "failed";
+        }
+      }
+    } else if (hasVerify) {
+      state = "unverified";
+    } else {
+      state = "completed";
     }
-    // Distinct task states (P0.5). Order of precedence: interrupted > verified > blocked >
-    // execution-failed > failed-check / unverified / completed.
-    let state;
-    if (execState === "interrupted") state = "interrupted";
-    else if (verification.ran && verification.passed) state = "verified";
-    else if (extra?.blocked) state = "blocked";
-    else if (execState === "failed") state = "failed";
-    else if (hasVerify) state = verification.timedOut || verification.spawnError ? "unverified" : "failed";
-    else state = "completed";
     const record = {
       event: "verification.completed", taskID, sessionID, state, executionState: execState,
+      // Explicit distinction: execution finished, independent checks passed, acceptance satisfied.
+      executionCompleted: execState === "succeeded",
+      checksPassed: verification.ran && verification.passed,
+      acceptanceSatisfied: state === "verified",
+      acceptanceCriteria: verification.ran
+        ? "independent verification command exited 0 after execution completed"
+        : state === "blocked" ? "not accepted: blocked by runtime policy" : state === "completed" ? "not independently verified: no verification configured" : state === "interrupted" ? "not accepted: interrupted" : state === "failed" ? "not accepted: execution or checks failed" : "not accepted: verification could not be established",
       passed: state === "verified", verification, evidence: {
         appliedOps: appliedOps.map((o) => ({ opId: o.opId, tool: o.tool, paths: (o.fileStates || []).map((f) => f.path), preHash: (o.fileStates || []).map((f) => f.preHash), postHash: (o.fileStates || []).map((f) => f.postHash) })),
-        changedFiles, blocked: !!extra?.blocked, blockedReasons: extra?.reasons || [],
+        changedFiles, blocked, blockedReasons: extra?.reasons || [], policyTrusted: policy.trusted, policyReadOnly: policy.readOnly,
       },
       limitations: policy.isolation.disclosure,
     };
     journal.write(record);
-    const fin = journal.write({ event: "task.finished", taskID, sessionID, state, executionState: execState, blocked: !!extra?.blocked, evidenceSummary: { changedFiles, verifyExit: verification.exitCode, verifyRan: verification.ran } });
-    if (task) task.finished = fin;
+    const fin = journal.write({
+      event: "task.finished", taskID, sessionID, state, executionState: execState, blocked,
+      reason: state === "interrupted" ? (verification.cancelReason || extra?.reason || "interrupted") : undefined,
+      evidenceSummary: { changedFiles, verifyExit: verification.exitCode, verifyRan: verification.ran, verifySkipped: verification.skipped, skipReason: verification.skipReason },
+    });
+    if (task) task.finished = fin || { event: "task.finished", state, unpersisted: true };
     if (sessionID && journal.activeTaskBySession.get(sessionID) === taskID) {
       journal.activeTaskBySession.delete(sessionID);
       const q = journal.queuedTasks.get(sessionID) || [];
@@ -759,21 +1039,67 @@ function createRuntime(ctx) {
     if (!task) {
       // Execution occurred without a prompt hook (synthetic / resumed): still record it.
       const t = ensureTask(sessionID, "synthetic");
-      return finalize(t, execState, reason, policy);
+      return t ? finalize(t, execState, reason, policy) : null;
     }
-    if (task.finished) {
-      // e.g. task already finalized by crash recovery; attach execution state? Keep first terminal state.
+    if (task.finished || task.finalizing) {
       return null;
     }
     return finalize(task, execState, reason, policy);
   }
   function finalize(task, execState, reason, policy) {
+    if (!task || !task.taskID || task.finished || task.finalizing) return null;
+    if (journal.broken) {
+      writeState();
+      return null;
+    }
+    task.finalizing = true;
     const flags = taskFlags(task.taskID);
-    const rec = runVerification(task, execState, policy, { blocked: flags.blocked, reasons: flags.reasons, reason });
+    // Reservations that never settled (failed/interrupted execution or an abandoned retry)
+    // become unresolved charges pending reconciliation.
+    if (execState !== "succeeded") {
+      releaseReservationsUnresolved(task.sessionID, "execution_" + execState);
+    } else {
+      // Any leftover reservation at successful settle is recorded as unresolved rather than lost.
+      releaseReservationsUnresolved(task.sessionID, "unsettled_at_completion");
+    }
     if (execState === "interrupted" && reason) {
       journal.write({ event: "task.interrupt_reason", taskID: task.taskID, sessionID: task.sessionID, reason });
     }
-    return rec;
+    writeState();
+    return runVerification(task, execState, policy, { blocked: flags.blocked, reasons: flags.reasons, reason })
+      .catch((err) => { journal.write({ event: "runtime.error", where: "verification", error: String(err) }); })
+      .finally(() => { task.finalizing = false; writeState(); });
+  }
+
+  // ---- Budget reservation helpers (P0.6) ---------------------------------------------------
+  function estimateReserveUsd(taskID, policy) {
+    const b = policy.budget || {};
+    if (typeof b.reservePerRequestUsd === "number" && b.reservePerRequestUsd >= 0) return b.reservePerRequestUsd;
+    const u = taskUsage(taskID);
+    if (u.steps > 0 && u.costUsd > 0) return u.costUsd / u.steps;
+    return 0.01;
+  }
+  function unresolvedCostForTask(taskID) {
+    let sum = 0;
+    for (const r of unresolvedReservations) if (r.taskID === taskID) sum += Number(r.estimatedCostUsd || 0);
+    for (const e of journal.entries) {
+      if (e.event === "budget.reservation_unresolved" && e.taskID === taskID && !unresolvedReservations.some((r) => r.reservationId === e.reservationId)) {
+        sum += Number(e.estimatedCostUsd || 0);
+      }
+    }
+    return sum;
+  }
+  function releaseReservationsUnresolved(sessionID, reason) {
+    const ids = [...(sessionReservations.get(sessionID) || [])];
+    sessionReservations.delete(sessionID);
+    for (const rid of ids) {
+      const r = openReservations.get(rid);
+      if (!r) continue;
+      openReservations.delete(rid);
+      const rec = { reservationId: rid, sessionID: r.sessionID, taskID: r.taskID, estimatedCostUsd: r.estimatedCostUsd, reason, reconciliation: "pending" };
+      unresolvedReservations.push(rec);
+      journal.write({ event: "budget.reservation_unresolved", ...rec });
+    }
   }
 
   // ---- Tool classification / policy checks -------------------------------------------------
@@ -802,11 +1128,15 @@ function createRuntime(ctx) {
       event: "task.started", taskID, sessionID, origin: "prompt", promptHash: sha256(text), promptChars: text.length, workspace: baseDir(),
       budget: policyFor().budget || {},
     });
+    if (!ev) {
+      writeState();
+      return;
+    }
     const task = { ...ev, finished: null };
     journal.tasks.set(taskID, task);
     const active = journal.activeTaskBySession.get(sessionID);
     const activeTask = active ? journal.tasks.get(active) : null;
-    if (activeTask && !activeTask.finished && active !== taskID) {
+    if (activeTask && (!activeTask.finished || activeTask.finalizing) && active !== taskID) {
       if (!journal.queuedTasks.has(sessionID)) journal.queuedTasks.set(sessionID, []);
       journal.queuedTasks.get(sessionID).push(task);
       journal.write({ event: "task.queued", taskID, sessionID, behind: active });
@@ -831,6 +1161,13 @@ function createRuntime(ctx) {
         journal.write({ event: "policy.denied", code: code || "policy", sessionID: e.sessionID, action, resources, reason, source: e.source || null });
         markBlocked(e.sessionID, `${code || "policy"}:${action}`);
       };
+      // Fail closed when durable recording is unavailable: no new mutating/network actions.
+      if (journal.broken && (MUTATING_ACTIONS.has(action) || NETWORK_ACTIONS.has(action) || action === "external_directory")) {
+        e.effect = "deny";
+        e.message = `Athelia runtime journal unavailable (${journal.lastError || "disk write failed"}); ${action} is blocked.`;
+        markBlocked(e.sessionID, "journal_unavailable:" + action);
+        return;
+      }
       // 1) Workspace trust gate: untrusted workspaces are preview-only.
       if (!policy.trusted) {
         const readOnlyActions = new Set(["read", "glob", "grep", "question"]);
@@ -881,9 +1218,9 @@ function createRuntime(ctx) {
           e.message = undefined;
           if (typeof grant.remaining === "number") {
             consumeGrant(grant);
-            journal.write({ event: "grant.used", grantId: grant.id, action, resources, remainingAfter: Math.max(0, grant.remaining - 1), sessionID: e.sessionID, source: e.source || null });
+            journal.write({ event: "grant.used", grantId: grant.id, workspace: policy.canonical, action, resources, remainingAfter: Math.max(0, grant.remaining - 1), sessionID: e.sessionID, source: e.source || null });
           } else {
-            journal.write({ event: "grant.used", grantId: grant.id, action, resources, remainingAfter: null, sessionID: e.sessionID, source: e.source || null });
+            journal.write({ event: "grant.used", grantId: grant.id, workspace: policy.canonical, action, resources, remainingAfter: null, sessionID: e.sessionID, source: e.source || null });
           }
         } else {
           e.effect = "ask";
@@ -920,6 +1257,9 @@ function createRuntime(ctx) {
     const taskID = task?.taskID || null;
     const t0 = nowMs();
     const paths = FILE_TOOLS.has(tool) && tool !== "patch" ? toolPaths(tool, rawInput) : [];
+    if (journal.broken && (MUTATING_TOOLS.has(tool) || tool === "webfetch" || tool === "websearch")) {
+      throw new Error(`Athelia runtime journal unavailable (${journal.lastError || "disk write failed"}); refusing to execute ${tool} without a durable execution record.`);
+    }
     const block = (code, message, extra) => {
       journal.write({ event: "op.blocked", opId, tool, sessionID, taskID, callID, argsHash, fingerprint, code, message, input: clip(rawInput, 1500), ...(extra || {}) });
       markBlocked(sessionID, code);
@@ -980,6 +1320,16 @@ function createRuntime(ctx) {
       fileStates, command: SHELL_TOOLS.has(tool) ? clip(rawInput.command, 1000) : undefined,
       policySnapshot: { trusted: policy.trusted, readOnly: policy.readOnly, allowNetworkTools: policy.allowNetworkTools, requireApproval: policy.requireApproval },
     });
+    if (!started) {
+      // Durable recording failed: never execute on an in-memory-only record.
+      if (taskID) {
+        const f = taskFlags(taskID);
+        f.blocked = true;
+        if (!f.reasons.includes("journal_unavailable")) f.reasons.push("journal_unavailable");
+      }
+      writeState();
+      throw new Error(`Athelia runtime journal write failed (${journal.lastError || "unknown error"}); refusing to execute ${tool} without a durable execution record.`);
+    }
     journal.ops.set(opId, { ...started, terminal: null });
     opByCall.set(opId, opId);
     writeState();
@@ -1039,15 +1389,21 @@ function createRuntime(ctx) {
       resultTail: resultText ? clip(resultText.slice(-1200), 1200) : undefined,
       resultHash: resultText ? sha256(resultText) : undefined,
     });
-    op.terminal = rec;
-    op.terminalEvent = rec.event;
-    if (status === "completed") {
-      journal.failureCounts.delete(`${op.taskID}|${tool}|${op.argsHash}`);
+    if (rec) {
+      op.terminal = rec;
+      op.terminalEvent = rec.event;
+      if (status === "completed") {
+        journal.failureCounts.delete(`${op.taskID}|${tool}|${op.argsHash}`);
+      } else {
+        const fkey = `${op.taskID}|${tool}|${op.argsHash}`;
+        const count = (journal.failureCounts.get(fkey) || 0) + 1;
+        journal.failureCounts.set(fkey, count);
+        journal.write({ event: "failure.counted", key: fkey, tool, taskID: op.taskID, count, limit: policyFor().maxFailureRepeats });
+      }
     } else {
-      const fkey = `${op.taskID}|${tool}|${op.argsHash}`;
-      const count = (journal.failureCounts.get(fkey) || 0) + 1;
-      journal.failureCounts.set(fkey, count);
-      journal.write({ event: "failure.counted", key: fkey, tool, taskID: op.taskID, count, limit: policyFor().maxFailureRepeats });
+      // The terminal record was not durably written: leave the op un-finalized so recovery
+      // reconciles it as in-flight instead of treating it as successfully recorded.
+      op.terminal = null;
     }
     writeState();
   }
@@ -1067,6 +1423,10 @@ function createRuntime(ctx) {
 
   // ---- Hook: session context (budget gate + context metrics, no prompt mutation) ------------
   async function onContext(e) {
+    if (journal.broken) {
+      writeState();
+      throw new Error(`Athelia runtime journal unavailable (${journal.lastError || "disk write failed"}); refusing model request.`);
+    }
     // Usage from the previous step arrives on the event stream, which can lag the next model
     // request by a few milliseconds. Let the previous step's usage settle before gating budget.
     if (e && e.sessionID) {
@@ -1080,21 +1440,72 @@ function createRuntime(ctx) {
     try {
       const sessionID = e.sessionID;
       const task = currentTask(sessionID) || ensureTask(sessionID, "synthetic");
+      if (!task) throw new Error("Athelia runtime journal write failed; refusing model request.");
       const policy = policyFor();
+      const budget = policy.budget || {};
       const used = taskUsage(task.taskID);
+      const active = [...openReservations.values()].filter((r) => r.taskID === task.taskID);
+      const reservedCost = active.reduce((n, r) => n + Number(r.estimatedCostUsd || 0), 0);
+      const unresolvedCost = unresolvedCostForTask(task.taskID);
+      const committedUsd = used.costUsd + reservedCost + unresolvedCost;
+      const requestsCommitted = used.requests + active.length;
+      const reserveEst = estimateReserveUsd(task.taskID, policy);
       const sysChars = (e.system || []).reduce((n, p) => n + String(p?.text || "").length, 0);
       const msgChars = (e.messages || []).reduce((n, m) => n + JSON.stringify(m || {}).length, 0);
-      journal.write({ event: "context.assembled", taskID: task.taskID, sessionID, agent: e.agent || null, model: e.model || null, msgCount: (e.messages || []).length, sysChars, msgChars, requestIndex: used.requests + 1, costUsdSoFar: used.costUsd });
-      // Hard budget enforcement before the next model request.
-      const budget = policy.budget || {};
+      journal.write({
+        event: "context.assembled", taskID: task.taskID, sessionID, agent: e.agent || null, model: e.model || null,
+        msgCount: (e.messages || []).length, sysChars, msgChars, requestIndex: requestsCommitted + 1,
+        costUsdSoFar: used.costUsd, reservedUsd: reservedCost, unresolvedUsd: unresolvedCost, committedUsd,
+      });
+      // Enforced request limit and token limit are hard; maxCostUsd is a spending ceiling
+      // enforced against settled cost + pre-dispatch reservations + unresolved charges.
+      const budgetView = {
+        requests: used.requests, activeReservations: active.length, requestUnits: requestsCommitted,
+        settledCostUsd: used.costUsd, reservedUsd: reservedCost, unresolvedUsd: unresolvedCost,
+        committedUsd, reservePerRequestUsd: reserveEst, tokensTotal: used.tokensTotal,
+      };
       let exceeded = null;
-      if (typeof budget.maxRequests === "number" && used.requests >= budget.maxRequests) exceeded = `requests ${used.requests}/${budget.maxRequests}`;
-      else if (typeof budget.maxCostUsd === "number" && used.costUsd >= budget.maxCostUsd) exceeded = `cost $${used.costUsd.toFixed(6)}/$${budget.maxCostUsd}`;
-      else if (typeof budget.maxTokens === "number" && used.tokensTotal >= budget.maxTokens) exceeded = `tokens ${used.tokensTotal}/${budget.maxTokens}`;
+      if (typeof budget.maxRequests === "number" && requestsCommitted >= budget.maxRequests) {
+        exceeded = `requests ${requestsCommitted}/${budget.maxRequests} (enforced request limit)`;
+      } else if (typeof budget.maxTokens === "number" && used.tokensTotal >= budget.maxTokens) {
+        exceeded = `tokens ${used.tokensTotal}/${budget.maxTokens}`;
+      } else if (typeof budget.maxCostUsd === "number") {
+        if (used.costUsd >= budget.maxCostUsd) exceeded = `cost $${used.costUsd.toFixed(6)}/$${budget.maxCostUsd} (settled)`;
+        else if (committedUsd >= budget.maxCostUsd) exceeded = `committed $${committedUsd.toFixed(6)}/$${budget.maxCostUsd} (settled + reserved/unresolved)`;
+        else if (committedUsd + reserveEst > budget.maxCostUsd) exceeded = `estimated ceiling $${(committedUsd + reserveEst).toFixed(6)}/$${budget.maxCostUsd} (committed $${committedUsd.toFixed(6)} + reserve $${reserveEst.toFixed(6)})`;
+      }
       if (exceeded) {
-        journal.write({ event: "budget.exceeded", taskID: task.taskID, sessionID, stage: "model_context", budget, used, reason: exceeded });
+        journal.write({ event: "budget.exceeded", taskID: task.taskID, sessionID, stage: "model_context", budget, used: budgetView, reason: exceeded });
         markBlocked(sessionID, "budget");
+        writeState();
         throw new Error(`Athelia runtime budget exhausted for this task (${exceeded}). The runtime refused the next model request.`);
+      }
+      // Pre-dispatch reservation (estimated ceiling accounting). A provider retry reuses the
+      // open reservation of the model call it retries instead of reserving twice.
+      const retryRid = retryReservation.get(sessionID);
+      const retryRes = retryRid ? openReservations.get(retryRid) : null;
+      if (retryRes) {
+        retryReservation.delete(sessionID);
+        journal.write({
+          event: "budget.reservation_reused_for_retry", reservationId: retryRid, sessionID: retryRes.sessionID,
+          taskID: retryRes.taskID, estimatedCostUsd: retryRes.estimatedCostUsd, requestUnits: requestsCommitted + 1,
+        });
+      } else {
+        if (retryRid) retryReservation.delete(sessionID);
+        const reservationId = `res_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        const reservation = { reservationId, sessionID, taskID: task.taskID, requestIndex: requestsCommitted + 1, estimatedCostUsd: reserveEst, createdAt: nowMs(), model: e.model || null };
+        const resRec = journal.write({
+          event: "budget.reservation_created", ...reservation,
+          budget: { maxRequests: budget.maxRequests ?? null, maxCostUsd: budget.maxCostUsd ?? null, maxTokens: budget.maxTokens ?? null },
+          committedBeforeUsd: committedUsd, requestUnitsBefore: requestsCommitted,
+        });
+        if (!resRec) {
+          writeState();
+          throw new Error(`Athelia runtime journal write failed (${journal.lastError || "unknown error"}); refusing model request.`);
+        }
+        openReservations.set(reservationId, reservation);
+        if (!sessionReservations.has(sessionID)) sessionReservations.set(sessionID, []);
+        sessionReservations.get(sessionID).push(reservationId);
       }
       // Best-effort hard output cap within remaining token budget.
       if (typeof budget.maxTokens === "number") {
@@ -1103,13 +1514,15 @@ function createRuntime(ctx) {
         const current = typeof e.options.maxTokens === "number" ? e.options.maxTokens : null;
         if (current === null || current > remaining) e.options.maxTokens = remaining;
       }
+      writeState();
     } catch (err) {
-      if (String(err).startsWith("Athelia runtime budget exhausted")) throw err;
-      journal.write({ event: "runtime.error", where: "context", error: String(err) });
-      // Fail closed on budget gate errors only when budget is configured.
+      const msg = String(err);
+      if (msg.startsWith("Athelia runtime budget exhausted") || msg.startsWith("Athelia runtime journal")) throw err;
+      journal.write({ event: "runtime.error", where: "context", error: msg });
+      // Fail closed on budget gate errors when budget is configured or the journal is unavailable.
       const policy = policyFor();
-      if (policy.budget && (policy.budget.maxRequests || policy.budget.maxCostUsd || policy.budget.maxTokens)) {
-        throw new Error("Athelia runtime budget evaluation failed: " + String(err));
+      if (journal.broken || (policy.budget && (policy.budget.maxRequests || policy.budget.maxCostUsd || policy.budget.maxTokens))) {
+        throw new Error("Athelia runtime budget evaluation failed: " + msg);
       }
     }
   }
@@ -1132,7 +1545,11 @@ function createRuntime(ctx) {
         e.decision = { retry: false };
         journal.write({ event: "retry.vetoed", sessionID: e.sessionID, taskID: task?.taskID || null, attempt: e.attempt, reason: "attempt_limit", error: err });
       } else {
-        journal.write({ event: "retry.allowed", sessionID: e.sessionID, taskID: task?.taskID || null, attempt: e.attempt, error: err, decision: e.decision });
+        // The retry attempt reuses the still-open reservation of the call being retried.
+        const openIds = sessionReservations.get(e.sessionID) || [];
+        const rid = openIds[openIds.length - 1];
+        if (rid && openReservations.has(rid)) retryReservation.set(e.sessionID, rid);
+        journal.write({ event: "retry.allowed", sessionID: e.sessionID, taskID: task?.taskID || null, attempt: e.attempt, error: err, decision: e.decision, reservationId: rid || null });
       }
     } catch {}
   }
@@ -1154,6 +1571,10 @@ function createRuntime(ctx) {
         usage.tokensTotal += Number(e.totalTokens ?? e.billableTokens ?? 0);
       }
     }
+    // requests = physical provider attempts (step.started events, retries included);
+    // steps = logical model steps with settled usage; a task is one admitted user prompt.
+    usage.physicalAttempts = usage.requests;
+    usage.logicalSteps = usage.steps;
     return usage;
   }
   function budgetExceeded(task, policy) {
@@ -1169,13 +1590,15 @@ function createRuntime(ctx) {
   function onStepStarted(d) {
     if (!d?.sessionID) return;
     const task = ensureTask(d.sessionID, "synthetic");
+    if (!task) return;
     const key = d.assistantMessageID || `anon_${nowMs()}`;
     activeStepMeta.set(key, { model: d.model || null, agent: d.agent || null });
     const stepRec = journal.write({
-      event: "usage.step_started", assistantMessageID: key, sessionID: d.sessionID, taskID: task?.taskID || null,
+      event: "usage.step_started", assistantMessageID: key, sessionID: d.sessionID, taskID: task.taskID,
       model: d.model || null, agent: d.agent || null, startedAt: d.started || nowMs(),
     });
-    journal.openSteps.set(key, stepRec);
+    if (stepRec) journal.openSteps.set(key, stepRec);
+    else writeState();
   }
   function onStepEnded(d) {
     if (!d?.sessionID) return;
@@ -1184,6 +1607,23 @@ function createRuntime(ctx) {
     activeStepMeta.delete(key);
     const open = journal.openSteps.get(key) || {};
     const task = journal.tasks.get(open.taskID) || currentTask(d.sessionID);
+    // Settle the oldest pre-dispatch reservation for this session against actual usage.
+    const q = sessionReservations.get(d.sessionID) || [];
+    const rid = q.shift();
+    if (rid) {
+      if (q.length) sessionReservations.set(d.sessionID, q);
+      else sessionReservations.delete(d.sessionID);
+      const r = openReservations.get(rid);
+      openReservations.delete(rid);
+      if (r) {
+        const actual = Number(d.cost || 0);
+        journal.write({
+          event: "budget.reservation_settled", reservationId: rid, sessionID: r.sessionID, taskID: r.taskID,
+          estimatedCostUsd: r.estimatedCostUsd, actualCostUsd: actual, varianceUsd: actual - Number(r.estimatedCostUsd || 0),
+          overrun: actual > Number(r.estimatedCostUsd || 0), assistantMessageID: key,
+        });
+      }
+    }
     const tokens = d.tokens || {};
     const cache = tokens.cache || {};
     const input = Number(tokens.input || 0);
@@ -1208,7 +1648,7 @@ function createRuntime(ctx) {
     });
     journal.openSteps.delete(key);
     const usage = task ? taskUsage(task.taskID) : null;
-    if (usage) journal.write({ event: "task.usage", taskID: task.taskID, sessionID: d.sessionID, usage });
+    if (usage && task) journal.write({ event: "task.usage", taskID: task.taskID, sessionID: d.sessionID, usage });
     writeState();
   }
 
@@ -1225,8 +1665,13 @@ function createRuntime(ctx) {
         journal.write({ event: "approval.replied", requestID: d.requestID || d.id, sessionID: d.sessionID, reply: d.reply, action: p?.action || null, resources: p?.resources || null, decision: d.decision || d.reply });
         let grant = null;
         if ((d.reply === "always" || d.decision === "always") && p) {
-          grant = addRuntimeGrant(p.action, p.resources || [], "user-always");
-          journal.write({ event: "grant.created", grantId: grant.id, action: grant.action, resources: grant.resources, sessionID: d.sessionID, requestID: d.requestID || d.id, bound: "exact-action-and-resources" });
+          const pol = policyFor();
+          grant = addRuntimeGrant(p.action, p.resources || [], "user-always", pol.canonical, pol.policyIdentity);
+          if (grant) {
+            journal.write({ event: "grant.created", grantId: grant.id, workspace: grant.workspace, policyIdentity: grant.policyIdentity, action: grant.action, resources: grant.resources, sessionID: d.sessionID, requestID: d.requestID || d.id, bound: "workspace+policy+action+exact-resources" });
+          } else {
+            journal.write({ event: "runtime.error", where: "grant.created", error: "workspace binding missing" });
+          }
         }
         if (d.requestID) journal.pendingApprovals.delete(d.requestID);
       } else if (type === "session.execution.started") {
@@ -1261,10 +1706,22 @@ function createRuntime(ctx) {
   }
 
   // ---- Cancellation (P0.4) -----------------------------------------------------------------
+  function cancelVerificationsForSession(sessionID, reason) {
+    for (const entry of [...activeVerifications.values()]) {
+      if (entry.sessionID !== sessionID) continue;
+      taskFlags(entry.taskID).cancelled = true;
+      journal.write({ event: "verification.cancel_requested", taskID: entry.taskID, sessionID, reason });
+      cancelVerification(entry, reason);
+    }
+  }
   function handleCancellation(sessionID, reason) {
     const task = currentTask(sessionID);
     if (task) taskFlags(task?.taskID).cancelled = true;
     journal.write({ event: "cancel.observed", sessionID, taskID: task?.taskID || null, reason });
+    // Cancel an in-flight independent verification for this session (kills its process tree).
+    cancelVerificationsForSession(sessionID, "cancelled_" + reason);
+    // Open pre-dispatch budget reservations become unresolved charges pending reconciliation.
+    releaseReservationsUnresolved(sessionID, "cancelled_" + reason);
     // Terminate owned shell subprocess trees (Windows: kill descendants recorded in the process table;
     // the engine's own shell kill has already been observed to orphan grandchildren).
     const killed = [];
@@ -1303,7 +1760,30 @@ function createRuntime(ctx) {
         journal.write({ event: "runtime.error", where: "events_loop", error: String(err) });
       }
     })();
-    return () => { try { ac.abort(); } catch {} watcher.stop(); };
+    // Runtime control channel: write a taskID / sessionID (or "*") to `cancel-verification` in
+    // the runtime dir to cancel an in-flight independent verification. The verifier process
+    // tree is killed and the task becomes interrupted (never verified).
+    try { if (fs.existsSync(CANCEL_VERIFY)) fs.unlinkSync(CANCEL_VERIFY); } catch {}
+    const cancelTimer = setInterval(() => {
+      if (!activeVerifications.size) return;
+      let text = "";
+      try {
+        if (!fs.existsSync(CANCEL_VERIFY)) return;
+        text = fs.readFileSync(CANCEL_VERIFY, "utf8").trim();
+        try { fs.unlinkSync(CANCEL_VERIFY); } catch {}
+      } catch { return; }
+      if (!text) return;
+      const tokens = text.split(/\s+/);
+      for (const entry of [...activeVerifications.values()]) {
+        if (text === "*" || tokens.includes(entry.taskID) || tokens.includes(entry.sessionID)) {
+          taskFlags(entry.taskID).cancelled = true;
+          journal.write({ event: "verification.cancel_requested", taskID: entry.taskID, sessionID: entry.sessionID, reason: "cancel_control_file" });
+          cancelVerification(entry, "user_cancel");
+        }
+      }
+    }, 150);
+    cancelTimer.unref?.();
+    return () => { try { ac.abort(); } catch {} clearInterval(cancelTimer); watcher.stop(); };
   })();
 
   return { hooksReady, journal, watcher };

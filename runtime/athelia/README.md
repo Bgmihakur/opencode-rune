@@ -92,7 +92,7 @@ python runtime/athelia/verify/run_tests.py
 ```
 
 Uses only `127.0.0.1` loopback servers and the deterministic scripted mock. Results are written
-to `%TEMP%\athelia-runtime-verify\results\results.json`. The suite covers 20 scenarios / 137
+to `%TEMP%\athelia-runtime-verify\results\results.json`. The suite covers 20 scenarios / 140
 checks (journal, crash-after-edit fault injection, external crash during a shell side effect,
 pending approval restore, untrusted/trust toggle, read-only, path/junction boundary, exact/
 revocable approvals, secret redaction + shell deny + network, cancellation tree kill, retry veto,

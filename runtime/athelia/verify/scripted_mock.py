@@ -66,10 +66,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/__reset"):
             with lock:
-                script["steps"] = body.get("steps") or []
+                if "scripts" in body:
+                    script["scripts"] = body.get("scripts") or []
+                if "steps" in body:
+                    script["steps"] = body.get("steps") or []
+                if "scripts" not in body and "steps" in body:
+                    script.pop("scripts", None)
                 state["step"] = 0
+                state["indices"] = {}
                 state["reset_count"] = state.get("reset_count", 0) + 1
-            self._json(200, {"ok": True, "steps": len(script["steps"])})
+            self._json(200, {"ok": True, "steps": len(script.get("steps") or []), "scripts": len(script.get("scripts") or [])})
             return
         tools = body.get("tools") or []
         messages = body.get("messages") or []
@@ -78,6 +84,8 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             state["seq"] += 1
             myseq = state["seq"]
+            cur_step = None
+            script_id = None
             if not tools:
                 if "summarize the conversation above" in low or "compact" in low:
                     decision = {"text": "Summary of the task so far."}
@@ -85,9 +93,23 @@ class Handler(BaseHTTPRequestHandler):
                     decision = {"text": "Scripted task"}
                 is_primary = False
             else:
-                steps = script.get("steps") or []
-                idx = state["step"]
-                state["step"] += 1
+                steps = None
+                if isinstance(script.get("scripts"), list):
+                    for sc in script["scripts"]:
+                        marker = sc.get("marker") or ""
+                        if marker and marker in alltext:
+                            steps = sc.get("steps") or []
+                            script_id = marker
+                            break
+                if steps is None:
+                    steps = script.get("steps") or []
+                    script_id = "__default__"
+                indices = state.setdefault("indices", {})
+                idx = indices.get(script_id, state.get("step", 0) if script_id == "__default__" and not script.get("scripts") else 0)
+                indices[script_id] = idx + 1
+                if not script.get("scripts"):
+                    state["step"] = idx + 1
+                cur_step = idx
                 if idx < len(steps):
                     decision = dict(steps[idx])
                 else:
@@ -98,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
             he = decision["http_error"]
             with lock:
                 with open(LOG, "a", encoding="utf-8") as f:
-                    f.write(json.dumps({"ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "http_error": he, "step": state["step"] - 1}) + "\n")
+                    f.write(json.dumps({"ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "http_error": he, "step": cur_step, "script_id": script_id}) + "\n")
             self._json(int(he.get("status", 500)), {"error": {"message": he.get("message", "scripted error"), "type": "scripted_error"}})
             return
         if decision.get("delay"):
@@ -125,13 +147,16 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             with open(LOG, "a", encoding="utf-8") as f:
                 f.write(json.dumps({
-                    "ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "step": state["step"] - 1 if is_primary else None,
+                    "ts": time.time(), "seq": myseq, "id": rid, "primary": is_primary, "step": cur_step if is_primary else None, "script_id": script_id,
                     "kind": kind, "tool": payload[0] if kind == "tool" else None, "args": payload[1] if kind == "tool" else None,
                     "usage": usage, "accepted": True,
                     "model": body.get("model"), "reasoning_effort": body.get("reasoning_effort"),
                     "max_tokens": body.get("max_tokens") or body.get("max_completion_tokens"),
                     "has_test_secret": "ATHELIA_TEST_SECRET" in alltext,
                 }) + "\n")
+        pre_hold = float(decision.get("pre_hold", 0) or 0)
+        if pre_hold > 0:
+            time.sleep(pre_hold)
         if body.get("stream"):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -154,11 +179,16 @@ class Handler(BaseHTTPRequestHandler):
                 out.append(chunk({"tool_calls": [{"index": 0, "id": f"call_{rid}_{myseq}", "type": "function", "function": {"name": tname, "arguments": ""}}]}))
                 out.append(chunk({"tool_calls": [{"index": 0, "function": {"arguments": args}}]}))
                 try:
-                    for line in out:
-                        self.wfile.write(line.encode("utf-8"))
-                        self.wfile.flush()
+                    # Stream the tool name first, optionally hold before the arguments arrive (the
+                    # engine starts executing once arguments are complete), then finish.
+                    self.wfile.write(out[0].encode("utf-8"))
+                    self.wfile.write(out[1].encode("utf-8"))
+                    self.wfile.flush()
                     if hold > 0:
                         time.sleep(hold)
+                    for line in out[2:]:
+                        self.wfile.write(line.encode("utf-8"))
+                        self.wfile.flush()
                     self.wfile.write(chunk({}, finish="tool_calls", usage_obj=usage, include_usage=True).encode("utf-8"))
                     self.wfile.write(b"data: [DONE]\n\n")
                     self.wfile.flush()

@@ -32,15 +32,23 @@ const CHIP: TextStyle = TextStyle::new(10.5, 570.0)
     .tracking(0.02)
     .features("\"tnum\"");
 
+const RUNTIME_PLUGIN: &str =
+    include_str!("../../../../../runtime/athelia/plugin/athelia-runtime.js");
+
 /// Persisted workspace trust list plus a per-window refresh nonce for re-running validation.
 #[derive(Clone, Debug)]
 pub(crate) struct WorkspaceState {
     pub trusted: Vec<String>,
     pub refresh: u64,
+    /// Last failure mirroring trust to the runtime dir (surfaced in the workspace card).
+    pub trust_sync_error: Option<String>,
 }
 
 impl Default for WorkspaceState {
     fn default() -> Self {
+        // Install the bundled runtime plugin into the engine config dir at app startup so the
+        // sidecar engine loads it (health is surfaced later from the runtime state files).
+        let _ = runtime_install();
         let mut trusted = Vec::new();
         if let Some(v) = crate::storage::json(GLOBAL, TRUST_KEY)
             && let Some(items) = v["trusted"].as_array()
@@ -54,6 +62,7 @@ impl Default for WorkspaceState {
         Self {
             trusted,
             refresh: 0,
+            trust_sync_error: None,
         }
     }
 }
@@ -75,26 +84,272 @@ impl WorkspaceState {
     /// Mirror the desktop trust list to the Athelia runtime's trust file so the engine-side
     /// runtime enforces the same trust decision. The runtime directory is `ATHELIA_RUNTIME_DIR`
     /// when set, otherwise `~/.athelia/runtime` (the runtime plugin's default).
-    fn sync_runtime_trust(&self) {
-        let dir = std::env::var_os("ATHELIA_RUNTIME_DIR")
+    fn sync_runtime_trust(&self) -> Result<(), String> {
+        let dir = runtime_dir().ok_or_else(|| "no runtime directory available".to_owned())?;
+        fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let body = json!({ "trusted": self.trusted });
+        let tmp = dir.join(format!("trust.json.{}.tmp", std::process::id()));
+        fs::write(&tmp, body.to_string()).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        let target = dir.join("trust.json");
+        fs::rename(&tmp, &target).map_err(|e| format!("replace {}: {e}", target.display()))?;
+        Ok(())
+    }
+}
+
+/// Shared runtime state directory (`ATHELIA_RUNTIME_DIR` or `~/.athelia/runtime`), matching
+/// the runtime plugin's default so desktop and engine agree on trust, health and recovery files.
+fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("ATHELIA_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .filter(|v| !v.is_empty())
+                .map(|home| PathBuf::from(home).join(".athelia").join("runtime"))
+        })
+}
+
+/// Install the bundled runtime plugin into the engine's config directory once per process.
+/// Returns the installed path or the explicit failure reason (surfaced by the workspace card;
+/// when this fails, runtime controls are unavailable and the card reports "not connected").
+fn runtime_install() -> &'static Result<PathBuf, String> {
+    static INSTALL: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    INSTALL.get_or_init(|| {
+        let cfg = std::env::var_os("OPENCODE_CONFIG_DIR")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| {
                 std::env::var_os("USERPROFILE")
                     .or_else(|| std::env::var_os("HOME"))
                     .filter(|v| !v.is_empty())
-                    .map(|home| PathBuf::from(home).join(".athelia").join("runtime"))
-            });
-        let Some(dir) = dir else { return };
-        if fs::create_dir_all(&dir).is_err() {
-            return;
+                    .map(|home| PathBuf::from(home).join(".config").join("opencode"))
+            })
+            .ok_or_else(|| "no engine config directory available".to_owned())?;
+        let dst = cfg.join("plugin").join("athelia-runtime.js");
+        fs::create_dir_all(dst.parent().unwrap_or(&cfg))
+            .map_err(|e| format!("create {}: {e}", cfg.display()))?;
+        let want = RUNTIME_PLUGIN.as_bytes();
+        if fs::read(&dst).map(|b| b == want).unwrap_or(false) {
+            return Ok(dst);
         }
-        let body = json!({ "trusted": self.trusted });
-        let tmp = dir.join(format!("trust.json.{}.tmp", std::process::id()));
-        if fs::write(&tmp, body.to_string()).is_ok() {
-            let _ = fs::rename(&tmp, dir.join("trust.json"));
+        let tmp = dst.with_extension(format!("js.{}.tmp", std::process::id()));
+        fs::write(&tmp, want).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        fs::rename(&tmp, &dst).map_err(|e| format!("install {}: {e}", dst.display()))?;
+        Ok(dst)
+    })
+}
+
+fn runtime_json(name: &str) -> Option<serde_json::Value> {
+    let dir = runtime_dir()?;
+    let raw = fs::read_to_string(dir.join(name)).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn json_u64(v: &serde_json::Value, key: &str) -> u64 {
+    v.get(key).and_then(|x| x.as_u64()).unwrap_or(0)
+}
+
+/// Compact runtime status rows for the workspace card: installation/health, applicable policy,
+/// last task verification/usage and recovery summary (all read from real runtime state files).
+fn runtime_rows(p: &Pal) -> Vec<El> {
+    let mut out: Vec<El> = Vec::new();
+    let state = runtime_json("state.json");
+    let install_err = runtime_install().as_ref().err().cloned();
+    let (health_label, health_color, health_detail) = if let Some(err) = &install_err {
+        (
+            t!("rune.athelia.workspace_check.runtime_unavailable").to_owned(),
+            p.warning,
+            t!(
+                "rune.athelia.workspace_check.runtime_install_failed",
+                error = err.clone()
+            )
+            .to_owned(),
+        )
+    } else if let Some(st) = &state {
+        let version = st["version"].as_str().unwrap_or("?").to_owned();
+        let jok = st["journal"]["ok"].as_bool().unwrap_or(false);
+        if jok {
+            (
+                t!(
+                    "rune.athelia.workspace_check.runtime_healthy",
+                    version = version
+                )
+                .to_owned(),
+                p.success,
+                String::new(),
+            )
+        } else {
+            let err = st["journal"]["error"]
+                .as_str()
+                .unwrap_or("disk write failed")
+                .to_owned();
+            (
+                t!(
+                    "rune.athelia.workspace_check.runtime_journal_failed",
+                    error = err
+                )
+                .to_owned(),
+                p.danger,
+                String::new(),
+            )
         }
+    } else {
+        (
+            t!("rune.athelia.workspace_check.runtime_unavailable").to_owned(),
+            p.muted,
+            String::new(),
+        )
+    };
+    let pol = state.as_ref().map(|s| &s["policy"]);
+    let trust = pol
+        .map(|v| {
+            let trusted = v["trusted"].as_bool().unwrap_or(false);
+            let src = v["trustSource"].as_str().unwrap_or("");
+            match (trusted, src) {
+                (true, "desktop-trust.json") => "trusted (desktop)",
+                (true, "policy.json") => "trusted (policy)",
+                (true, _) => "trusted",
+                _ => "untrusted",
+            }
+        })
+        .unwrap_or("unknown");
+    let access = pol
+        .map(|v| {
+            if v["readOnly"].as_bool().unwrap_or(false) {
+                "read-only"
+            } else {
+                "read+write"
+            }
+        })
+        .unwrap_or("unknown");
+    let approval = pol
+        .and_then(|v| v["requireApproval"].as_array())
+        .map(|a| {
+            let items: Vec<&str> = a.iter().filter_map(|x| x.as_str()).collect();
+            if items.is_empty() {
+                "none".to_owned()
+            } else {
+                items.join(", ")
+            }
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
+    let verify_configured = pol
+        .and_then(|v| v["verifyConfigured"].as_bool())
+        .unwrap_or(false);
+    let policy_line = format!(
+        "{} · verify: {}",
+        t!(
+            "rune.athelia.workspace_check.runtime_policy",
+            trust = trust.to_owned(),
+            access = access.to_owned(),
+            approval = approval
+        ),
+        if verify_configured {
+            "configured"
+        } else {
+            "off"
+        }
+    );
+    let mut head = row()
+        .key("ws-runtime-head")
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .shrink()
+        .child(
+            text(t!("rune.athelia.workspace_check.runtime_title"))
+                .font(SECTION)
+                .color(p.muted),
+        )
+        .child(tag(p, "ws-runtime-tag", &health_label, health_color))
+        .child(
+            text(policy_line)
+                .font(BODY)
+                .color(p.faint)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        );
+    if !health_detail.is_empty() {
+        out.push(head);
+        out.push(
+            row()
+                .key("ws-runtime-error")
+                .w_full()
+                .shrink()
+                .child(text(health_detail).font(BODY).color(p.warning).truncate()),
+        );
+        return out;
     }
+    out.push(head);
+    // Latest task: state, verification distinction, cost and physical/logical accounting.
+    if let Some(st) = &state
+        && let Some(tasks) = st["tasks"].as_object()
+        && let Some(task) = tasks
+            .values()
+            .max_by_key(|task| json_u64(task, "finishedAt").max(json_u64(task, "startedAt")))
+    {
+        let tstate = task["state"].as_str().unwrap_or("?");
+        let cost = task["usage"]["costUsd"].as_f64().unwrap_or(0.0);
+        let attempts = json_u64(&task["usage"], "physicalAttempts");
+        let steps = json_u64(&task["usage"], "logicalSteps");
+        let verify = &task["verification"];
+        let verify_note = if verify.is_null() {
+            String::new()
+        } else if verify["skipped"].as_bool().unwrap_or(false) {
+            format!(
+                " · checks skipped ({})",
+                verify["skipReason"].as_str().unwrap_or("policy")
+            )
+        } else if verify["passed"].as_bool().unwrap_or(false) {
+            " · checks passed".to_owned()
+        } else {
+            " · acceptance not satisfied".to_owned()
+        };
+        let last_line = format!(
+            "{} · {}",
+            t!(
+                "rune.athelia.workspace_check.runtime_last",
+                state = tstate.to_owned(),
+                cost = format!("{cost:.6}"),
+                attempts = attempts,
+                steps = steps
+            ),
+            verify_note
+        );
+        out.push(
+            row()
+                .key("ws-runtime-last")
+                .w_full()
+                .shrink()
+                .child(text(last_line).font(BODY).color(p.faint).truncate()),
+        );
+    }
+    if let Some(rec) = runtime_json("recovery.json") {
+        let applied = json_u64(&rec, "applied");
+        let unknown = json_u64(&rec, "unknown");
+        let lost = rec["lostPendingApprovals"]
+            .as_array()
+            .map_or(0, |a| a.len());
+        let unresolved = json_u64(&rec, "unresolvedCharges");
+        let recovered = applied + unknown;
+        out.push(
+            row().key("ws-runtime-recovery").w_full().shrink().child(
+                text(t!(
+                    "rune.athelia.workspace_check.runtime_recovery",
+                    recovered = recovered,
+                    lost = lost,
+                    unresolved = unresolved
+                ))
+                .font(BODY)
+                .color(p.faint)
+                .truncate(),
+            ),
+        );
+    }
+    out
 }
 
 fn trust_workspace(s: &mut App, canonical: String, tx: &mut Tx) {
@@ -102,8 +357,9 @@ fn trust_workspace(s: &mut App, canonical: String, tx: &mut Tx) {
     if !state.is_trusted(&canonical) {
         state.trusted.push(canonical);
     }
-    *s.workspace_state = state.clone();
     state.persist(s);
+    state.trust_sync_error = state.sync_runtime_trust().err();
+    *s.workspace_state = state;
     tx.instant();
 }
 
@@ -112,14 +368,18 @@ fn revoke_workspace(s: &mut App, canonical: &str, tx: &mut Tx) {
     state
         .trusted
         .retain(|root| !opencode_kit::path::same(root, canonical));
-    *s.workspace_state = state.clone();
     state.persist(s);
+    state.trust_sync_error = state.sync_runtime_trust().err();
+    *s.workspace_state = state;
     tx.instant();
 }
 
 fn refresh_workspace(s: &mut App, tx: &mut Tx) {
     let mut state = (*s.workspace_state).clone();
     state.refresh = state.refresh.wrapping_add(1);
+    // Re-attempt runtime trust synchronization and plugin installation on refresh.
+    state.trust_sync_error = state.sync_runtime_trust().err();
+    let _ = runtime_install();
     *s.workspace_state = state;
     tx.instant();
 }
@@ -158,6 +418,7 @@ struct WorkspaceReport {
     status: WsStatus,
     error: Option<String>,
     read_only: bool,
+    access_known: bool,
     trusted: bool,
     git: Option<GitInfo>,
     languages: Vec<String>,
@@ -448,6 +709,7 @@ fn build_report(requested: &str, state: &WorkspaceState) -> WorkspaceReport {
         status: WsStatus::Unreadable,
         error: None,
         read_only: false,
+        access_known: false,
         trusted: false,
         git: None,
         languages: Vec::new(),
@@ -492,7 +754,14 @@ fn build_report(requested: &str, state: &WorkspaceState) -> WorkspaceReport {
         return report;
     }
     let trusted = state.is_trusted(&canonical);
-    let read_only = !probe_writable(&canonical);
+    // Never create probe files in an untrusted workspace: write capability is only probed once
+    // the user trusts the workspace. Untrusted workspaces report access as unchecked.
+    let access_known = trusted;
+    let read_only = if trusted {
+        !probe_writable(&canonical)
+    } else {
+        false
+    };
     let (languages, tests) = discover(&canonical);
     let git = detect_git(Path::new(&canonical)).map(|mut info| {
         info.changes = if trusted {
@@ -510,6 +779,7 @@ fn build_report(requested: &str, state: &WorkspaceState) -> WorkspaceReport {
     report.canonical = Some(canonical);
     report.trusted = trusted;
     report.read_only = read_only;
+    report.access_known = access_known;
     report.git = git;
     report.languages = languages;
     report.tests = tests;
@@ -859,18 +1129,29 @@ pub(crate) fn card(s: &App, p: &Pal) -> El {
         .clone()
         .unwrap_or_else(|| report.requested.clone());
     let (git_text, git_color) = git_summary(p, &report);
-    let access = if report.read_only {
-        t!("rune.athelia.workspace_check.read_only").to_owned()
+    let (access, access_color) = if !report.access_known {
+        (
+            t!("rune.athelia.workspace_check.access_unchecked").to_owned(),
+            p.muted,
+        )
+    } else if report.read_only {
+        (
+            t!("rune.athelia.workspace_check.read_only").to_owned(),
+            p.warning,
+        )
     } else {
-        t!("rune.athelia.workspace_check.readwrite").to_owned()
+        (
+            t!("rune.athelia.workspace_check.readwrite").to_owned(),
+            p.muted,
+        )
     };
     let trust_label = if report.trusted {
         t!("rune.athelia.workspace_check.trusted").to_owned()
     } else {
         t!("rune.athelia.workspace_check.untrusted").to_owned()
     };
-    let access_color = if report.read_only { p.warning } else { p.muted };
     let trust_color = if report.trusted { p.accent } else { p.warning };
+    let sync_error = (*s.workspace_state).trust_sync_error.clone();
     card = card
         .child(
             row()
@@ -955,5 +1236,19 @@ pub(crate) fn card(s: &App, p: &Pal) -> El {
                         .min_w(0.0),
                 )
         });
+    if let Some(err) = sync_error {
+        card = card.child(
+            row().key("ws-trust-sync-error").w_full().shrink().child(
+                text(t!(
+                    "rune.athelia.workspace_check.trust_sync_failed",
+                    error = err
+                ))
+                .font(BODY)
+                .color(p.warning)
+                .truncate(),
+            ),
+        );
+    }
+    card = card.children(runtime_rows(p));
     card
 }

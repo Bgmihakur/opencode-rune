@@ -229,9 +229,11 @@ class Run:
         p.write_text(text, encoding="utf-8")
 
     def reset_script(self, steps):
-        self.script = {"steps": steps}
+        # Accepts either a list of steps or a full script document {"steps": [...]} / {"scripts": [...]}.
+        doc = dict(steps) if isinstance(steps, dict) else {"steps": steps}
+        self.script = doc
         self.script_file.write_text(json.dumps(self.script, indent=2), encoding="utf-8")
-        req = urllib.request.Request(f"http://127.0.0.1:{self.mock_port}/__reset", data=json.dumps({"steps": steps}).encode(), method="POST", headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(f"http://127.0.0.1:{self.mock_port}/__reset", data=json.dumps(doc).encode(), method="POST", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=5) as r:
             return json.loads(r.read().decode())
 
