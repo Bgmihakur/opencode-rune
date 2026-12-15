@@ -126,7 +126,8 @@ pub(in crate::shell::view) fn location(s: &App, p: &Pal, show_status: bool) -> E
             t!("rune.athelia.workspace.connecting").to_owned(),
         )
     } else {
-        super::workspace_validation::location_summary(s, dir, p)
+        let (label, color) = super::workspace_validation::location_summary(s, dir, p);
+        (color, label)
     };
     row()
         .key("location")
