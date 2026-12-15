@@ -332,12 +332,9 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
             end,
         });
     }
-    let latest_running = ops.iter().rev().find(|o| o.status == ToolStatus::Running);
     let title = match state {
         ExecState::Waiting => t!("rune.athelia.execution.waiting").to_owned(),
-        ExecState::Executing => latest_running
-            .map(|o| o.label.clone())
-            .unwrap_or_else(|| t!("rune.athelia.execution.executing").to_owned()),
+        ExecState::Executing => t!("rune.athelia.execution.executing").to_owned(),
         ExecState::Processing => t!("rune.athelia.execution.processing").to_owned(),
         ExecState::Failed => t!("rune.athelia.execution.failed").to_owned(),
         ExecState::Completed => {
