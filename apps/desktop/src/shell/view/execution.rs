@@ -496,7 +496,7 @@ fn build_turn(s: &App, session: &str) -> Option<TurnView> {
                 start: op_start,
                 step_completed: completed,
                 follow: follow_target(tool, &directory),
-                tool: tool.as_ref().clone(),
+                tool: (**tool).clone(),
             });
         }
     }
@@ -1512,12 +1512,15 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
         )
         .paint_order(2)
         .w_full()
-        .min_h(inset)
-        .fill(p.bg_base)
-        .items_center()
-        .pt(8.0);
+        .items_center();
     let Some(view) = build_turn(s, session) else {
-        return root;
+        return root.child(
+            col()
+                .key("execution-strip-mask")
+                .w_full()
+                .h(inset)
+                .fill(p.bg_base),
+        );
     };
     let reduced = session_view::TimelineHost::reduced_motion(s);
     let elapsed = view.elapsed_ms.map(format_duration);
@@ -1654,15 +1657,31 @@ pub(super) fn overlay(s: &App, p: &Pal, session: &str) -> El {
                 .on_press(|s: &mut App, tx: &mut Tx| toggle_live(s, tx)),
             )
     };
-    root = root.child(strip);
+    // Only the strip area paints the opaque timeline mask. The live stage below it floats over
+    // the transcript as a translucent card, and the history card is its own card below that.
     let staged = live.then(|| stage_op(&view)).flatten();
+    let strip_h = if live { CARD_H } else { COMPACT_CARD_H };
+    let strip_pb = if staged.is_some() {
+        6.0
+    } else {
+        (inset - 8.0 - strip_h).max(6.0)
+    };
+    let strip_wrap = col()
+        .key("execution-strip-wrap")
+        .w_full()
+        .items_center()
+        .fill(p.bg_base)
+        .pt(8.0)
+        .pb(strip_pb)
+        .child(strip);
+    root = root.child(strip_wrap);
     if let Some((_, op, kind)) = staged {
         let stage = match kind {
             StageKind::Shell => Some(shell_stage(p, op)),
             StageKind::Read | StageKind::Edit => file_stage(s, p, session, op, kind),
         };
         if let Some(stage) = stage {
-            root = root.child(stage.mt(6.0));
+            root = root.child(stage);
         }
     }
     if live && s.execution_visibility.history {
