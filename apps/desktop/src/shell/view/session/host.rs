@@ -559,25 +559,7 @@ impl session_view::TimelineHost for App {
         state::turn_tail_extra_version(self, session)
     }
     fn live_stage(&self, p: &palette::Pal, session: &str) -> Option<rune::El> {
-        crate::view::execution::turn_thread(self, p, session, true)
-    }
-    fn work_thread(
-        &self,
-        p: &palette::Pal,
-        session: &str,
-        reply: Option<usize>,
-        anchor: usize,
-    ) -> Option<rune::El> {
-        let t = self.transcripts.get(session)?;
-        let last_user = t
-            .messages
-            .iter()
-            .rposition(|m| matches!(m, opencode_kit::model::Message::User { .. }))?;
-        let idx = reply.unwrap_or(anchor);
-        if idx < last_user {
-            return None;
-        }
-        crate::view::execution::turn_thread(self, p, session, false)
+        crate::view::execution::inline_stage(self, p, session)
     }
     fn message_footer(&self, p: &palette::Pal, info: &session_view::timeline::MessageFooterInfo<'_>) -> Vec<rune::El> {
         plugin_host::message_footer_slots(self, p, info)
