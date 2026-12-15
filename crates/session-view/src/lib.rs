@@ -609,6 +609,17 @@ pub trait TimelineHost: Sized + 'static {
     fn live_stage(&self, _p: &palette::Pal, _session: &str) -> Option<El> {
         None
     }
+    /// Expandable work-thread card shown inside the latest settled turn (same real operations
+    /// as [`Self::live_stage`], collapsed/expanded by the reader after the turn finishes).
+    fn work_thread(
+        &self,
+        _p: &palette::Pal,
+        _session: &str,
+        _reply: Option<usize>,
+        _anchor: usize,
+    ) -> Option<El> {
+        None
+    }
     /// Extra elements rendered beneath an assistant turn's footer (`session.message.footer`).
     fn message_footer(&self, _p: &palette::Pal, _info: &timeline::MessageFooterInfo<'_>) -> Vec<El> {
         Vec::new()

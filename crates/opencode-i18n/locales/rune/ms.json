@@ -432,5 +432,10 @@
   "rune.athelia.execution.stage.no_output": "No output yet",
   "rune.athelia.execution.stage.truncated": "Output truncated",
   "rune.athelia.execution.stage.working_file": "Working file",
-  "rune.athelia.execution.stage.command": "Command output"
+  "rune.athelia.execution.stage.command": "Command output",
+  "rune.athelia.thread.title": "Work thread",
+  "rune.athelia.thread.reading": "Reading",
+  "rune.athelia.thread.no_preview": "No preview available for this operation.",
+  "rune.athelia.thread.running": "Running",
+  "rune.athelia.thread.completed": "Completed"
 }
