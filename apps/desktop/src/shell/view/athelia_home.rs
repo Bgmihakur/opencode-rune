@@ -329,12 +329,16 @@ fn action_row(
     p: &Pal,
     width: f32,
     items: &[(&'static str, String, String, &'static Icon, &'static str)],
+    index: usize,
 ) -> El {
     let gap = 8.0;
     let card_w = ((width - gap * (items.len().saturating_sub(1) as f32))
         / items.len().max(1) as f32)
         .max(120.0);
-    let mut line = row().key("athelia-actions-row").w_full().gap(gap);
+    let mut line = row()
+        .key(format!("athelia-actions-row-{index}"))
+        .w_full()
+        .gap(gap);
     for (key, title, description, glyph, prompt) in items {
         line = line.child(action_card(
             p,
@@ -388,8 +392,8 @@ pub(super) fn actions(p: &Pal, width: f32) -> El {
         .w_full()
         .max_w(CONTENT_W)
         .gap(8.0);
-    for chunk in items.chunks(cols) {
-        grid = grid.child(action_row(p, width.min(CONTENT_W), chunk));
+    for (index, chunk) in items.chunks(cols).enumerate() {
+        grid = grid.child(action_row(p, width.min(CONTENT_W), chunk, index));
     }
     grid
 }
