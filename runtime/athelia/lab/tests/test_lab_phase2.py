@@ -730,12 +730,7 @@ class VelonaProxyTests(unittest.TestCase):
 
 def live_qualification_report() -> dict:
     checks = {k: True for k in phase2.QUALIFICATION_REQUIRED_CHECKS}
-    checks.update({
-        "Q6_wallet_reconciliation": True,
-        "Q3_tool_arguments_valid_and_match_expected": True,
-        "Q4_tool_result_value_reflected": True,
-        "Q2_ttft_measured": True,
-    })
+    checks["Q6_wallet_reconciliation"] = True
     return {
         "schema_version": phase2.QUAL_SCHEMA,
         "qualification_finalized": True,
@@ -763,8 +758,8 @@ class ArmGateAndSequenceTests(unittest.TestCase):
                 "loopback": {**live_qualification_report(), "data_classification": "offline_loopback_validation_of_live_path", "live_provider_contacted": False},
                 "not_finalized": {**live_qualification_report(), "qualification_finalized": False},
                 "not_passed": {**live_qualification_report(), "qualification_passed": False},
-                "weak_q3_args": {**live_qualification_report(), "checks": {**live_qualification_report()["checks"], "Q3_tool_arguments_valid_and_match_expected": False}},
-                "weak_q4_result": {**live_qualification_report(), "checks": {**live_qualification_report()["checks"], "Q4_tool_result_value_reflected": False}},
+                "weak_q3_args": {**live_qualification_report(), "checks": {**live_qualification_report()["checks"], "Q3_tool_arguments_exact_match_single_call": False}},
+                "weak_q4_result": {**live_qualification_report(), "checks": {**live_qualification_report()["checks"], "Q4_tool_result_ack_exact_structured": False}},
                 "q6_missing": {**live_qualification_report(), "checks": {"Q6_wallet_reconciliation": False}, "wallet_reconciliation": {"status": "unavailable_no_wallet_statement", "reconciled": None}},
                 "wallet_mismatch": {**live_qualification_report(), "wallet_reconciliation": {"status": "mismatch", "reconciled": False}},
                 "wrong_model": {**live_qualification_report(), "model_identity_expected": "other/model"},
@@ -861,14 +856,26 @@ class QualificationOfflineTests(unittest.TestCase):
     def test_q3_tool_argument_and_q4_tool_result_validation_helpers(self):
         good = [{"id": "call_1", "type": "function", "function": {"name": "record_qualification_probe", "arguments": json.dumps({"value": "athelia-phase2"})}}]
         info = phase2._tool_call_checks(good)
+        self.assertEqual(info["tool_call_count"], 1)
+        self.assertTrue(info["tool_call_exactly_one"])
         self.assertTrue(info["tool_call_present"])
         self.assertTrue(info["tool_call_structured"])
         self.assertTrue(info["tool_arguments_valid"])
         self.assertTrue(info["tool_arguments_match_expected"])
+        # Duplicate identical valid calls must be rejected (Q3 requires exactly one call).
+        dup = phase2._tool_call_checks([good[0], {**good[0], "id": "call_2"}])
+        self.assertEqual(dup["tool_call_count"], 2)
+        self.assertFalse(dup["tool_call_exactly_one"])
+        self.assertFalse(dup["tool_call_structured"])
+        self.assertFalse(dup["tool_arguments_match_expected"])
         wrong = [{"id": "call_1", "type": "function", "function": {"name": "record_qualification_probe", "arguments": json.dumps({"value": "wrong-value"})}}]
         wi = phase2._tool_call_checks(wrong)
         self.assertTrue(wi["tool_arguments_valid"])
         self.assertFalse(wi["tool_arguments_match_expected"])
+        extra = [{"id": "call_1", "type": "function", "function": {"name": "record_qualification_probe", "arguments": json.dumps({"value": "athelia-phase2", "extra": True})}}]
+        ei = phase2._tool_call_checks(extra)
+        self.assertTrue(ei["tool_arguments_valid"])
+        self.assertFalse(ei["tool_arguments_match_expected"], "exact expected arguments only; extra keys rejected")
         malformed = [{"id": "call_1", "type": "function", "function": {"name": "record_qualification_probe", "arguments": "{not-json"}}]
         mi = phase2._tool_call_checks(malformed)
         self.assertFalse(mi["tool_arguments_valid"])
@@ -876,17 +883,37 @@ class QualificationOfflineTests(unittest.TestCase):
         self.assertFalse(mi["tool_arguments_match_expected"])
         untyped = [{"id": "call_1", "function": {"name": "record_qualification_probe", "arguments": {"value": "athelia-phase2"}}}]
         self.assertFalse(phase2._tool_call_checks(untyped)["tool_call_structured"])
-        self.assertTrue(phase2._text_reflects_tool_result("Recorded value athelia-phase2."))
-        self.assertTrue(phase2._text_reflects_tool_result("Confirmed: ATHELIA-PHASE2"))
-        self.assertFalse(phase2._text_reflects_tool_result("The tool was used successfully."))
-        self.assertFalse(phase2._text_reflects_tool_result(""))
+        ack = json.dumps({"status": "ok", "confirmation_value": phase2.QUALIFICATION_TOOL_CONFIRMATION_VALUE})
+        ai = phase2._tool_result_ack_check(ack)
+        self.assertTrue(ai["tool_result_ack_exact_structured"])
+        self.assertTrue(ai["tool_result_confirmation_value_matches"])
+        for bad in (
+            "I could not record athelia-phase2.",
+            "I could not record " + phase2.QUALIFICATION_TOOL_CONFIRMATION_VALUE + ".",
+            json.dumps({"status": "error", "confirmation_value": phase2.QUALIFICATION_TOOL_CONFIRMATION_VALUE}),
+            json.dumps({"status": "ok", "confirmation_value": "wrong"}),
+            json.dumps({"status": "ok", "confirmation_value": phase2.QUALIFICATION_TOOL_CONFIRMATION_VALUE, "extra": 1}),
+            "```json\n" + ack + "\n```",
+            "",
+        ):
+            with self.subTest(bad=bad):
+                bi = phase2._tool_result_ack_check(bad)
+                self.assertFalse(bi["tool_result_ack_exact_structured"])
+                self.assertFalse(bi["tool_result_confirmation_value_matches"])
+
+    def test_qualification_duplicate_tool_calls_fail_q3(self):
+        good = [{"id": "call_1", "type": "function", "function": {"name": "record_qualification_probe", "arguments": json.dumps({"value": "athelia-phase2"})}}]
+        info = phase2._tool_call_checks([good[0], {**good[0], "id": "call_2"}])
+        self.assertFalse(info["tool_call_exactly_one"])
+        self.assertFalse(info["tool_call_structured"])
+        self.assertFalse(info["tool_arguments_match_expected"])
 
     def test_qualification_two_stage_probes_and_deferred_wallet_finalization(self):
         root = Path(tempfile.mkdtemp(prefix="velona-qual-test-"))
         try:
             steps = [
                 {"tool": "record_qualification_probe", "args": {"value": "athelia-phase2"}},
-                {"text": "Recorded value athelia-phase2."},
+                {"text": json.dumps({"status": "ok", "confirmation_value": phase2.QUALIFICATION_TOOL_CONFIRMATION_VALUE})},
             ]
             with scripted_mock(steps) as (up_port, up_root, up_log):
                 with env_guard({"ATHELIA_LAB_ALLOW_LIVE": "1", VELONA_LIVE_AUTHORIZATION_ENV: "1", "VELONA_API_KEY": DUMMY_KEY}):
@@ -929,15 +956,18 @@ class QualificationOfflineTests(unittest.TestCase):
             self.assertTrue(fin["checks"]["Q2_ttft_measured"])
             self.assertTrue(fin["checks"]["Q2_generation_throughput_measured"])
             self.assertTrue(fin["checks"]["Q3_structured_tool_calling"])
-            self.assertTrue(fin["checks"]["Q3_tool_arguments_valid_and_match_expected"])
+            self.assertTrue(fin["checks"]["Q3_tool_arguments_exact_match_single_call"])
             self.assertTrue(fin["checks"]["Q4_multi_turn_tool_result"])
-            self.assertTrue(fin["checks"]["Q4_tool_result_value_reflected"])
+            self.assertTrue(fin["checks"]["Q4_tool_result_ack_exact_structured"])
             q3 = next(p for p in fin["probes"] if p["id"] == "Q3_tool_calling")
+            self.assertTrue(q3["checks"]["tool_call_exactly_one"])
+            self.assertEqual(q3["checks"]["tool_call_count"], 1)
             self.assertTrue(q3["checks"]["tool_call_structured"])
             self.assertTrue(q3["checks"]["tool_arguments_valid"])
             self.assertTrue(q3["checks"]["tool_arguments_match_expected"])
             q4 = next(p for p in fin["probes"] if p["id"] == "Q4_multi_turn_tool_result")
-            self.assertTrue(q4["checks"]["tool_result_value_reflected"])
+            self.assertTrue(q4["checks"]["tool_result_ack_exact_structured"])
+            self.assertTrue(q4["checks"]["tool_result_confirmation_value_matches"])
             q2 = next(p for p in fin["probes"] if p["id"] == "Q2_streaming")
             self.assertIsNotNone(q2.get("time_to_first_token_ms"))
             self.assertIsNotNone(q2.get("generation_throughput_tokens_per_s"))
@@ -948,8 +978,10 @@ class QualificationOfflineTests(unittest.TestCase):
             self.assertEqual(req_ev["actual_model_identities_returned"], [phase2.VELONA_DEFAULT_MODEL_ID])
             self.assertEqual(req_ev["observed_wallet_deduction_inr"], 0.0)
             self.assertEqual(req_ev["remaining_balance_inr"], 36.0)
+            self.assertTrue(req_ev["tool_call_correctness"]["Q3_tool_call_exactly_one"])
             self.assertTrue(req_ev["tool_call_correctness"]["Q3_tool_arguments_match_expected"])
-            self.assertTrue(req_ev["tool_call_correctness"]["Q4_tool_result_value_reflected"])
+            self.assertTrue(req_ev["tool_call_correctness"]["Q4_tool_result_ack_exact_structured"])
+            self.assertTrue(req_ev["tool_call_correctness"]["Q4_tool_result_confirmation_value_matches"])
             rec = fin["first_paired_experiment_recommendation"]
             self.assertEqual(rec["suggested_pilot_ceiling_inr"], 0.5)
             self.assertIn("not_authorized", rec["status"])
@@ -976,7 +1008,7 @@ class QualificationOfflineTests(unittest.TestCase):
         try:
             steps = [
                 {"tool": "record_qualification_probe", "args": {"value": "athelia-phase2"}},
-                {"text": "Recorded value athelia-phase2."},
+                {"text": json.dumps({"status": "ok", "confirmation_value": phase2.QUALIFICATION_TOOL_CONFIRMATION_VALUE})},
             ]
             with scripted_mock(steps) as (up_port, up_root, up_log):
                 with env_guard({"ATHELIA_LAB_ALLOW_LIVE": "1", VELONA_LIVE_AUTHORIZATION_ENV: "1", "VELONA_API_KEY": DUMMY_KEY}):
@@ -1021,10 +1053,40 @@ class QualificationOfflineTests(unittest.TestCase):
             self.assertFalse(rep["probes_passed"])
             self.assertEqual([p["id"] for p in rep["probes"]], ["Q1_text_generation", "Q2_streaming", "Q3_tool_calling"])
             q3 = rep["probes"][-1]
+            self.assertTrue(q3["checks"]["tool_call_exactly_one"])
             self.assertTrue(q3["checks"]["tool_call_structured"])
             self.assertTrue(q3["checks"]["tool_arguments_valid"])
             self.assertFalse(q3["checks"]["tool_arguments_match_expected"])
-            self.assertFalse(rep["checks"]["Q3_tool_arguments_valid_and_match_expected"])
+            self.assertFalse(rep["checks"]["Q3_tool_arguments_exact_match_single_call"])
+            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            self.assertFalse(fin["qualification_passed"])
+            with self.assertRaises(ConfigError):
+                phase2.validate_qualification_report(root / "out" / "qualification-report.json")
+        finally:
+            remove_tree(root)
+
+    def test_qualification_negative_q4_statement_fails(self):
+        root = Path(tempfile.mkdtemp(prefix="velona-qual-badq4-"))
+        try:
+            steps = [
+                {"tool": "record_qualification_probe", "args": {"value": "athelia-phase2"}},
+                {"text": "I could not record athelia-phase2."},
+            ]
+            with scripted_mock(steps) as (up_port, up_root, up_log):
+                with env_guard({"ATHELIA_LAB_ALLOW_LIVE": "1", VELONA_LIVE_AUTHORIZATION_ENV: "1", "VELONA_API_KEY": DUMMY_KEY}):
+                    rep = phase2.run_qualification(out_dir=root / "out", upstream_base_url=f"http://127.0.0.1:{up_port}/v1",
+                                                   wallet_before_inr=36.0, timeout=20)
+            self.assertFalse(rep["probes_passed"])
+            self.assertEqual([p["id"] for p in rep["probes"]], [
+                "Q1_text_generation", "Q2_streaming", "Q3_tool_calling", "Q4_multi_turn_tool_result",
+            ])
+            q3 = next(p for p in rep["probes"] if p["id"] == "Q3_tool_calling")
+            self.assertTrue(q3["checks"]["tool_call_exactly_one"])
+            self.assertTrue(q3["checks"]["tool_arguments_match_expected"])
+            q4 = rep["probes"][-1]
+            self.assertFalse(q4["checks"]["tool_result_ack_exact_structured"])
+            self.assertFalse(q4["checks"]["tool_result_confirmation_value_matches"])
+            self.assertFalse(rep["checks"]["Q4_tool_result_ack_exact_structured"])
             fin = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
             self.assertFalse(fin["qualification_passed"])
             with self.assertRaises(ConfigError):

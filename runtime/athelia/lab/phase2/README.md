@@ -107,8 +107,8 @@ genuine live measurement.
 |---|---|---|
 | Q1 | text generation | minimal text + model identity |
 | Q2 | streaming | streaming + terminal finish/usage reporting |
-| Q3 | structured tool calling | structured tool call shape/name + JSON argument validity + expected `value=athelia-phase2` match |
-| Q4 | multi-turn tool result continuation | tool-result conversation handling + response reflects returned `athelia-phase2` value |
+| Q3 | structured tool calling | **exactly one** structured tool call (valid ID, `type=function`, expected name) with exact expected arguments `{"value":"athelia-phase2"}`; duplicates/extra args rejected |
+| Q4 | multi-turn tool result continuation | tool result carries distinct synthetic `confirmation_value=athelia-confirm-7f3c9d2e` available **only** in the tool result; response must be exact structured JSON `{"status":"ok","confirmation_value":"..."}` (negative statements/extra keys/prose rejected) |
 | Q5 | repeated-prefix cache reporting | records cache reporting if supported (optional capability) |
 | Q6 | wallet reconciliation | two-stage explicit observed before/after INR balance evidence (no predicted after-balance) |
 
@@ -120,8 +120,9 @@ accept an after-wallet balance. After observing the actual updated wallet balanc
 --wallet-after-inr <after>` to perform Q6 against the original ledger and produce the final
 report **without repeating paid requests**. Evidence hashes are verified; finalized reports are
 immutable. Missing wallet evidence remains unverified; Q6 is required for full qualification pass
-before arms. Q3/Q4 also require TTFT/throughput evidence in the report (TTFT measured for streaming
-Q2; output throughput computed from usage/latency where measurable).
+before arms. Reports also require TTFT/throughput evidence (TTFT measured for streaming Q2; output
+throughput computed from usage/latency where measurable). Q3 duplicate/extra call regression and
+Q4 negative-statement regression are covered in `tests/test_lab_phase2.py`.
 
 ## Commands
 

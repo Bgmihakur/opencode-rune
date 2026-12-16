@@ -47,10 +47,13 @@ QUAL_SCHEMA = "athelia.velona.qualification.v1"
 QUAL_EVIDENCE_SCHEMA = "athelia.velona.qualification_evidence.v1"
 QUALIFICATION_TOOL_NAME = "record_qualification_probe"
 QUALIFICATION_TOOL_VALUE = "athelia-phase2"
+# Distinct synthetic confirmation value that appears ONLY in the Q4 tool-result message,
+# never in user prompts or tool arguments, so the model must process the returned result.
+QUALIFICATION_TOOL_CONFIRMATION_VALUE = "athelia-confirm-7f3c9d2e"
 QUALIFICATION_REQUIRED_CHECKS = [
     "Q1_text_generation_model_identity", "Q2_streaming_terminal_usage",
-    "Q2_ttft_measured", "Q3_structured_tool_calling", "Q3_tool_arguments_valid_and_match_expected",
-    "Q4_multi_turn_tool_result", "Q4_tool_result_value_reflected",
+    "Q2_ttft_measured", "Q3_structured_tool_calling", "Q3_tool_arguments_exact_match_single_call",
+    "Q4_multi_turn_tool_result", "Q4_tool_result_ack_exact_structured",
     "Q5_repeated_prefix_usage_ok", "all_sequence_probes_http_200",
     "usage_reporting_all_probes_complete_consistent", "model_identity_all_probes",
     "streaming_ambiguous_check", "within_ceiling",
@@ -122,13 +125,13 @@ QUALIFICATION_PROBES: list[dict[str, Any]] = [
     {
         "id": "Q4_multi_turn_tool_result", "kind": "multi_turn_tool_result", "stream": False, "max_tokens": 64,
         "messages": [
-            {"role": "user", "content": "Use record_qualification_probe with value 'athelia-phase2', then confirm."},
+            {"role": "user", "content": "Use record_qualification_probe with value 'athelia-phase2'. After the tool result, reply with ONLY a JSON object exactly of the form {\"status\":\"ok\",\"confirmation_value\":\"<value from the tool result>\"} using the confirmation_value returned by the tool."},
             {"role": "assistant", "content": "", "tool_calls": [{
                 "id": "call_probe_1", "type": "function",
                 "function": {"name": "record_qualification_probe", "arguments": "{\"value\":\"athelia-phase2\"}"},
             }]},
-            {"role": "tool", "tool_call_id": "call_probe_1", "content": "{\"recorded\":true,\"value\":\"athelia-phase2\"}"},
-            {"role": "user", "content": "Confirm the tool result in one short sentence and include the recorded value."},
+            {"role": "tool", "tool_call_id": "call_probe_1", "content": "{\"recorded\":true,\"status\":\"ok\",\"confirmation_value\":\"athelia-confirm-7f3c9d2e\",\"value\":\"athelia-phase2\"}"},
+            {"role": "user", "content": "Reply with ONLY the exact JSON object {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"}."},
         ],
         "tools": [_TOOL_DEF],
     },
@@ -345,8 +348,8 @@ def qualification_plan() -> dict[str, Any]:
         "sequence": [
             {"order": "Q1", "probe_id": "Q1_text_generation", "purpose": "minimal text generation and model identity"},
             {"order": "Q2", "probe_id": "Q2_streaming", "purpose": "streaming and terminal usage reporting"},
-            {"order": "Q3", "probe_id": "Q3_tool_calling", "purpose": "structured tool call shape + JSON argument validity + expected value match"},
-            {"order": "Q4", "probe_id": "Q4_multi_turn_tool_result", "purpose": "multi-turn tool-result continuation + response reflects returned tool value"},
+            {"order": "Q3", "probe_id": "Q3_tool_calling", "purpose": "exactly one structured tool call (valid ID/type/name) with exact expected arguments {\"value\":\"athelia-phase2\"}; duplicates rejected"},
+            {"order": "Q4", "probe_id": "Q4_multi_turn_tool_result", "purpose": "multi-turn tool-result continuation; distinct confirmation value appears only in tool result and response must be exact structured JSON acknowledgment {\"status\":\"ok\",\"confirmation_value\":\"...\"}"},
             {"order": "Q5", "probe_id": "Q5_repeated_prefix_cache_reporting", "purpose": "repeated-prefix cache reporting if supported"},
             {"order": "Q6", "probe_id": "wallet_reconciliation", "purpose": "two-stage explicit observed before/after wallet balance reconciliation (finalized after Q1-Q5; never predict after-balance)"},
         ],
@@ -590,8 +593,8 @@ def preflight_report() -> dict[str, Any]:
                 "offline_evidence": "tests/test_lab_phase2.py: VelonaProxyTests.test_proxy_concurrent_paid_request_limit_one; test_proxy_no_redirect_follow_and_error_payload_credential_sanitization",
             },
             "actual_usage_reconciliation_and_billing_uncertainty_handling": {
-                "confirmed": True, "mechanism": "two-stage qualification: Q1-Q5 stage persists immutable evidence+hashes; Q6 finalization accepts only actual observed wallet before/after balances, reconciles against original ledger without repeating paid requests, and missing wallet evidence remains unverified; Q3 validates structured tool-call JSON arguments/value and Q4 verifies returned tool-result value reflected; provider usage independently costed in INR; unknown cached-input rate charged at full input rate; missing/inconsistent usage/model identity/streaming ambiguity settle full reservation and stop; over-reservation stops; residual uncertainty disclosed",
-                "offline_evidence": "tests/test_lab_phase2.py: InrAccountingTests.test_usage_cost_unknown_cached_rate_and_reasoning_no_double_count; QualificationOfflineTests.test_qualification_two_stage_probes_and_deferred_wallet_finalization; test_qualification_without_wallet_statement_requires_q6_before_pass; test_q3_tool_argument_and_q4_tool_result_validation_helpers; test_qualification_wrong_tool_arguments_fails_q3",
+                "confirmed": True, "mechanism": "two-stage qualification: Q1-Q5 stage persists immutable evidence+hashes; Q6 finalization accepts only actual observed wallet before/after balances, reconciles against original ledger without repeating paid requests, and missing wallet evidence remains unverified; Q3 requires exactly one structured tool call with valid ID/type/name and exact expected arguments; Q4 uses a distinct synthetic confirmation value appearing only in the tool result and requires an exact structured JSON acknowledgment containing successful status and correct value; provider usage independently costed in INR; unknown cached-input rate charged at full input rate; missing/inconsistent usage/model identity/streaming ambiguity settle full reservation and stop; over-reservation stops; residual uncertainty disclosed",
+                "offline_evidence": "tests/test_lab_phase2.py: InrAccountingTests.test_usage_cost_unknown_cached_rate_and_reasoning_no_double_count; QualificationOfflineTests.test_qualification_two_stage_probes_and_deferred_wallet_finalization; test_qualification_without_wallet_statement_requires_q6_before_pass; test_q3_tool_argument_and_q4_tool_result_validation_helpers; test_qualification_wrong_tool_arguments_fails_q3; test_qualification_duplicate_tool_calls_fail_q3; test_qualification_negative_q4_statement_fails",
             },
             "fresh_credential_isolation": {
                 "confirmed": True, "mechanism": "env-only VELONA_API_KEY; loopback proxy holds credential in subprocess env; engine gets temporary per-trial local token; artifact/log scans verify dummy credential never persisted; previously shared credential treated as compromised and must be revoked/replaced",
@@ -641,7 +644,7 @@ def preflight_report() -> dict[str, Any]:
             "No live Velona request, account action, network call to Velona, or spend occurred while producing this report.",
             "Model capabilities beyond supplied model card (text/streaming/tool/usage) are treated as unverified until the qualification probes pass.",
             "Provider pricing is from founder-provided screenshot and marked price_verified=false; unknown cached-input price is charged conservatively at input rate.",
-            "Reviewer conditional-approval corrections (2026-12-16) are implemented: two-stage Q6 wallet finalization without repeated paid requests; Q3 validates structured tool arguments (JSON validity + expected value), Q4 verifies returned tool-result value reflection, streaming Q2 records TTFT/throughput; prefix preservation is a first-class IEF requirement.",
+            "Reviewer conditional-approval corrections (2026-12-16) are implemented: two-stage Q6 wallet finalization without repeated paid requests; Q3 requires exactly one correctly structured tool call with exact expected arguments (duplicates rejected); Q4 uses a distinct synthetic confirmation value present only in the tool result and requires an exact structured JSON acknowledgment with successful status and correct value (negative statements rejected); streaming Q2 records TTFT/throughput; prefix preservation is a first-class IEF requirement.",
         ],
     }
     return report
@@ -797,13 +800,17 @@ def _has_cached_tokens_field(usage: Any) -> tuple[bool, int | None]:
 
 
 def _tool_call_checks(tcs: Any) -> dict[str, Any]:
-    """Validate structured tool-call shape and expected arguments for Q3."""
+    """Validate Q3: exactly one correctly structured tool call with exact expected arguments."""
     out: dict[str, Any] = {
-        "tool_call_names": [], "tool_call_present": False, "tool_call_structured": False,
+        "tool_call_names": [], "tool_call_count": 0, "tool_call_present": False,
+        "tool_call_exactly_one": False, "tool_call_structured": False,
         "tool_arguments_valid": False, "tool_arguments_match_expected": False,
     }
     if not isinstance(tcs, list):
         return out
+    out["tool_call_count"] = len(tcs)
+    out["tool_call_exactly_one"] = len(tcs) == 1
+    expected_arguments = {"value": QUALIFICATION_TOOL_VALUE}
     for tc in tcs:
         if not isinstance(tc, dict):
             continue
@@ -831,15 +838,34 @@ def _tool_call_checks(tcs: Any) -> dict[str, Any]:
             out["tool_arguments_valid"] = True
             if structured:
                 out["tool_call_structured"] = True
-            if isinstance(parsed, dict) and parsed.get("value") == QUALIFICATION_TOOL_VALUE:
+            if isinstance(parsed, dict) and parsed == expected_arguments:
                 out["tool_arguments_match_expected"] = True
     out["tool_call_present"] = bool(out["tool_call_names"])
+    if not out["tool_call_exactly_one"]:
+        # Duplicate/extra tool calls must never satisfy Q3 even if one call is valid.
+        out["tool_call_structured"] = False
+        out["tool_arguments_match_expected"] = False
     return out
 
 
-def _text_reflects_tool_result(content: str) -> bool:
-    """Q4 check: the model's continuation reflects the value returned by the tool."""
-    return isinstance(content, str) and QUALIFICATION_TOOL_VALUE.lower() in content.lower()
+def _tool_result_ack_check(content: Any) -> dict[str, Any]:
+    """Q4 check: exact structured JSON acknowledgment of the confirmation value available ONLY in the tool result."""
+    out = {"tool_result_ack_exact_structured": False, "tool_result_confirmation_value_matches": False}
+    if not isinstance(content, str):
+        return out
+    text = content.strip()
+    try:
+        obj = json.loads(text)
+    except Exception:
+        return out
+    if not isinstance(obj, dict):
+        return out
+    if set(obj.keys()) != {"status", "confirmation_value"}:
+        return out
+    if obj.get("status") == "ok" and obj.get("confirmation_value") == QUALIFICATION_TOOL_CONFIRMATION_VALUE:
+        out["tool_result_ack_exact_structured"] = True
+        out["tool_result_confirmation_value_matches"] = True
+    return out
 
 
 def _single_nonstream_probe(base_url: str, body: dict[str, Any], *, local_token: str, timeout: float) -> dict[str, Any]:
@@ -861,6 +887,7 @@ def _single_nonstream_probe(base_url: str, body: dict[str, Any], *, local_token:
         content = content if isinstance(content, str) else ""
         tcs = msg.get("tool_calls") if isinstance(msg, dict) and isinstance(msg.get("tool_calls"), list) else []
         tc_info = _tool_call_checks(tcs)
+        ack_info = _tool_result_ack_check(content)
         usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else None
         cached_present, cached_val = _has_cached_tokens_field(usage)
         completion_tokens = usage.get("completion_tokens") if isinstance(usage, dict) and isinstance(usage.get("completion_tokens"), int) and not isinstance(usage.get("completion_tokens"), bool) else None
@@ -870,17 +897,21 @@ def _single_nonstream_probe(base_url: str, body: dict[str, Any], *, local_token:
                 "http_200": True,
                 "text_nonempty": bool(content.strip()),
                 "tool_call_present": tc_info["tool_call_present"],
+                "tool_call_count": tc_info["tool_call_count"],
+                "tool_call_exactly_one": tc_info["tool_call_exactly_one"],
                 "tool_name_matches": QUALIFICATION_TOOL_NAME in tc_info["tool_call_names"],
                 "tool_call_structured": tc_info["tool_call_structured"],
                 "tool_arguments_valid": tc_info["tool_arguments_valid"],
                 "tool_arguments_match_expected": tc_info["tool_arguments_match_expected"],
-                "tool_result_value_reflected": _text_reflects_tool_result(content),
+                "tool_result_ack_exact_structured": ack_info["tool_result_ack_exact_structured"],
+                "tool_result_confirmation_value_matches": ack_info["tool_result_confirmation_value_matches"],
                 "usage_fields_present": _usage_fields_present(usage),
                 "usage_consistent": _usage_consistent(usage),
                 "model_identity_echo": _model_echo_matches(obj.get("model")),
             },
             "content_chars": len(content),
             "tool_call_names": tc_info["tool_call_names"],
+            "tool_call_count": tc_info["tool_call_count"],
             "usage_fields": _safe_usage(usage),
             "cached_tokens_field_present": cached_present,
             "cached_tokens_value": cached_val,
@@ -1213,10 +1244,12 @@ def _qualification_request_evidence(entries: list[dict[str, Any]], probes: list[
         "timing_metrics": _qualification_timing_metrics(probes),
         "tool_call_correctness": {
             "Q3_tool_call_present": bool((q3.get("checks") or {}).get("tool_call_present")),
+            "Q3_tool_call_exactly_one": bool((q3.get("checks") or {}).get("tool_call_exactly_one")),
             "Q3_tool_call_structured": bool((q3.get("checks") or {}).get("tool_call_structured")),
             "Q3_tool_arguments_valid": bool((q3.get("checks") or {}).get("tool_arguments_valid")),
             "Q3_tool_arguments_match_expected": bool((q3.get("checks") or {}).get("tool_arguments_match_expected")),
-            "Q4_tool_result_value_reflected": bool((q4.get("checks") or {}).get("tool_result_value_reflected")),
+            "Q4_tool_result_ack_exact_structured": bool((q4.get("checks") or {}).get("tool_result_ack_exact_structured")),
+            "Q4_tool_result_confirmation_value_matches": bool((q4.get("checks") or {}).get("tool_result_confirmation_value_matches")),
             "Q4_text_nonempty": bool((q4.get("checks") or {}).get("text_nonempty")),
         },
         "estimated_max_qualification_cost_inr": None,
@@ -1245,10 +1278,10 @@ def _qualification_checks(probe_results: list[dict[str, Any]], ledger_summary: d
         "Q2_streaming_terminal_usage": bool(q2.get("stream_chunks_received")) and bool(q2.get("terminal_finish_reason_received")) and bool(q2.get("text_nonempty")),
         "Q2_ttft_measured": bool(q2.get("ttft_measured")),
         "Q2_generation_throughput_measured": bool(q2.get("generation_throughput_measured")),
-        "Q3_structured_tool_calling": bool(q3.get("tool_call_present")) and bool(q3.get("tool_name_matches")) and bool(q3.get("tool_call_structured")) and bool(q3.get("tool_arguments_valid")) and bool(q3.get("tool_arguments_match_expected")),
-        "Q3_tool_arguments_valid_and_match_expected": bool(q3.get("tool_call_structured")) and bool(q3.get("tool_arguments_valid")) and bool(q3.get("tool_arguments_match_expected")),
-        "Q4_multi_turn_tool_result": bool(q4.get("text_nonempty")) and bool(q4.get("tool_result_value_reflected")),
-        "Q4_tool_result_value_reflected": bool(q4.get("tool_result_value_reflected")),
+        "Q3_structured_tool_calling": bool(q3.get("tool_call_exactly_one")) and bool(q3.get("tool_call_present")) and bool(q3.get("tool_name_matches")) and bool(q3.get("tool_call_structured")) and bool(q3.get("tool_arguments_valid")) and bool(q3.get("tool_arguments_match_expected")),
+        "Q3_tool_arguments_exact_match_single_call": bool(q3.get("tool_call_exactly_one")) and bool(q3.get("tool_name_matches")) and bool(q3.get("tool_call_structured")) and bool(q3.get("tool_arguments_valid")) and bool(q3.get("tool_arguments_match_expected")),
+        "Q4_multi_turn_tool_result": bool(q4.get("text_nonempty")) and bool(q4.get("tool_result_ack_exact_structured")) and bool(q4.get("tool_result_confirmation_value_matches")),
+        "Q4_tool_result_ack_exact_structured": bool(q4.get("tool_result_ack_exact_structured")) and bool(q4.get("tool_result_confirmation_value_matches")),
         "Q5_repeated_prefix_usage_ok": bool(q5c.get("http_200")) and bool(q5c.get("usage_fields_present")),
         "Q5_cache_reporting_observed": bool(q5.get("cache_reporting", {}).get("second_request_cached_tokens_field_present")),
         "Q5_cache_reporting_supported": bool(q5c.get("cache_reporting_supported")),
@@ -1591,9 +1624,9 @@ def _probe_specific_pass(probe_id: str, checks: dict[str, Any]) -> bool:
     if probe_id == "Q2_streaming":
         return bool(checks.get("stream_chunks_received") and checks.get("terminal_finish_reason_received") and checks.get("text_nonempty") and checks.get("ttft_measured") and common)
     if probe_id == "Q3_tool_calling":
-        return bool(checks.get("tool_call_present") and checks.get("tool_name_matches") and checks.get("tool_call_structured") and checks.get("tool_arguments_valid") and checks.get("tool_arguments_match_expected") and common)
+        return bool(checks.get("tool_call_exactly_one") and checks.get("tool_call_present") and checks.get("tool_name_matches") and checks.get("tool_call_structured") and checks.get("tool_arguments_valid") and checks.get("tool_arguments_match_expected") and common)
     if probe_id == "Q4_multi_turn_tool_result":
-        return bool(checks.get("text_nonempty") and checks.get("tool_result_value_reflected") and common)
+        return bool(checks.get("text_nonempty") and checks.get("tool_result_ack_exact_structured") and checks.get("tool_result_confirmation_value_matches") and common)
     if probe_id == "Q5_repeated_prefix_cache_reporting":
         return bool(checks.get("usage_fields_present") and checks.get("usage_consistent") and checks.get("model_identity_echo"))
     return all(v is True for v in checks.values() if isinstance(v, bool))
@@ -1681,7 +1714,7 @@ def validate_qualification_report(report_path: str | Path) -> dict[str, Any]:
     if doc.get("probes_passed") is not True:
         problems.append("probes_passed is not true")
     checks = doc.get("checks") if isinstance(doc.get("checks"), dict) else {}
-    for key in ("Q3_tool_arguments_valid_and_match_expected", "Q4_tool_result_value_reflected", "Q2_ttft_measured"):
+    for key in ("Q3_tool_arguments_exact_match_single_call", "Q4_tool_result_ack_exact_structured", "Q2_ttft_measured"):
         if checks.get(key) is not True:
             problems.append(f"{key} is not true")
     if checks.get("Q6_wallet_reconciliation") is not True:
