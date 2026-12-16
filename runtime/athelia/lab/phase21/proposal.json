@@ -14,7 +14,7 @@
     "task_id": "flask_4992_config_from_file_binary_mode",
     "task_suite": "athelia-real-bench@1.0.0",
     "difficulty": "medium (real framework API/behavior change; small patch scope but requires repository investigation, reading tests/docs, edit and verification)",
-    "expected_outcome": "modify src/flask/config.py so Config.from_file accepts text bool (default True) and opens binary mode for text=False; hidden TOML test passes and 15 regression tests pass",
+    "expected_outcome": "modify src/flask/config.py so Config.from_file accepts text bool (default True) and opens binary mode for text=False; hidden TOML test passes and 18 regression tests pass (19 tests total per official SWE-bench Lite metadata)",
     "why_selected": "Genuine resolved historical issue from a small/medium Python project (BSD-3-Clause), deterministic local tests, lightweight dependencies, clear defect/feature request, pre-fix snapshot available at base commit without subsequent Git history/solution/tests."
   },
   "fixture": {
@@ -406,14 +406,22 @@
       0.45,
       3.6
     ],
-    "estimate_basis": "Typical 8-15 model steps; each request reservation from disclosed UTF-8 upper-bound estimator at max_tokens=2048: ~₹0.042 for 5KB body, ~₹0.066 for 12KB, ~₹0.126 for 30KB, ~₹0.194 for 50KB (with 512 max tokens) or higher with 2048 output cap; actual token usage is typically below upper-bound reservations; every call has ₹0.01 minimum charge. Estimates are not guarantees; hard ledger ceiling protects wallet.",
+    "estimate_basis": "Typical 8-15 model steps; each request reservation from disclosed UTF-8 upper-bound estimator at actual configured max_tokens=2048: approximately ₹0.1091 for a 5KB body, ₹0.1326 for 12KB, ₹0.1932 for 30KB, ₹0.2606 for 50KB and ₹0.4289 for 100KB; the 2048-token output reservation alone is about ₹0.0892. Actual provider token usage is typically below upper-bound reservations; every call has a ₹0.01 minimum charge. Estimates are not guarantees; hard shared ledger ceiling protects wallet.",
     "recommended_allocation_from_founder_note": {
       "genuine_baseline_measurements_inr": 5.0,
       "emergency_reserve_inr": 5.43,
       "total_wallet_inr": 36.43
     },
     "authorized_now": false,
-    "approval_required": "Explicit founder approval of benchmark expenditure (proposed shared ceiling INR 5.00), VELONA_API_KEY injected via environment, ATHELIA_LAB_ALLOW_LIVE=1, ATHELIA_LAB_ALLOW_VELONA_LIVE=1, and separate ATHELIA_LAB_ALLOW_VELONA_BENCHMARK=1. Do not run arms before approval."
+    "approval_required": "Explicit founder approval of benchmark expenditure (proposed shared ceiling INR 5.00), VELONA_API_KEY injected via environment, ATHELIA_LAB_ALLOW_LIVE=1, ATHELIA_LAB_ALLOW_VELONA_LIVE=1, and separate ATHELIA_LAB_ALLOW_VELONA_BENCHMARK=1. Do not run arms before approval.",
+    "corrected_reservation_examples_2048_cap_inr": {
+      "5000_bytes": 0.109067,
+      "12000_bytes": 0.132636,
+      "30000_bytes": 0.193242,
+      "50000_bytes": 0.260582,
+      "100000_bytes": 0.428932,
+      "output_2048_tokens_alone": 0.089225
+    }
   },
   "planned_live_execution_after_approval": [
     "Run arm A (OpenCode original harness), then B (Athelia runtime no IEF), then C (Athelia + IEF-01), using the same runs-dir so all three share the persistent Velona INR ledger and cumulative ceiling.",

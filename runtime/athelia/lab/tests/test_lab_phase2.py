@@ -29,7 +29,7 @@ from athelia_lab.config import (  # noqa: E402
     normalize_experiment,
     resolve_experiment,
 )
-from athelia_lab.engine import build_provider_config  # noqa: E402
+from athelia_lab.engine import EngineTrial, build_provider_config  # noqa: E402
 from athelia_lab.economics import inr  # noqa: E402
 from athelia_lab.runner import run_experiment  # noqa: E402
 from athelia_lab.storage import collect_trials, load_run  # noqa: E402
@@ -1155,6 +1155,39 @@ class QualificationOfflineTests(unittest.TestCase):
             txt = out_j.read_text(encoding="utf-8") + out_m.read_text(encoding="utf-8")
             for forbidden in ("VELONA_API_KEY=", "Bearer ", "live_requests_performed=True", "spend_inr=1"):
                 self.assertNotIn(forbidden, txt)
+        finally:
+            remove_tree(root)
+
+
+class Phase2EnginePolicyTests(unittest.TestCase):
+    def test_runtime_verification_placeholders_are_expanded_outside_workspace(self):
+        root = Path(tempfile.mkdtemp(prefix="velona-policy-test-"))
+        try:
+            from athelia_lab.config import load_suite
+            resolved = resolve_experiment(base_velona_doc())
+            task = copy.deepcopy(load_suite("pricing-suite", "1.0.0").tasks_by_id["pricing_tax_fix"])
+            task["acceptance"]["command"] = [
+                "python", "verify.py", "{{WORKSPACE}}", "{{TRIAL_ID}}", "{{CHECK_RESULTS}}",
+                "{{CONTEXT_FILE}}", "{{PYTHON}}", "{{LAB_ROOT}}", "{{BENCH_ROOT}}", "{{TASK_ID}}",
+            ]
+            trial_dir = root / "trial"
+            workspace = root / "ws"
+            workspace.mkdir(parents=True)
+            trial = EngineTrial(
+                trial_id="t1", trial_dir=trial_dir, workspace=workspace, task=task,
+                experiment=resolved["experiment"], fixture_root=resolved["fixture_root"], run_dir=root / "run",
+            )
+            trial.runtime.mkdir(parents=True)
+            trial._write_runtime_policy()
+            policy = json.loads((trial.runtime / "policy.json").read_text(encoding="utf-8"))
+            verify = policy["workspaces"][str(workspace.resolve())]["verify"]
+            self.assertIsNotNone(verify)
+            command = verify["command"]
+            self.assertFalse(any("{{" in part for part in command), command)
+            self.assertIn(str(trial_dir / "bench-check-results.json"), command)
+            self.assertIn(str(trial_dir / "eval-context.json"), command)
+            self.assertIn(str(workspace.resolve()), command)
+            self.assertNotIn("{{CHECK_RESULTS}}", " ".join(command))
         finally:
             remove_tree(root)
 

@@ -282,6 +282,11 @@ class EngineTrial:
                 "TRIAL_ID": self.trial_id, "TASK_ID": self.task["id"],
                 "WORKSPACE": str(self.workspace), "LAB_ROOT": str(LAB_ROOT),
                 "BENCH_ROOT": str(LAB_ROOT / "benchmarks"),
+                # Keep runtime-triggered verification outputs out of the candidate
+                # workspace and match the lab runner's placeholder contract.
+                "CHECK_RESULTS": str(self.trial_dir / "bench-check-results.json"),
+                "CONTEXT_FILE": str(self.trial_dir / "eval-context.json"),
+                "PYTHON": sys.executable,
             })
             policy_verify = {"command": vcmd, "timeoutMs": int(float(verify_spec.get("timeout_s", self.task["acceptance"]["timeout_s"])) * 1000)}
         budget = {"maxRequests": lim["max_requests"]}

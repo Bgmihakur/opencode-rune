@@ -25,6 +25,31 @@ PHASE21 = HERE.parent
 HIDDEN = PHASE21 / "hidden"
 TEST_PATCH = HIDDEN / "test_patch.diff"
 METADATA = HIDDEN / "tests_metadata.json"
+FIXTURE = PHASE21 / "fixtures" / "flask-4992-prefix"
+
+
+def patch_paths(patch_text: str) -> list[str]:
+    paths = []
+    for line in patch_text.splitlines():
+        if line.startswith("+++ b/"):
+            rel = line[len("+++ b/"):].strip()
+            if rel and rel != "/dev/null" and rel not in paths:
+                paths.append(rel)
+    return paths
+
+
+def reset_protected_test_paths(candidate: Path, paths: list[str]) -> None:
+    """Restore protected test files from the immutable pre-fix fixture before applying the
+    hidden test patch, so candidate-authored tests/docs/edits cannot block or alter protected
+    acceptance/regression evaluation. Candidate source changes are untouched."""
+    for rel in paths:
+        dst = candidate / rel
+        src = FIXTURE / rel
+        if src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+        elif dst.exists():
+            dst.unlink()
 
 
 def clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -94,6 +119,8 @@ def main() -> int:
             workspace, candidate,
             ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv"),
         )
+        protected_paths = patch_paths(TEST_PATCH.read_text(encoding="utf-8"))
+        reset_protected_test_paths(candidate, protected_paths)
         apply_res = subprocess.run(
             ["git", "apply", "--whitespace=nowarn", str(TEST_PATCH)],
             cwd=str(candidate), env=clean_env(), capture_output=True, text=True, timeout=30,
