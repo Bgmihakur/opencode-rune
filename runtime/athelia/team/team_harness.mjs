@@ -14,28 +14,46 @@ export const REPO_ROOT = path.resolve(HERE, "../../..");
 export const RUNTIME_PLUGIN_SRC = path.join(REPO_ROOT, "runtime/athelia/plugin/athelia-runtime.js");
 export const MOCK_SRC = path.join(HERE, "mock_team_provider.py");
 export const DEFAULT_WORK_ROOT = path.join(os.tmpdir(), "athelia-team-tests");
+function addBinCandidate(candidates, p) {
+    if (!p) return;
+    candidates.push(p);
+    // npm global layouts: <prefix>/node_modules on Windows, <prefix>/lib/node_modules on POSIX.
+    candidates.push(path.join(p, "node_modules", "@opencode", "cli", "bin", "opencode.exe"));
+    candidates.push(path.join(p, "lib", "node_modules", "@opencode", "cli", "bin", "opencode.exe"));
+}
 function resolveOpenCodeBin() {
     if (process.env.OPENCODE_BIN && fs.existsSync(process.env.OPENCODE_BIN)) return process.env.OPENCODE_BIN;
     const candidates = [];
     if (process.env.OPENCODE_BIN) candidates.push(process.env.OPENCODE_BIN);
     candidates.push("C:\\Users\\thech\\AppData\\Roaming\\npm\\node_modules\\@opencode\\cli\\bin\\opencode.exe");
+    // Ask npm for its global prefix. On Windows npm is a .cmd shim, which Node >= 20 can only spawn with a shell.
     try {
-        const r = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["prefix", "-g"], { encoding: "utf8", windowsHide: true });
-        if (r.status === 0) {
-            const prefix = String(r.stdout || "").trim();
-            if (prefix) {
-                candidates.push(path.join(prefix, "node_modules", "@opencode", "cli", "bin", "opencode.exe"));
-                candidates.push(path.join(prefix, "lib", "node_modules", "@opencode", "cli", "bin", "opencode.exe"));
-            }
-        }
+        const runNpm = (args) => process.platform === "win32"
+            ? spawnSync("npm.cmd " + args, { encoding: "utf8", windowsHide: true, shell: true })
+            : spawnSync("npm", args.split(" "), { encoding: "utf8", windowsHide: true });
+        let r = runNpm("prefix -g");
+        if (r.status !== 0 || !String(r.stdout || "").trim()) r = runNpm("config get prefix");
+        if (r.status === 0) addBinCandidate(candidates, String(r.stdout || "").trim());
     } catch { /* ignore */ }
-    candidates.push(path.join(process.env.APPDATA || "", "npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe"));
-    if (process.platform !== "win32") candidates.push("/usr/local/bin/opencode", "/usr/bin/opencode");
-    for (const c of candidates) { if (c && fs.existsSync(c)) return c; }
+    // Directories on PATH: an `opencode.exe`, or the npm shim directory (contains its own node_modules).
+    for (const dir of String(process.env.PATH || process.env.Path || "").split(path.delimiter)) {
+        if (!dir) continue;
+        if (process.platform === "win32") {
+            candidates.push(path.join(dir, "opencode.exe"));
+            addBinCandidate(candidates, dir);
+        } else {
+            candidates.push(path.join(dir, "opencode"));
+        }
+    }
+    addBinCandidate(candidates, path.join(process.env.APPDATA || "", "npm"));
+    if (process.platform !== "win32") { candidates.push("/usr/local/bin/opencode", "/usr/bin/opencode"); }
+    for (const c of candidates) {
+        try { if (c && fs.existsSync(c) && fs.statSync(c).isFile()) return c; } catch { /* ignore */ }
+    }
     return process.env.OPENCODE_BIN || "opencode";
 }
 const OPENCODE_BIN = resolveOpenCodeBin();
-export { OPENCODE_BIN };
+export { OPENCODE_BIN, resolveOpenCodeBin };
 
 export function freePort() {
     return new Promise((resolve, reject) => {

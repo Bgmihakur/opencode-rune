@@ -44,6 +44,18 @@ jobs:
         run: |
           npm install -g @opencode/cli@2.4.2
           opencode --version
+          $prefix = (npm prefix -g).Trim()
+          $exe = Join-Path $prefix "node_modules/@opencode/cli/bin/opencode.exe"
+          if (-not (Test-Path $exe)) { $exe = Join-Path $prefix "lib/node_modules/@opencode/cli/bin/opencode.exe" }
+          $cmd = Get-Command opencode -ErrorAction SilentlyContinue
+          if (-not (Test-Path $exe) -and $cmd) {
+            $shimDir = Split-Path -Parent $cmd.Source
+            $alt = Join-Path $shimDir "node_modules/@opencode/cli/bin/opencode.exe"
+            if (Test-Path $alt) { $exe = $alt }
+          }
+          if (-not (Test-Path $exe)) { throw "opencode.exe not found under npm prefix $prefix" }
+          Write-Host "OPENCODE_BIN=$exe"
+          "OPENCODE_BIN=$exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Team multi-agent core + engine integration tests (ATH-ELIA-ARCH-03 M2)
         shell: pwsh
         run: |
