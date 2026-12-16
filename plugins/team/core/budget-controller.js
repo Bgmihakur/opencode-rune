@@ -1,7 +1,8 @@
 // Budget controller: coordinator-level turn dispatch reservations + limits, with honest
 // enforcement labels. True per-request physical caps are enforced pre-dispatch by the Athelia
 // runtime plugin when workspace/task budgets are configured; coordinator polling + interrupt is a
-// supplementary best-effort mid-turn stop. See docs/10-RELIABILITY-AND-SECURITY.md.
+// supplementary best-effort mid-turn stop. See ATH-ELIA-ARCH-03 reports 03-ARCHITECTURAL-DESIGN.md §12.2
+// and 04-REVIEWER-IMPLEMENTATION.md (M2).
 
 const { makeId, isoTime } = require("./util");
 
