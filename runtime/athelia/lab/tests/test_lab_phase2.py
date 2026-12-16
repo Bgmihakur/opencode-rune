@@ -1186,7 +1186,9 @@ class Phase2EnginePolicyTests(unittest.TestCase):
             self.assertFalse(any("{{" in part for part in command), command)
             self.assertIn(str(trial_dir / "bench-check-results.json"), command)
             self.assertIn(str(trial_dir / "eval-context.json"), command)
-            self.assertIn(str(workspace.resolve()), command)
+            # Runtime placeholders substitute the workspace path as provided (which on Windows
+            # runners may be an 8.3 short path); policy keys use the resolved canonical path.
+            self.assertIn(str(workspace), command)
             self.assertNotIn("{{CHECK_RESULTS}}", " ".join(command))
         finally:
             remove_tree(root)
