@@ -3,7 +3,7 @@ name: athelia-windows-dev
 on:
   workflow_dispatch:
   push:
-    branches: [athelia/windows-dev]
+    branches: [athelia/windows-dev, athelia/multi-agent-orchestration]
 
 permissions:
   contents: read
@@ -39,6 +39,16 @@ jobs:
         run: |
           node runtime/athelia/lab/ief/ief_selftest.mjs runtime/athelia/lab/ief/athelia-ief.js
           node runtime/athelia/lab/ief/ief02_selftest.mjs runtime/athelia/lab/ief/athelia-ief.js
+      - name: Install OpenCode engine CLI (isolated integration tests)
+        shell: pwsh
+        run: |
+          npm install -g @opencode/cli@2.4.2
+          opencode --version
+      - name: Team multi-agent core + engine integration tests (ATH-ELIA-ARCH-03 M2)
+        shell: pwsh
+        run: |
+          node runtime/athelia/team/test_team_core.mjs
+          node runtime/athelia/team/test_team_m2_integration.mjs
       - name: Rust toolchain 1.99.1
         shell: pwsh
         run: |

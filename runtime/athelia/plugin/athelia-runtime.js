@@ -44,6 +44,7 @@ const STATE = path ? path.join(RT_DIR, "state.json") : "state.json";
 const CANCEL_VERIFY = path ? path.join(RT_DIR, "cancel-verification") : "cancel-verification";
 const POLICY = path ? path.join(RT_DIR, "policy.json") : "policy.json";
 const TRUST = path ? path.join(RT_DIR, "trust.json") : "trust.json";
+const TEAM_SESSIONS = path ? path.join(RT_DIR, "team-sessions.json") : "team-sessions.json";
 const RUNTIME_GRANTS = path ? path.join(RT_DIR, "runtime-grants.json") : "runtime-grants.json";
 
 const FILE_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"]);
@@ -306,6 +307,43 @@ function loadTrustList() {
   if (v && Array.isArray(v.trusted)) return v.trusted.map((x) => normPath(realOrResolved(x)));
   if (Array.isArray(v)) return v.map((x) => normPath(realOrResolved(x)));
   return [];
+}
+
+// ATH-ELIA-ARCH-03: team-managed session policies (runtime-owned registry written by the trusted
+// coordinator adapter, keyed by session id). Reviewer/read-only entries use an explicit tool
+// allowlist that also covers custom tools and MCP tools (default deny). Malformed entries fail
+// closed (deny every tool for that session id); expired entries are ignored. Agents cannot write
+// this file: it lives in the runtime directory outside the workspace.
+const TEAM_READ_ONLY_TOOLS = new Set(["read", "glob", "grep", "list"]);
+const TEAM_NETWORK_TOOLS = new Set(["webfetch", "websearch", "browser"]);
+function loadTeamSessionPolicy(sessionID) {
+  if (!sessionID || !TEAM_SESSIONS || !fs.existsSync(TEAM_SESSIONS)) return null;
+  let doc;
+  try { doc = JSON.parse(fs.readFileSync(TEAM_SESSIONS, "utf8")); } catch { return { invalid: true, readOnly: true, role: "invalid", allowNetworkTools: false, allowedTools: [] }; }
+  if (!doc || typeof doc !== "object" || !doc.sessions || typeof doc.sessions !== "object" || Array.isArray(doc.sessions)) {
+    return { invalid: true, readOnly: true, role: "invalid", allowNetworkTools: false, allowedTools: [] };
+  }
+  if (!Object.prototype.hasOwnProperty.call(doc.sessions, sessionID)) return null;
+  const e = doc.sessions[sessionID];
+  if (!e || typeof e !== "object" || Array.isArray(e)) return { invalid: true, readOnly: true, role: "invalid", allowNetworkTools: false, allowedTools: [] };
+  const exp = Number(e.expiresAt || 0);
+  if (Number.isFinite(exp) && exp > 0 && exp < nowMs()) return null;
+  const allowed = Array.isArray(e.allowedTools) && e.allowedTools.every((x) => typeof x === "string") ? e.allowedTools.slice(0, 64) : null;
+  return {
+    runId: typeof e.runId === "string" ? e.runId : null,
+    role: typeof e.role === "string" ? e.role : "custom",
+    readOnly: e.readOnly === true,
+    allowNetworkTools: e.allowNetworkTools === true,
+    allowedTools: allowed,
+  };
+}
+function teamToolAllowed(teamPolicy, tool) {
+  if (!teamPolicy || !teamPolicy.readOnly) return true;
+  if (teamPolicy.invalid) return false;
+  const name = String(tool || "");
+  if (TEAM_NETWORK_TOOLS.has(name)) return teamPolicy.allowNetworkTools && (!teamPolicy.allowedTools || teamPolicy.allowedTools.includes(name));
+  if (Array.isArray(teamPolicy.allowedTools)) return teamPolicy.allowedTools.includes(name);
+  return TEAM_READ_ONLY_TOOLS.has(name);
 }
 function workspacePolicyFor(dir) {
   const doc = loadPolicyDoc();
@@ -1162,6 +1200,20 @@ function createRuntime(ctx) {
         journal.write({ event: "policy.denied", code: code || "policy", sessionID: e.sessionID, action, resources, reason, source: e.source || null });
         markBlocked(e.sessionID, `${code || "policy"}:${action}`);
       };
+      // 0) Team-managed session policy (ATH-ELIA-ARCH-03): read-only allowlist, default deny.
+      const teamPolicy = loadTeamSessionPolicy(e.sessionID);
+      if (teamPolicy && teamPolicy.readOnly) {
+        if (teamPolicy.invalid) {
+          setDeny("Team session policy is malformed; read-only default deny applied.", "team_policy_invalid");
+          return;
+        }
+        const actionAllowed = Array.isArray(teamPolicy.allowedTools) ? teamPolicy.allowedTools.includes(action) : TEAM_READ_ONLY_TOOLS.has(action);
+        const netAllowed = TEAM_NETWORK_TOOLS.has(action) && teamPolicy.allowNetworkTools && (!Array.isArray(teamPolicy.allowedTools) || teamPolicy.allowedTools.includes(action));
+        if (!actionAllowed && !netAllowed) {
+          setDeny(`Team session ${teamPolicy.role} is read-only: runtime denied ${action}.`, "team_read_only");
+          return;
+        }
+      }
       // Fail closed when durable recording is unavailable: no new mutating/network actions.
       if (journal.broken && (MUTATING_ACTIONS.has(action) || NETWORK_ACTIONS.has(action) || action === "external_directory")) {
         e.effect = "deny";
@@ -1294,6 +1346,12 @@ function createRuntime(ctx) {
       // Throwing rejects the tool call; the engine reports the message to the model and never executes it.
       throw new Error(message);
     };
+    // 0) Team-managed read-only session policy (ATH-ELIA-ARCH-03): explicit tool allowlist that
+    // covers every tool route, including custom/MCP tools (unknown names are denied).
+    const teamPolicy = loadTeamSessionPolicy(sessionID);
+    if (teamPolicy && teamPolicy.readOnly && !teamToolAllowed(teamPolicy, tool)) {
+      block("team_read_only", `Team session is read-only: runtime blocked ${tool}.`, { teamRole: teamPolicy.role || null });
+    }
     // 1) Duplicate invocation of the same tool call id.
     const existing = journal.ops.get(opId);
     if (existing && existing.terminal) {
