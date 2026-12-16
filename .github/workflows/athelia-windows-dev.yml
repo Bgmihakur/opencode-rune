@@ -28,7 +28,10 @@ jobs:
       - name: Python lab offline regression tests (IEF-01.1 / Phase 2.2 / hidden runner checks)
         shell: pwsh
         run: |
-          python -m pip install --disable-pip-version-check --quiet pytest flask
+          # Historical Flask 2.2 fixtures require Werkzeug 2.x (Werkzeug 3 removed url_quote) and
+          # Click 8.1 (newer Click removed CliRunner mix_stderr behavior). Pin the offline test
+          # environment to the dependency versions used to validate the fixtures.
+          python -m pip install --disable-pip-version-check --quiet "pytest==8.3.5" "Werkzeug==2.3.8" "click==8.1.8" "itsdangerous==2.2.0" "Jinja2==3.1.6" "blinker==1.8.2" "MarkupSafe==3.0.4"
           $env:ATHELIA_LAB_SKIP_INTEGRATION = "1"
           python -m unittest discover -s runtime/athelia/lab/tests -p "test_lab_*.py"
       - name: IEF JavaScript component selftests (IEF-01.1)

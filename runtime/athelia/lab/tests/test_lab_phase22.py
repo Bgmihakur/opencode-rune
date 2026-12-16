@@ -150,7 +150,7 @@ class Phase22ConfigAndPreparationTests(unittest.TestCase):
                 self.assertIsNone(doc["error"], label)
                 by_id = {c["id"]: c for c in doc["checks"]}
                 self.assertFalse(by_id["hidden_acceptance_fail_to_pass"]["passed"], label)
-                self.assertTrue(by_id["regression_pass_to_pass"]["passed"], label)
+                self.assertTrue(by_id["regression_pass_to_pass"]["passed"], f"{label}: {by_id['regression_pass_to_pass'].get('output_tail', '')[-1200:]}")
         finally:
             shutil.rmtree(root, ignore_errors=True)
 
