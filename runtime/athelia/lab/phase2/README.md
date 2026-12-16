@@ -1,0 +1,138 @@
+# ATH-ELIA-IEF-Phase-02 — Velona preparation pack (OFFLINE PREPARATION ONLY)
+
+This folder is the frozen preparation pack for the first genuine Velona AI experiment. **No live
+Velona request or spend occurs in preparation/preflight commands.** Two explicit paid-execution
+environment gates are required before any live call:
+
+```text
+ATHELIA_LAB_ALLOW_LIVE=1
+ATHELIA_LAB_ALLOW_VELONA_LIVE=1
+VELONA_API_KEY=<injected only through the local environment; never committed/chat/screenshot/report>
+```
+
+Qualification uses the three values above. **Benchmark arms require separate authorization**:
+approval of benchmark spend plus `ATHELIA_LAB_ALLOW_VELONA_BENCHMARK=1` plus a passed live
+`qualification-report.json` (Q1–Q6 including reconciled wallet); qualification approval alone
+never authorizes arms. `run-arm`/`run-sequence` fail closed if any of these are missing.
+
+**Credential rotation gate:** the credential previously shared in chat is treated as compromised.
+Revoke it and generate a replacement through Velona before qualification; inject the replacement
+only through the local environment. No credential value is printed, persisted, or placed in config.
+
+## Provider / model identity (founder-supplied model card; not independently verified)
+
+- Provider adapter id: `velona` (route `velona-gateway-v1`)
+- Approved upstream endpoint: `https://velona.in/gateway/v1`
+- Model: **DeepSeek: DeepSeek V4.1 Flash 1214** — `deepseek/deepseek-v4.1-flash-1214`
+- Context from card: 1,049,000 tokens (displayed 1049K)
+- Pricing from founder-provided screenshot: input ₹3.3670 / 1M tokens, output ₹43.5670 / 1M tokens
+  (`price_verified=false`; cached-input price not provided; conservatively charged at input rate until
+  provider evidence exists)
+- Unverified capabilities: text generation, streaming, tool calling, usage reporting (must pass
+  qualification before arms); reasoning controls are not assumed and not sent.
+
+## Billing-guard architecture
+
+- The engine/OpenCode talks only to a **loopback billing-guard proxy** (`athelia_lab/velona_proxy.py`)
+  bound exclusively to `127.0.0.1`. Local requests require a temporary per-trial Bearer token.
+- The real Velona credential exists only in the proxy subprocess environment and upstream
+  `Authorization` header. The engine config gets only the per-trial proxy token.
+- Upstream destination is restricted to the approved Velona endpoint (loopback only for offline
+  tests). Redirects are never followed; upstream retries and automatic provider fallback are
+  disabled.
+- Pre-dispatch reservation includes the entire request body (system prompts, tool definitions,
+  conversation history, messages). Because no provider-verified tokenizer exists offline, the
+  estimate uses UTF-8 byte-length upper-bound style + explicit template/tool overhead assumptions;
+  residual billing uncertainty is disclosed. Output limits are enforced per request.
+- Persistent cross-trial locked INR ledger (`athelia_lab/economics/inr.py`): atomic reservations,
+  one open paid request at a time, per-request cap, cumulative ceiling, stop buffer, initial spending
+  target. Refusals happen before upstream dispatch.
+- Immediate conservative stop: missing/inconsistent usage, missing/unexpected model identity,
+  ambiguous streaming terminal result, upstream/transport error, billing unreconcilable, or next
+  reservation exceeding remaining budget. Unknown usage/errors settle at full reservation and stop
+  the ledger until operator review.
+- Wallet reconciliation uses explicit manual before/after balance evidence (Q6); no undocumented
+  wallet API is assumed; absence is reported unavailable.
+
+## Approved preparation budget
+
+| Parameter | Value |
+|---|---:|
+| Reported wallet balance | ₹36.00 |
+| Qualification ceiling | ₹2.00 |
+| Stop buffer | ₹0.05 minimum |
+| Initial spending target | under ₹0.50 |
+| Max retries / fallback | 0 / disabled |
+| Concurrent paid requests | 1 |
+| Currently authorized expenditure | **₹0.00** |
+
+## Frozen smoke tasks (6)
+
+`frozen-smoke.json` pins the existing `athelia-internal-swe-bench@1.0.0` smoke profile (one task per
+category A–F): `A01_pricing_rounding_half_up`, `B01_api_contract_currency`, `C01_trace_request_flow`,
+`D01_pagination_feature`, `E01_fix_failing_tests_inventory`, `F01_sqlite_transaction_consistency`.
+It records the benchmark manifest SHA-256, suite digest, per-task fixture digests and protected-file
+verification. All fixtures are disposable synthetic repositories.
+
+## Prepared arms
+
+`arms/A_baseline.json` (OpenCode baseline), `arms/B_runtime_no_ief.json` (Athelia runtime, IEF
+disabled), `arms/C_ief01_context.json` (Athelia runtime + six IEF-01 context components). All three
+share identical provider/model/accounting/tasks/limits/permissions/seed; only harness/IEF config
+differs. `execution-order.json` freezes exactly 18 unique task×arm entries in a deterministic
+counterbalanced order over 6 tasks × 3 arms; `run-sequence` executes one task per entry via
+task filtering (never a full six-task arm per entry) and stops early on conservative guard/budget or
+infrastructure stops. Arms D (IEF-02 only) and E (combined) remain future arms after the genuine
+baseline and IEF-01 comparison are established.
+
+## Observed-average offline synthetic workload profile
+
+`real-workload-profile.json`/`.md` (generated by `prepare`, also available via the offline
+`workload-profile` command) records the founder-observed OpenCode Go DeepSeek averages — fresh input
+3,416, cached input 408,890, output 751 tokens/request, reported input cache-hit rate 99.17%, 29,832
+reference requests — and runs **synthetic-only, zero-network, zero-spend** analysis of prefix
+stability/cache preservation and INR economic sensitivity. It is NOT a Velona measurement and never
+authorizes replaying the full 29,832-request or ~412k-token-per-request volume; under the current
+rate card and unknown cached-input price the conservative projection (₹42,389.87) exceeds the wallet,
+and an average-size synthetic request reservation (₹1.420954) exceeds the ₹0.20 per-request cap, so
+the proxy would refuse it before dispatch.
+
+## Qualification sequence (Q1–Q6)
+
+| Order | Probe | Purpose |
+|---|---|---|
+| Q1 | text generation | minimal text + model identity |
+| Q2 | streaming | streaming + terminal finish/usage reporting |
+| Q3 | structured tool calling | tool call shape/name |
+| Q4 | multi-turn tool result continuation | tool-result conversation handling |
+| Q5 | repeated-prefix cache reporting | records cache reporting if supported (optional capability) |
+| Q6 | wallet reconciliation | explicit manual before/after INR balance evidence |
+
+`qualification.json` records per-probe worst-case reservation, total estimated maximum and maximum
+output caps. Q6 is required for full qualification pass before arms; absent wallet evidence reports
+`unavailable_no_wallet_statement` and blocks the status string (without hiding probe results).
+
+## Commands
+
+```powershell
+# Offline preparation / preflight / profile / reconciliation — never contact Velona or spend
+python runtime/athelia/lab/run_velona_phase2.py prepare --out runtime/athelia/lab/phase2
+python runtime/athelia/lab/run_velona_phase2.py preflight --out-json preflight.json --out-md preflight.md
+python runtime/athelia/lab/run_velona_phase2.py workload-profile --out-json workload.json --out-md workload.md
+python runtime/athelia/lab/run_velona_phase2.py reconcile --ledger <ledger.json> --wallet-before-inr 36.00 --wallet-after-inr <after>
+
+# GATED live qualification (do not run until founder approves final preflight report and env vars set)
+python runtime/athelia/lab/run_velona_phase2.py qualify --out-dir <qualification-dir> --wallet-before-inr <before> --wallet-after-inr <after>
+
+# GATED live arms (only after passed live qualification + separate benchmark approval + benchmark env gate; shares runs-dir ledger)
+python runtime/athelia/lab/run_velona_phase2.py run-arm --arm A_baseline --runs-dir <runs-dir> --qualification-report <qualification-dir>/qualification-report.json --confirm-live-spend
+python runtime/athelia/lab/run_velona_phase2.py run-sequence --runs-dir <runs-dir> --qualification-report <qualification-dir>/qualification-report.json --confirm-live-spend
+```
+
+## Primary metric
+
+Total inference expenditure (INR, including failed-task expenditure and conservative unresolved
+charges; run summary field `totals.total_inference_expenditure_inr`) divided by independently
+verified successful tasks. `totals.cost_inr` remains the calculated provider-usage-cost component;
+the two are reported separately. Also record actual request counts, fresh/cached input, reasoning,
+output, latency, cost, retries, tool operations, verification outcomes and final task acceptance.

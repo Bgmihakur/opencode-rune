@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from . import IEF_PLUGIN, LAB_ROOT, RUNTIME_PLUGIN, SCRIPTED_MOCK
+from . import IEF_PLUGIN, LAB_ROOT, RUNTIME_PLUGIN, SCRIPTED_MOCK, VELONA_PROXY
 from .grader import substitute_placeholders
 from .util import (
     IS_WINDOWS,
@@ -78,31 +78,60 @@ def _auth_header(password: str) -> str:
     return "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
 
 
-def build_provider_config(experiment: dict[str, Any], mock_port: int | None = None) -> tuple[str, dict[str, Any]]:
+def build_provider_config(experiment: dict[str, Any], mock_port: int | None = None,
+                          proxy_port: int | None = None, proxy_token: str | None = None) -> tuple[str, dict[str, Any]]:
     """Build the isolated engine provider entry for the experiment's provider identity.
 
     Offline mock uses a loopback baseURL; live openai-compatible providers use the configured
     baseURL and OpenCode {env:VAR} substitution for the API key so credential values are never
-    written into config files or results.
+    written into config files or results. Velona uses the loopback billing-guard proxy: the engine
+    sees only a dummy proxy key, while the real credential stays in the proxy subprocess env.
     """
     provider = experiment["provider"]
     model = experiment["model"]
     ctx = model["context"]
     provider_id = provider["id"]
+    is_velona = provider_id == "velona"
     if provider_id == "mock":
         base_url = f"http://127.0.0.1:{mock_port}/v1"
         api_key = "mock"
         display = "Athelia Lab Offline Mock"
+    elif is_velona:
+        if proxy_port is None or not proxy_token:
+            raise EngineSetupError("velona provider requires a loopback proxy port and temporary per-trial local token")
+        base_url = f"http://127.0.0.1:{proxy_port}/v1"
+        api_key = proxy_token
+        display = "Velona AI (Athelia lab loopback billing guard)"
     else:
         base_url = provider["base_url"]
         api_key = "{env:" + provider["api_key_env"] + "}"
         display = f"Athelia Lab Provider ({provider_id})"
+    max_ctx = ctx.get("max_context_tokens") or (1049000 if is_velona else 128000)
+    max_out = ctx.get("max_output_tokens") or 16000
+    if is_velona:
+        # No unverified reasoning-effort controls are advertised for Velona. Accounting is handled
+        # in INR by the local proxy ledger, so engine-side numeric cost is zero (not mislabeled USD).
+        entry = {
+            "name": display,
+            "package": "aisdk:@ai-sdk/openai-compatible",
+            "settings": {"baseURL": base_url, "apiKey": api_key},
+            "models": {
+                model["id"]: {
+                    "name": f"{model['id']} ({model['revision']})",
+                    "capabilities": {"tools": True, "input": ["text"], "output": ["text"],
+                                     "reasoning": {"supported": False, "effort": []}},
+                    "limit": {"context": int(max_ctx), "output": int(max_out)},
+                    "settings": ({"temperature": float(model["parameters"]["temperature"])} if "temperature" in model.get("parameters", {}) else {}),
+                    "variants": [],
+                    "cost": {"input": 0.0, "output": 0.0, "cache": {"read": 0.0, "write": 0.0}},
+                }
+            },
+        }
+        return provider_id, entry
     cost = model.get("cost") or {
         "input_usd_per_million": 1.0, "output_usd_per_million": 2.0,
         "cache_read_usd_per_million": 0.1, "cache_write_usd_per_million": 1.25,
     }
-    max_ctx = ctx.get("max_context_tokens") or 128000
-    max_out = ctx.get("max_output_tokens") or 16000
     temperature = model.get("parameters", {}).get("temperature", 0.2)
     variants = [{"id": e, "settings": {"reasoningEffort": e}} for e in ["minimal", "low", "medium", "high"]]
     entry = {
@@ -144,7 +173,7 @@ def kill_recorded_pids(trial_dir: Path) -> None:
         doc = read_json(pids_path)
     except Exception:
         return
-    for key in ("serve", "mock"):
+    for key in ("serve", "mock", "proxy"):
         pid = doc.get(key)
         if isinstance(pid, int) and pid > 0:
             kill_tree(pid)
@@ -178,6 +207,14 @@ class EngineTrial:
         self.ief_log = self.engine_dir / "ief.jsonl"
         self.ief_config = self.engine_dir / "ief-config.json"
         self.provider_routing_file = self.engine_dir / "provider-routing.json"
+        self.velona_proxy_port = free_port() if self.experiment.get("provider", {}).get("id") == "velona" else None
+        self.velona_local_token = secrets.token_urlsafe(24) if self.experiment.get("provider", {}).get("id") == "velona" else None
+        self.proxy: subprocess.Popen | None = None
+        self.proxy_out_f = None
+        self.proxy_err_f = None
+        self.velona_proxy_config_file = self.engine_dir / "velona-proxy-config.json"
+        self.velona_proxy_log = self.engine_dir / "velona-proxy.jsonl"
+        self.velona_ledger_path: Path | None = None
         self.serve_log = self.engine_dir / "serve.out"
         self.mock_out = self.engine_dir / "mock.out"
         self.mock_err = self.engine_dir / "mock.err"
@@ -205,9 +242,10 @@ class EngineTrial:
             if not p.is_file():
                 raise EngineSetupError(f"context instruction file missing in workspace: {rel}")
             instr_paths.append(str(p))
-        provider_id, provider_entry = build_provider_config(exp, self.mock_port)
+        provider_id, provider_entry = build_provider_config(exp, self.mock_port, self.velona_proxy_port, self.velona_local_token)
+        model_ref = f"{provider_id}/{model['id']}" if provider_id == "velona" else f"{provider_id}/{model['id']}#{model['variant']}"
         cfg = {
-            "model": f"{provider_id}/{model['id']}#{model['variant']}",
+            "model": model_ref,
             "snapshots": False,
             "share": "disabled",
             "update": "disable",
@@ -246,9 +284,14 @@ class EngineTrial:
                 "BENCH_ROOT": str(LAB_ROOT / "benchmarks"),
             })
             policy_verify = {"command": vcmd, "timeoutMs": int(float(verify_spec.get("timeout_s", self.task["acceptance"]["timeout_s"])) * 1000)}
-        budget = {"maxRequests": lim["max_requests"], "maxCostUsd": lim["max_estimated_cost_usd"]}
+        budget = {"maxRequests": lim["max_requests"]}
+        if lim.get("max_estimated_cost_usd") is not None:
+            budget["maxCostUsd"] = lim["max_estimated_cost_usd"]
         if lim.get("max_tokens") is not None:
             budget["maxTokens"] = lim["max_tokens"]
+        if self.experiment["provider"]["id"] == "velona":
+            budget["currency"] = "INR"
+            budget["velonaInrCeiling"] = float(self.experiment["accounting"]["limits"]["max_cumulative_spend_inr"])
         telemetry = {
             "provider": {"id": self.experiment["provider"]["id"], "route": self.experiment["provider"]["route"]},
             "model": {"id": self.experiment["model"]["id"], "revision": self.experiment["model"]["revision"], "variant": self.experiment["model"]["variant"]},
@@ -257,22 +300,28 @@ class EngineTrial:
             "experimentId": self.experiment["id"],
             "experimentVersion": self.experiment["version"],
         }
-        policy = {
-            "workspaces": {
-                ws: {
-                    "canonical": ws,
-                    "trusted": tp.get("trusted", True),
-                    "readOnly": tp.get("read_only", False),
-                    "requireApproval": list(tp.get("require_approval", [])),
-                    "grants": [{"id": g["id"], "action": g["action"], "resources": list(g["resources"])} for g in tp.get("grants", [])],
-                    "allowNetworkTools": tp.get("allow_network_tools", False),
-                    "shellTimeoutMs": tp.get("shell_timeout_ms", 30000),
-                    "verify": policy_verify,
-                    "budget": budget,
-                    "telemetry": telemetry,
-                }
+        if self.experiment["provider"]["id"] == "velona":
+            telemetry["accounting"] = {
+                "currency": "INR",
+                "pricing_source": self.experiment["accounting"]["pricing_source"],
+                "price_verified": self.experiment["accounting"]["price_verified"],
             }
+        workspace_policy = {
+            "canonical": ws,
+            "trusted": tp.get("trusted", True),
+            "readOnly": tp.get("read_only", False),
+            "requireApproval": list(tp.get("require_approval", [])),
+            "grants": [{"id": g["id"], "action": g["action"], "resources": list(g["resources"])} for g in tp.get("grants", [])],
+            "allowNetworkTools": tp.get("allow_network_tools", False),
+            "shellTimeoutMs": tp.get("shell_timeout_ms", 30000),
+            "verify": policy_verify,
+            "budget": budget,
+            "telemetry": telemetry,
         }
+        if self.experiment["provider"]["id"] == "velona":
+            # Initial Phase-2 safety: no automatic model retries in Athelia runtime arms.
+            workspace_policy["maxModelRetries"] = 0
+        policy = {"workspaces": {ws: workspace_policy}}
         atomic_write_json(self.runtime / "policy.json", policy)
 
     def prepare(self) -> None:
@@ -311,52 +360,117 @@ class EngineTrial:
             "ATHELIA_RUNTIME_DIR": str(self.runtime),
             "RUNE_PERF_WARN": "0",
         })
-        if exp["provider"]["id"] != "mock":
+        provider_id = exp["provider"]["id"]
+        key_env = None
+        key_val = None
+        if provider_id != "mock":
             key_env = exp["provider"]["api_key_env"]
             key_val = os.environ.get(key_env)
             if not key_val:
                 raise EngineSetupError(f"live provider credentials missing: environment variable {key_env} is not set")
-            env[key_env] = key_val
+            if provider_id != "velona":
+                # Legacy openai-compatible path injects via OpenCode {env:VAR} substitution.
+                env[key_env] = key_val
+            # Velona: credential is passed only to the loopback proxy subprocess env, never to engine.
         if mode == "athelia" and components:
             env["ATHELIA_LAB_IEF_CONFIG"] = str(self.ief_config)
             env["ATHELIA_LAB_IEF_TELEMETRY"] = str(self.ief_log)
             env["ATHELIA_LAB_IEF_EVIDENCE_DIR"] = str(self.engine_dir / "ief-evidence")
+            env["ATHELIA_LAB_IEF_BUDGET_REQUESTS"] = str(exp["limits"]["max_requests"])
         # Remove known live provider env keys defensively (sanitized_process_env already strips most).
         for k in list(env.keys()):
             if k.upper() in ("OPENAI_BASE_URL", "OPENAI_ORG_ID", "ANTHROPIC_BASE_URL", "OPENCODE_MODEL", "OPENCODE_PROVIDER"):
                 env.pop(k, None)
         self.env = env
 
-        mock_env_values = {
-            "MOCK_PORT": str(self.mock_port),
-            "MOCK_LOG": str(self.mock_log),
-            "SCRIPT_FILE": str(self.script_file),
-            "PYTHONUNBUFFERED": "1",
-            "MOCK_DELAY_SECONDS": "0",
-        }
-        if exp.get("provider_routing"):
-            # Offline simulated multi-provider routing lives inside the scripted mock; clearly
-            # labelled simulated decisions, never real provider traffic or billing.
-            atomic_write_json(self.provider_routing_file, exp["provider_routing"])
-            mock_env_values["MOCK_PROVIDER_ROUTING_CONFIG"] = str(self.provider_routing_file)
-        mock_env = sanitized_process_env(mock_env_values)
-        self.mock_out_f = open(self.mock_out, "w", encoding="utf-8")
-        self.mock_err_f = open(self.mock_err, "w", encoding="utf-8")
-        self.mock = subprocess.Popen([sys.executable, str(SCRIPTED_MOCK)], env=mock_env, stdout=self.mock_out_f, stderr=self.mock_err_f, creationflags=CREATE_FLAGS)
-        ok = False
-        deadline = time.time() + 20
-        while time.time() < deadline:
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{self.mock_port}/health", timeout=2) as r:
-                    if r.status == 200:
-                        ok = True
+        # Offline scripted mock is started only for provider.id == "mock"; live trials skip it.
+        if provider_id == "mock":
+            mock_env_values = {
+                "MOCK_PORT": str(self.mock_port),
+                "MOCK_LOG": str(self.mock_log),
+                "SCRIPT_FILE": str(self.script_file),
+                "PYTHONUNBUFFERED": "1",
+                "MOCK_DELAY_SECONDS": "0",
+            }
+            if exp.get("provider_routing"):
+                # Offline simulated multi-provider routing lives inside the scripted mock; clearly
+                # labelled simulated decisions, never real provider traffic or billing.
+                atomic_write_json(self.provider_routing_file, exp["provider_routing"])
+                mock_env_values["MOCK_PROVIDER_ROUTING_CONFIG"] = str(self.provider_routing_file)
+            mock_env = sanitized_process_env(mock_env_values)
+            self.mock_out_f = open(self.mock_out, "w", encoding="utf-8")
+            self.mock_err_f = open(self.mock_err, "w", encoding="utf-8")
+            self.mock = subprocess.Popen([sys.executable, str(SCRIPTED_MOCK)], env=mock_env, stdout=self.mock_out_f, stderr=self.mock_err_f, creationflags=CREATE_FLAGS)
+            ok = False
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{self.mock_port}/health", timeout=2) as r:
+                        if r.status == 200:
+                            ok = True
+                            break
+                except Exception:
+                    if self.mock.poll() is not None:
                         break
-            except Exception:
-                if self.mock.poll() is not None:
-                    break
-                time.sleep(0.15)
-        if not ok:
-            raise EngineSetupError(f"offline scripted mock did not start: {_read_text_tail(self.mock_err)}")
+                    time.sleep(0.15)
+            if not ok:
+                raise EngineSetupError(f"offline scripted mock did not start: {_read_text_tail(self.mock_err)}")
+
+        # Velona: loopback billing-guard proxy. Real key only in proxy subprocess env; proxy
+        # config on disk contains the rate/limit/ledger policy but no credential.
+        if provider_id == "velona":
+            if self.velona_proxy_port is None:
+                raise EngineSetupError("velona proxy port not allocated")
+            ledger_default = self.run_dir.parent / "velona-spend-ledger.json"
+            self.velona_ledger_path = Path(os.environ.get("ATHELIA_VELONA_LEDGER_FILE") or str(ledger_default)).expanduser().resolve()
+            proxy_cfg = {
+                "provider": "velona",
+                "route": exp["provider"]["route"],
+                "upstream_base_url": exp["provider"]["base_url"],
+                "upstream_model_id": exp["model"]["id"],
+                "api_key_env": key_env,
+                "accounting": exp["accounting"],
+                "ledger_file": str(self.velona_ledger_path),
+                "event_log": str(self.velona_proxy_log),
+                "timeout_seconds": 180,
+                "inject_stream_options_include_usage": True,
+                "automatic_fallback": False,
+                "upstream_retries": 0,
+            }
+            proxy_cfg["upstream_model_id"] = exp["model"]["id"]
+            atomic_write_json(self.velona_proxy_config_file, proxy_cfg)
+            proxy_env = sanitized_process_env({
+                "VELONA_PROXY_CONFIG": str(self.velona_proxy_config_file),
+                "VELONA_PROXY_PORT": str(self.velona_proxy_port),
+                "VELONA_PROXY_HOST": "127.0.0.1",
+                "VELONA_PROXY_TOKEN": str(self.velona_local_token),
+                "PYTHONUNBUFFERED": "1",
+                key_env: key_val,
+            })
+            self.proxy_out_f = open(self.engine_dir / "proxy.out", "w", encoding="utf-8")
+            self.proxy_err_f = open(self.engine_dir / "proxy.err", "w", encoding="utf-8")
+            self.proxy = subprocess.Popen([sys.executable, str(VELONA_PROXY)], env=proxy_env, stdout=self.proxy_out_f, stderr=self.proxy_err_f, creationflags=CREATE_FLAGS)
+            ok = False
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                try:
+                    req_h = urllib.request.Request(f"http://127.0.0.1:{self.velona_proxy_port}/health",
+                                                   headers={"Authorization": "Bearer " + str(self.velona_local_token)})
+                    with urllib.request.urlopen(req_h, timeout=2) as r:
+                        if r.status == 200:
+                            ok = True
+                            break
+                except Exception:
+                    if self.proxy.poll() is not None:
+                        break
+                    time.sleep(0.15)
+            if not ok:
+                err_tail = ""
+                try:
+                    err_tail = self.velona_proxy_err_tail = _read_text_tail(self.engine_dir / "proxy.err")
+                except Exception:
+                    pass
+                raise EngineSetupError(f"Velona billing-guard proxy did not start: {err_tail}")
 
         self.serve_out_f = open(self.serve_log, "a", encoding="utf-8")
         try:
@@ -383,7 +497,11 @@ class EngineTrial:
         if not ready:
             raise EngineSetupError(f"opencode serve did not become ready: {_read_text_tail(self.serve_log, 2000)}")
         try:
-            atomic_write_json(self.engine_dir / "pids.json", {"mock": self.mock.pid if self.mock else None, "serve": self.serve.pid if self.serve else None})
+            atomic_write_json(self.engine_dir / "pids.json", {
+                "mock": self.mock.pid if self.mock else None,
+                "serve": self.serve.pid if self.serve else None,
+                "proxy": self.proxy.pid if self.proxy else None,
+            })
         except Exception:
             pass
         time.sleep(0.4)
@@ -481,10 +599,13 @@ class EngineTrial:
         model = exp["model"]
         provider_id = exp["provider"]["id"]
         started_at = time.time()
+        model_spec = {"id": model["id"], "providerID": provider_id}
+        if model["variant"] != "default":
+            model_spec["variant"] = model["variant"]
         st, resp = self.api("POST", "/api/session", {
             "title": f"athelia-lab:{self.trial_id}",
             "agent": "build",
-            "model": {"id": model["id"], "providerID": provider_id, "variant": model["variant"]},
+            "model": model_spec,
         })
         sid = ((resp or {}).get("data") or {}).get("id") if isinstance(resp, dict) and isinstance(resp.get("data"), dict) else None
         if not sid:
@@ -507,7 +628,7 @@ class EngineTrial:
         max_duration = float(lim["max_execution_duration_s"])
         max_steps = int(lim["max_steps"])
         max_requests = int(lim["max_requests"])
-        max_cost = float(lim["max_estimated_cost_usd"])
+        max_cost = float(lim["max_estimated_cost_usd"]) if lim.get("max_estimated_cost_usd") is not None else None
         deadline = prompt_started + max_duration
         seen_perms: set[str] = set()
         idle_confirm = 0
@@ -552,7 +673,7 @@ class EngineTrial:
                         self.limit_triggered = "max_requests"
                         break
                     spent = sum(float(m.get("cost") or 0) for m in assistants)
-                    if spent > max_cost:
+                    if max_cost is not None and spent > max_cost:
                         self.limit_triggered = "max_estimated_cost_usd"
                         break
             if is_runtime and now - last_journal_poll >= 0.4:
@@ -622,8 +743,16 @@ class EngineTrial:
         ief_events = read_jsonl(self.ief_log) if self.ief_log.exists() else []
         mock_requests = read_jsonl(self.mock_log) if self.mock_log.exists() else []
         provider_routing = read_json(self.provider_routing_file) if self.provider_routing_file.exists() else None
+        velona_proxy_events = read_jsonl(self.velona_proxy_log) if self.velona_proxy_log.exists() else []
+        velona_ledger = None
+        if self.velona_ledger_path is not None and Path(self.velona_ledger_path).is_file():
+            try:
+                velona_ledger = read_json(Path(self.velona_ledger_path))
+            except Exception:
+                velona_ledger = None
+        velona_proxy_err_tail = _read_text_tail(self.engine_dir / "proxy.err", 2000) if self.velona_proxy_port else ""
         serve_log_tail = _read_text_tail(self.serve_log, 4000)
-        mock_err_tail = _read_text_tail(self.mock_err, 2000)
+        mock_err_tail = _read_text_tail(self.mock_err, 2000) if self.mock_err.exists() else ""
         idle_msgs = []
         for m in messages:
             if isinstance(m, dict) and m.get("type") == "idle":
@@ -646,6 +775,9 @@ class EngineTrial:
             "ief_events": ief_events,
             "mock_requests": mock_requests,
             "provider_routing": provider_routing,
+            "velona_proxy_events": velona_proxy_events,
+            "velona_ledger": velona_ledger,
+            "velona_proxy_err_tail": velona_proxy_err_tail,
             "serve_log_tail": serve_log_tail,
             "mock_err_tail": mock_err_tail,
             "session_done": session_done,
@@ -677,11 +809,24 @@ class EngineTrial:
                 self.mock = None
         except Exception:
             pass
+        try:
+            if self.proxy is not None:
+                try:
+                    self.proxy.terminate()
+                    self.proxy.wait(timeout=4)
+                except Exception:
+                    try:
+                        self.proxy.kill()
+                    except Exception:
+                        pass
+                self.proxy = None
+        except Exception:
+            pass
         kill_marker_processes(f"athelia-lab-{self.trial_id}")
-        for f in [self.serve_out_f, self.mock_out_f, self.mock_err_f]:
+        for f in [self.serve_out_f, self.mock_out_f, self.mock_err_f, self.proxy_out_f, self.proxy_err_f]:
             try:
                 if f:
                     f.close()
             except Exception:
                 pass
-        self.serve_out_f = self.mock_out_f = self.mock_err_f = None
+        self.serve_out_f = self.mock_out_f = self.mock_err_f = self.proxy_out_f = self.proxy_err_f = None

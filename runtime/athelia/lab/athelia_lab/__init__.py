@@ -25,6 +25,7 @@ FIXTURES_DIR = LAB_ROOT / "fixtures"
 IEF_PLUGIN = LAB_ROOT / "ief" / "athelia-ief.js"
 RUNTIME_PLUGIN = LAB_ROOT.parent / "plugin" / "athelia-runtime.js"
 SCRIPTED_MOCK = LAB_ROOT.parent / "verify" / "scripted_mock.py"
+VELONA_PROXY = Path(__file__).resolve().parent / "velona_proxy.py"
 
 # Experimental IEF component registry. Components are implemented in ief/athelia-ief.js as real
 # OpenCode plugin-hook transformations, installed only in isolated experiment trial configs.
@@ -81,6 +82,37 @@ IEF_COMPONENTS = {
     "structured_task_memory": {
         "description": "Compact revision-aware task-state representation (objective, constraints, files, observed facts, applied changes, remaining work, verification, unresolved failures, evidence, decisions) with observed facts distinct from model interpretations and survival across context compaction.",
         "default_params": {"max_chars": 1800, "include_model_interpretations": True},
+        "extra_params": {},
+    },
+    # ATH-ELIA-IEF-02 experimental execution intelligence components (lab-only, independently toggleable)
+    "execution_task_manager": {
+        "description": "P0 task/phase manager: deterministic execution state (discovery/implementation/verification/recovery/verified_pending_final), observed tool/verification facts only; injects compact state when evidence supports benefit.",
+        "default_params": {"inject_reminder": True},
+        "extra_params": {},
+    },
+    "execution_loop_prevention": {
+        "description": "P0 repeated-call prevention: suppresses only demonstrably redundant identical read results when the current file revision hash and mutation epoch are verified unchanged; never suppresses changed files or side-effecting calls; warns on repeated identical failures.",
+        "default_params": {"min_chars": 80},
+        "extra_params": {},
+    },
+    "execution_verification_guard": {
+        "description": "P0 verification guard: tracks observed verification exit codes, marks verification stale after changes, and injects reminders; never fabricates success evidence or weakens verification.",
+        "default_params": {"inject_reminder": True},
+        "extra_params": {},
+    },
+    "execution_failure_recovery": {
+        "description": "P1 failure-recovery guidance: classifies observed tool failures deterministically and injects concise change-of-approach guidance without replaying side effects or making hidden model calls.",
+        "default_params": {"max_guidance_chars": 450},
+        "extra_params": {},
+    },
+    "execution_effort_allocation": {
+        "description": "P1 adaptive effort allocation based on observed phase/failure/verification state; respects pre-existing explicit reasoning effort selections and never silently overrides them.",
+        "default_params": {"initial": "low", "failure_escalated": "high", "recovery_escalated": "high", "respect_explicit_effort": True, "lock_effort": False},
+        "extra_params": {},
+    },
+    "adaptive_optimization_controller": {
+        "description": "Experimental adaptive activation controller evaluating context consumption, duplicate content, expected reduction, overhead, file freshness, task complexity and remaining budget; enables controlled IEF optimizations only with evidence and records every decision; supports zero_intervention baseline.",
+        "default_params": {"mode": "adaptive", "min_context_tokens_for_memory": 8000, "min_expected_reduction_chars": 400, "min_remaining_budget_fraction": 0.05, "default_budget_requests": 12},
         "extra_params": {},
     },
 }

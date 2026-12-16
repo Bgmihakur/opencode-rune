@@ -343,6 +343,15 @@ def build_summary(run_doc: dict[str, Any], trials: list[dict[str, Any]]) -> dict
     ief_compaction_saved = 0
     ief_hints = 0
     ief_effort = []
+    exp_provider = (run_doc.get("experiment") or {}).get("provider") or {}
+    is_velona = isinstance(exp_provider, dict) and exp_provider.get("id") == "velona"
+    inr_totals = {
+        "currency": "INR", "requests_upstream_attempts": 0, "requests_completed_with_usage": 0,
+        "requests_usage_unavailable_conservative": 0, "requests_failed_conservative": 0,
+        "budget_rejections_before_dispatch": 0, "calculated_provider_usage_cost_inr": 0.0,
+        "conservative_charge_from_events_inr": 0.0, "total_inference_expenditure_inr": 0.0,
+        "fresh_input_tokens": 0, "cached_input_tokens": 0, "reasoning_tokens": 0, "output_tokens": 0,
+    }
     for t in trials:
         tid = t.get("task_id", "unknown")
         cls = t.get("classification", "infra_error")
@@ -390,6 +399,23 @@ def build_summary(run_doc: dict[str, Any], trials: list[dict[str, Any]]) -> dict
         pt["duration_ms"] += int(dur or 0)
         if cls != "infra_error" and t.get("reproducibility_digest"):
             pt["digests"].append(t["reproducibility_digest"])
+        va = (t.get("measurements") or {}).get("velona_accounting")
+        if isinstance(va, dict) and va.get("status") == "measured_velona_proxy_inr_accounting":
+            req = va.get("requests") or {}
+            inr_totals["requests_upstream_attempts"] += int(req.get("proxy_upstream_attempts") or 0)
+            inr_totals["requests_completed_with_usage"] += int(req.get("completed_with_usage") or 0)
+            inr_totals["requests_usage_unavailable_conservative"] += int(req.get("usage_unavailable_conservative") or 0)
+            inr_totals["requests_failed_conservative"] += int(req.get("upstream_or_transport_failures_conservative") or 0)
+            inr_totals["budget_rejections_before_dispatch"] += int(req.get("budget_rejections_before_dispatch") or 0)
+            ct = va.get("cost_totals") or {}
+            inr_totals["calculated_provider_usage_cost_inr"] += float(ct.get("calculated_provider_usage_cost_inr") or 0.0)
+            inr_totals["conservative_charge_from_events_inr"] += float(ct.get("conservative_charge_from_events_inr") or 0.0)
+            inr_totals["total_inference_expenditure_inr"] += float(ct.get("total_inference_expenditure_inr") or 0.0)
+            tt = va.get("token_totals") or {}
+            for src, dst in (("fresh_input_tokens", "fresh_input_tokens"), ("cached_input_tokens", "cached_input_tokens"),
+                             ("reasoning_tokens", "reasoning_tokens"), ("output_tokens", "output_tokens")):
+                inr_totals[dst] += int(tt.get(src) or 0)
+            pt["cost_inr"] = round(float(pt.get("cost_inr") or 0.0) + float((va.get("cost_totals") or {}).get("calculated_provider_usage_cost_inr") or 0.0), 6)
         ief = (t.get("measurements") or {}).get("ief") or {}
         for ev in ief.get("events") or []:
             name = ev.get("event") or "unknown"
@@ -403,6 +429,8 @@ def build_summary(run_doc: dict[str, Any], trials: list[dict[str, Any]]) -> dict
             elif name == "adaptive_effort.selected":
                 ief_effort.append({"requestIndex": ev.get("requestIndex"), "effort": ev.get("effort"), "reason": ev.get("reason")})
     total_usage["cost_usd"] = round(total_usage["cost_usd"], 9)
+    for k in ("calculated_provider_usage_cost_inr", "conservative_charge_from_events_inr", "total_inference_expenditure_inr"):
+        inr_totals[k] = round(inr_totals[k], 6)
     for pt in per_task.values():
         pt["cost_usd"] = round(pt["cost_usd"], 9)
         pt["success_rate"] = pt["success"] / pt["trials"] if pt["trials"] else 0.0
@@ -442,7 +470,10 @@ def build_summary(run_doc: dict[str, Any], trials: list[dict[str, Any]]) -> dict
             "model_steps": total_steps,
             "tool_operations": total_tool_ops,
             "duration_ms": total_duration_ms,
+            **({"cost_inr": inr_totals["calculated_provider_usage_cost_inr"],
+                "total_inference_expenditure_inr": inr_totals["total_inference_expenditure_inr"]} if is_velona else {}),
         },
+        "velona_inr_accounting": inr_totals if is_velona else None,
         "per_task": per_task,
         "reproducibility": {
             "consistent": all(per_task_consistent) if per_task_consistent else None,
@@ -457,8 +488,12 @@ def build_summary(run_doc: dict[str, Any], trials: list[dict[str, Any]]) -> dict
             "failure_hints_injected": ief_hints,
             "effort_decisions": ief_effort,
         },
-        "offline_mock_only": True,
-        "evidence_scope": "Offline scripted-mock results validate laboratory correctness only; they are not evidence of real model intelligence.",
+        "offline_mock_only": not is_velona,
+        "evidence_scope": (
+            "Genuine provider trials routed through the local Velona billing-guard proxy. Outcomes depend on the live provider/model; results are not scripted-mock evidence. Provider-reported usage and independently calculated INR cost are recorded separately from any wallet statement."
+            if is_velona else
+            "Offline scripted-mock results validate laboratory correctness only; they are not evidence of real model intelligence."
+        ),
     }
     return summary
 

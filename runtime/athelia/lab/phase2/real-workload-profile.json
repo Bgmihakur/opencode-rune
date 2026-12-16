@@ -1,0 +1,254 @@
+{
+  "schema_version": "athelia.velona.real_workload_profile.v1",
+  "id": "ATH-ELIA-REAL-WORKLOAD-01-offline-synthetic-profile",
+  "data_classification": "offline_synthetic_profile_no_live_requests_no_spend",
+  "observed_deepseek_workload": {
+    "requests": 29832,
+    "avg_fresh_input_tokens_per_request": 3416,
+    "avg_cached_input_tokens_per_request": 408890,
+    "avg_output_tokens_per_request": 751,
+    "reported_input_cache_hit_rate_percent": 99.17,
+    "derived_avg_input_tokens_per_request": 412306,
+    "derived_cached_share_fraction": 0.991715,
+    "derived_fresh_share_fraction": 0.008285,
+    "dashboard_model_label": "deepseek-v4.1-flash",
+    "provenance_status": "observed_founder_account_data_not_velona_verified"
+  },
+  "observed_source": "founder-provided OpenCode Go dashboard screenshots (2026-12-16), DeepSeek usage; NOT Velona measurements and NOT independently re-measured by this lab",
+  "synthetic_content_only": true,
+  "live_requests_performed": false,
+  "spend_inr": 0.0,
+  "full_volume_paid_replay_authorized": false,
+  "purpose": [
+    "investigate cache preservation (prefix retention and invalidation risk) on synthetic content",
+    "investigate prefix stability between consecutive synthetic requests",
+    "compute economic sensitivity using the supplied Velona rate card without inventing cached rates",
+    "support future separately-authorized cache-heavy experiment design without reproducing 29,832 paid requests"
+  ],
+  "prefix_stability_and_cache_preservation": {
+    "synthetic_requests_analyzed": 8,
+    "synthetic_content_only": true,
+    "metric_definition": "strict_byte_prefix_lcp_bytes compares full serialized message arrays between consecutive synthetic requests; estimated-token/latency/cache-hit effects are not provider-verified",
+    "static_system_tools_prefix_bytes": 7493,
+    "stable_prefix_dynamic_tail": {
+      "pairs": [
+        {
+          "pair": "0->1",
+          "previous_request_bytes": 7882,
+          "current_request_bytes": 14034,
+          "strict_byte_prefix_lcp_bytes": 7882,
+          "strict_byte_prefix_retention_fraction": 1.0,
+          "static_system_tools_prefix_retained": true,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "1->2",
+          "previous_request_bytes": 14034,
+          "current_request_bytes": 20186,
+          "strict_byte_prefix_lcp_bytes": 14034,
+          "strict_byte_prefix_retention_fraction": 1.0,
+          "static_system_tools_prefix_retained": true,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "2->3",
+          "previous_request_bytes": 20186,
+          "current_request_bytes": 26338,
+          "strict_byte_prefix_lcp_bytes": 20186,
+          "strict_byte_prefix_retention_fraction": 1.0,
+          "static_system_tools_prefix_retained": true,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "3->4",
+          "previous_request_bytes": 26338,
+          "current_request_bytes": 32490,
+          "strict_byte_prefix_lcp_bytes": 26338,
+          "strict_byte_prefix_retention_fraction": 1.0,
+          "static_system_tools_prefix_retained": true,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "4->5",
+          "previous_request_bytes": 32490,
+          "current_request_bytes": 38642,
+          "strict_byte_prefix_lcp_bytes": 32490,
+          "strict_byte_prefix_retention_fraction": 1.0,
+          "static_system_tools_prefix_retained": true,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "5->6",
+          "previous_request_bytes": 38642,
+          "current_request_bytes": 44794,
+          "strict_byte_prefix_lcp_bytes": 38642,
+          "strict_byte_prefix_retention_fraction": 1.0,
+          "static_system_tools_prefix_retained": true,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "6->7",
+          "previous_request_bytes": 44794,
+          "current_request_bytes": 50946,
+          "strict_byte_prefix_lcp_bytes": 44794,
+          "strict_byte_prefix_retention_fraction": 1.0,
+          "static_system_tools_prefix_retained": true,
+          "static_base_instructions_prefix_retained": true
+        }
+      ],
+      "mean_strict_byte_prefix_retention_fraction": 1.0,
+      "min_strict_byte_prefix_retention_fraction": 1.0,
+      "static_system_tools_prefix_retained_pairs": 7,
+      "static_base_instructions_prefix_retained_pairs": 7,
+      "total_pairs": 7
+    },
+    "dynamic_content_in_first_system_block_risk": {
+      "pairs": [
+        {
+          "pair": "0->1",
+          "previous_request_bytes": 8784,
+          "current_request_bytes": 14936,
+          "strict_byte_prefix_lcp_bytes": 2439,
+          "strict_byte_prefix_retention_fraction": 0.277664,
+          "static_system_tools_prefix_retained": false,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "1->2",
+          "previous_request_bytes": 14936,
+          "current_request_bytes": 21088,
+          "strict_byte_prefix_lcp_bytes": 2439,
+          "strict_byte_prefix_retention_fraction": 0.163297,
+          "static_system_tools_prefix_retained": false,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "2->3",
+          "previous_request_bytes": 21088,
+          "current_request_bytes": 27240,
+          "strict_byte_prefix_lcp_bytes": 2439,
+          "strict_byte_prefix_retention_fraction": 0.115658,
+          "static_system_tools_prefix_retained": false,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "3->4",
+          "previous_request_bytes": 27240,
+          "current_request_bytes": 33392,
+          "strict_byte_prefix_lcp_bytes": 2439,
+          "strict_byte_prefix_retention_fraction": 0.089537,
+          "static_system_tools_prefix_retained": false,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "4->5",
+          "previous_request_bytes": 33392,
+          "current_request_bytes": 39544,
+          "strict_byte_prefix_lcp_bytes": 2439,
+          "strict_byte_prefix_retention_fraction": 0.073041,
+          "static_system_tools_prefix_retained": false,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "5->6",
+          "previous_request_bytes": 39544,
+          "current_request_bytes": 45696,
+          "strict_byte_prefix_lcp_bytes": 2439,
+          "strict_byte_prefix_retention_fraction": 0.061678,
+          "static_system_tools_prefix_retained": false,
+          "static_base_instructions_prefix_retained": true
+        },
+        {
+          "pair": "6->7",
+          "previous_request_bytes": 45696,
+          "current_request_bytes": 51848,
+          "strict_byte_prefix_lcp_bytes": 2439,
+          "strict_byte_prefix_retention_fraction": 0.053374,
+          "static_system_tools_prefix_retained": false,
+          "static_base_instructions_prefix_retained": true
+        }
+      ],
+      "mean_strict_byte_prefix_retention_fraction": 0.119178,
+      "min_strict_byte_prefix_retention_fraction": 0.053374,
+      "static_system_tools_prefix_retained_pairs": 0,
+      "static_base_instructions_prefix_retained_pairs": 7,
+      "total_pairs": 7
+    },
+    "finding": "Appending only dynamic tail messages preserves all prior message bytes as a prefix (synthetic retention 1.0), whereas appending dynamic state after the static base inside the first system block collapses strict byte-prefix retention to the static base instructions of that block and breaks the full static system/tools prefix. This is an offline synthetic stress profile, not a Velona cache measurement.",
+    "cache_preservation_disclosure": "No provider cache-hit claim is made. Prefix-preservation risk is measured on synthetic serializations only; cached-input pricing was not provided by Velona (conservatively charged at full input rate in cost math)."
+  },
+  "economic_sensitivity": {
+    "currency": "INR",
+    "basis": "founder_supplied_velona_model_card_rates_price_verified_false",
+    "pricing_source": "founder_provided_velona_model_card_2026-12-16",
+    "price_verified": false,
+    "rates_per_million_tokens_inr": {
+      "input": 3.367,
+      "output": 43.567,
+      "cached_input": null
+    },
+    "observed_distribution_used": {
+      "avg_fresh_input_tokens_per_request": 3416,
+      "avg_cached_input_tokens_per_request": 408890,
+      "avg_output_tokens_per_request": 751,
+      "requests_full_observed_volume": 29832
+    },
+    "conservative_cost_per_avg_request_inr": 1.420953,
+    "conservative_full_observed_volume_projection_inr": 42389.87,
+    "wallet_balance_inr": 36.0,
+    "full_volume_projection_exceeds_wallet": true,
+    "full_volume_paid_replay_authorized": false,
+    "full_volume_paid_replay_note": "Arithmetic projection only. Do NOT attempt to reproduce the full 29,832-request or ~412k-token-per-request volume through paid inference; it exceeds wallet and per-request caps.",
+    "synthetic_average_request_reservation": {
+      "estimated_input_tokens": 412306,
+      "requested_max_output_tokens": 751,
+      "estimated_reservation_inr": 1.420954,
+      "reservation_method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
+      "billing_uncertainty_disclosed": true
+    },
+    "average_request_exceeds_max_per_request_cap_inr": 0.2,
+    "average_request_would_be_refused_by_proxy_before_dispatch": true,
+    "initial_spending_target_inr": 0.5,
+    "sensitivity_scenarios": [
+      {
+        "id": "conservative_unknown_cached_rate_charged_at_input_rate",
+        "cached_rate_inr_per_million": 3.367,
+        "rate_status": "conservative_policy_because_cached_price_not_provided",
+        "cost_per_avg_request_inr": 1.420953,
+        "full_29832_request_projection_inr": 42389.87,
+        "authorized": false
+      },
+      {
+        "id": "hypothetical_cached_rate_50pct_of_input",
+        "cached_rate_inr_per_million": 1.6835,
+        "rate_status": "hypothetical_sensitivity_only_not_provider_quote_not_configured",
+        "cost_per_avg_request_inr": 0.732587,
+        "full_29832_request_projection_inr": 21854.54,
+        "authorized": false
+      },
+      {
+        "id": "hypothetical_cached_rate_10pct_of_input",
+        "cached_rate_inr_per_million": 0.3367,
+        "rate_status": "hypothetical_sensitivity_only_not_provider_quote_not_configured",
+        "cost_per_avg_request_inr": 0.181894,
+        "full_29832_request_projection_inr": 5426.26,
+        "authorized": false
+      },
+      {
+        "id": "hypothetical_cached_rate_1pct_of_input",
+        "cached_rate_inr_per_million": 0.03367,
+        "rate_status": "hypothetical_sensitivity_only_not_provider_quote_not_configured",
+        "cost_per_avg_request_inr": 0.057988,
+        "full_29832_request_projection_inr": 1729.9,
+        "authorized": false
+      }
+    ],
+    "interpretation": "With cached-input price unknown, the conservative ledger charges cached tokens at the full input rate; cache hits therefore do not reduce calculated cost until provider evidence changes the rate. The hypothetical rows show why verifying the cached-input rate matters economically, but they are not provider quotes and are not configured in accounting. A single observed-average synthetic request would already exceed the current per-request cap and be refused locally before dispatch."
+  },
+  "recommended_next_experiment_guardrails": [
+    "Never replay the observed full volume (29,832 requests) or observed-average ~412k-token requests through paid inference.",
+    "Any future cache-heavy live experiment requires separate founder approval, an explicit budget ceiling, synthetic fixtures and verification of the cached-input rate via qualification/wallet evidence.",
+    "Preserve the static system/tool prefix byte-for-byte; place dynamic task state only in a tail block so strict prefix retention is not reduced.",
+    "Measure provider cache reporting and wallet reconciliation empirically before claiming any cache-related savings."
+  ]
+}

@@ -148,9 +148,15 @@ real inference savings, provider cache hits or quality claims.
 `runtime/athelia/lab/run_overnight_campaign.py` runs the ATH-ELIA-EXPERIMENT-01 offline
 integration campaign (configurations A-F, benchmark smoke, bounded stress scenarios) and
 `runtime/athelia/lab/plan_genuine_experiment.py` computes budget-configurable plans for a future
-separately authorized genuine model experiment without executing inference. Real provider routing
-and ATH-ELIA-IEF-02 execution optimization remain unimplemented; the optional `provider_routing`
-field is a clearly labelled simulated-offline mock feature only.
+separately authorized genuine model experiment without executing inference. `runtime/athelia/lab/run_velona_phase2.py`
+prepares the gated Velona AI Phase-02 path: loopback billing-guard proxy with temporary per-trial
+local auth, env-only credentials, INR rate card/ledger with pre-dispatch reservations and cumulative
+limits, frozen six-task smoke arms A/B/C, Q1-Q6 qualification and explicit wallet reconciliation.
+The optional `provider_routing` field remains a clearly labelled simulated-offline mock feature;
+real multi-provider routing is still unimplemented. Experimental ATH-ELIA-IEF-02 execution
+intelligence (task manager, loop-prevention, verification guard, failure-recovery guidance,
+effort allocation and adaptive activation controller/zero-intervention baseline) is implemented
+only in the opt-in lab plugin and remains disabled by default.
 
 ## Verification (offline, loopback only)
 

@@ -1,0 +1,470 @@
+{
+  "schema_version": "athelia.velona.qualification_plan.v1",
+  "id": "velona-phase2-qualification-2026-12-16",
+  "version": "1.0.0",
+  "provider": {
+    "id": "velona",
+    "route": "velona-gateway-v1",
+    "base_url": "https://velona.in/gateway/v1",
+    "api_key_env": "VELONA_API_KEY"
+  },
+  "model": {
+    "id": "deepseek/deepseek-v4.1-flash-1214",
+    "revision": "founder-card-2026-12-16-unverified",
+    "variant": "default",
+    "parameters": {},
+    "reasoning": {
+      "enabled": false,
+      "effort": null
+    },
+    "context": {
+      "instructions": [],
+      "max_output_tokens": 2048,
+      "max_context_tokens": 1049000
+    }
+  },
+  "accounting": {
+    "currency": "INR",
+    "pricing_source": "founder_provided_velona_model_card_2026-12-16",
+    "price_verified": false,
+    "rates_per_million_tokens": {
+      "input": 3.367,
+      "output": 43.567,
+      "cached_input": null,
+      "cache_write": null
+    },
+    "unknown_rate_policy": "conservative_cached_as_input_reasoning_as_output_or_completion_until_provider_evidence",
+    "limits": {
+      "wallet_balance_inr": 36.0,
+      "max_cumulative_spend_inr": 2.0,
+      "max_per_request_inr": 0.2,
+      "stop_buffer_inr": 0.05,
+      "default_max_output_tokens": 512,
+      "max_output_tokens_per_request": 2048,
+      "input_upper_bound_overhead_fixed_tokens": 512,
+      "input_upper_bound_overhead_per_message": 48,
+      "input_upper_bound_overhead_per_tool": 64,
+      "initial_spending_target_inr": 0.5,
+      "require_usage_reporting": true,
+      "max_retries": 0,
+      "max_concurrent_paid_requests": 1
+    }
+  },
+  "sequence": [
+    {
+      "order": "Q1",
+      "probe_id": "Q1_text_generation",
+      "purpose": "minimal text generation and model identity"
+    },
+    {
+      "order": "Q2",
+      "probe_id": "Q2_streaming",
+      "purpose": "streaming and terminal usage reporting"
+    },
+    {
+      "order": "Q3",
+      "probe_id": "Q3_tool_calling",
+      "purpose": "structured tool calling"
+    },
+    {
+      "order": "Q4",
+      "probe_id": "Q4_multi_turn_tool_result",
+      "purpose": "multi-turn tool-result continuation"
+    },
+    {
+      "order": "Q5",
+      "probe_id": "Q5_repeated_prefix_cache_reporting",
+      "purpose": "repeated-prefix cache reporting if supported"
+    },
+    {
+      "order": "Q6",
+      "probe_id": "wallet_reconciliation",
+      "purpose": "wallet deduction reconciliation with explicit before/after balance evidence"
+    }
+  ],
+  "probes": [
+    {
+      "id": "Q1_text_generation",
+      "kind": "text",
+      "stream": false,
+      "max_tokens": 24,
+      "request_body": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Reply with the single word: OK"
+          }
+        ],
+        "max_tokens": 24,
+        "stream": false
+      },
+      "estimated_worst_case_cost_inr": 0.00343,
+      "estimate_detail": {
+        "schema_version": "athelia.velona.estimate.v1",
+        "currency": "INR",
+        "input_estimate": {
+          "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
+          "request_utf8_bytes": 148,
+          "message_count": 1,
+          "tool_count": 0,
+          "overhead_fixed_tokens": 512,
+          "overhead_per_message_tokens": 48,
+          "overhead_per_tool_tokens": 64,
+          "template_tool_overhead_tokens": 560,
+          "estimated_input_tokens": 708,
+          "includes_system_prompts_tools_history": true,
+          "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
+        },
+        "requested_max_output_tokens": 24,
+        "default_max_output_tokens": 512,
+        "max_output_tokens_per_request": 2048,
+        "output_tokens_exceed_cap": false,
+        "output_tokens_missing_in_request": false,
+        "rates_used": {
+          "input_per_million_inr": 3.367,
+          "output_per_million_inr": 43.567
+        },
+        "estimated_input_cost_inr": 0.002384,
+        "estimated_output_cost_inr": 0.001046,
+        "reservation_inr": 0.00343,
+        "reservation_decimal": "0.003430",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "billing_uncertainty_disclosed": true,
+        "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
+      }
+    },
+    {
+      "id": "Q2_streaming",
+      "kind": "streaming",
+      "stream": true,
+      "max_tokens": 24,
+      "request_body": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Count from 1 to 3 separated by spaces."
+          }
+        ],
+        "max_tokens": 24,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "estimated_worst_case_cost_inr": 0.003588,
+      "estimate_detail": {
+        "schema_version": "athelia.velona.estimate.v1",
+        "currency": "INR",
+        "input_estimate": {
+          "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
+          "request_utf8_bytes": 195,
+          "message_count": 1,
+          "tool_count": 0,
+          "overhead_fixed_tokens": 512,
+          "overhead_per_message_tokens": 48,
+          "overhead_per_tool_tokens": 64,
+          "template_tool_overhead_tokens": 560,
+          "estimated_input_tokens": 755,
+          "includes_system_prompts_tools_history": true,
+          "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
+        },
+        "requested_max_output_tokens": 24,
+        "default_max_output_tokens": 512,
+        "max_output_tokens_per_request": 2048,
+        "output_tokens_exceed_cap": false,
+        "output_tokens_missing_in_request": false,
+        "rates_used": {
+          "input_per_million_inr": 3.367,
+          "output_per_million_inr": 43.567
+        },
+        "estimated_input_cost_inr": 0.002543,
+        "estimated_output_cost_inr": 0.001046,
+        "reservation_inr": 0.003588,
+        "reservation_decimal": "0.003588",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "billing_uncertainty_disclosed": true,
+        "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
+      }
+    },
+    {
+      "id": "Q3_tool_calling",
+      "kind": "tool_calling",
+      "stream": false,
+      "max_tokens": 64,
+      "request_body": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Call the record_qualification_probe tool exactly once with value 'athelia-phase2'."
+          }
+        ],
+        "max_tokens": 64,
+        "stream": false,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "record_qualification_probe",
+              "description": "Record a qualification probe value. Use this tool when asked to record a value.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "value"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "estimated_worst_case_cost_inr": 0.006466,
+      "estimate_detail": {
+        "schema_version": "athelia.velona.estimate.v1",
+        "currency": "INR",
+        "input_estimate": {
+          "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
+          "request_utf8_bytes": 468,
+          "message_count": 1,
+          "tool_count": 1,
+          "overhead_fixed_tokens": 512,
+          "overhead_per_message_tokens": 48,
+          "overhead_per_tool_tokens": 64,
+          "template_tool_overhead_tokens": 624,
+          "estimated_input_tokens": 1092,
+          "includes_system_prompts_tools_history": true,
+          "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
+        },
+        "requested_max_output_tokens": 64,
+        "default_max_output_tokens": 512,
+        "max_output_tokens_per_request": 2048,
+        "output_tokens_exceed_cap": false,
+        "output_tokens_missing_in_request": false,
+        "rates_used": {
+          "input_per_million_inr": 3.367,
+          "output_per_million_inr": 43.567
+        },
+        "estimated_input_cost_inr": 0.003677,
+        "estimated_output_cost_inr": 0.002789,
+        "reservation_inr": 0.006466,
+        "reservation_decimal": "0.006466",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "billing_uncertainty_disclosed": true,
+        "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
+      }
+    },
+    {
+      "id": "Q4_multi_turn_tool_result",
+      "kind": "multi_turn_tool_result",
+      "stream": false,
+      "max_tokens": 64,
+      "request_body": {
+        "model": "deepseek/deepseek-v4.1-flash-1214",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Use record_qualification_probe with value 'athelia-phase2', then confirm."
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "call_probe_1",
+                "type": "function",
+                "function": {
+                  "name": "record_qualification_probe",
+                  "arguments": "{\"value\":\"athelia-phase2\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_probe_1",
+            "content": "{\"recorded\":true,\"value\":\"athelia-phase2\"}"
+          },
+          {
+            "role": "user",
+            "content": "Confirm the tool result in one short sentence."
+          }
+        ],
+        "max_tokens": 64,
+        "stream": false,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "record_qualification_probe",
+              "description": "Record a qualification probe value. Use this tool when asked to record a value.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "value"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "estimated_worst_case_cost_inr": 0.008149,
+      "estimate_detail": {
+        "schema_version": "athelia.velona.estimate.v1",
+        "currency": "INR",
+        "input_estimate": {
+          "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
+          "request_utf8_bytes": 824,
+          "message_count": 4,
+          "tool_count": 1,
+          "overhead_fixed_tokens": 512,
+          "overhead_per_message_tokens": 48,
+          "overhead_per_tool_tokens": 64,
+          "template_tool_overhead_tokens": 768,
+          "estimated_input_tokens": 1592,
+          "includes_system_prompts_tools_history": true,
+          "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
+        },
+        "requested_max_output_tokens": 64,
+        "default_max_output_tokens": 512,
+        "max_output_tokens_per_request": 2048,
+        "output_tokens_exceed_cap": false,
+        "output_tokens_missing_in_request": false,
+        "rates_used": {
+          "input_per_million_inr": 3.367,
+          "output_per_million_inr": 43.567
+        },
+        "estimated_input_cost_inr": 0.005361,
+        "estimated_output_cost_inr": 0.002789,
+        "reservation_inr": 0.008149,
+        "reservation_decimal": "0.008149",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "billing_uncertainty_disclosed": true,
+        "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
+      }
+    },
+    {
+      "id": "Q5_repeated_prefix_cache_reporting",
+      "kind": "repeated_prefix",
+      "stream": false,
+      "max_tokens": 16,
+      "request_bodies": [
+        {
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Stable prefix audit for cache reporting. Repeat the word OK after reading this stable prefix: athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix- Reply with OK only."
+            }
+          ],
+          "max_tokens": 16,
+          "stream": false
+        },
+        {
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Stable prefix audit for cache reporting. Repeat the word OK after reading this stable prefix: athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix- Reply with OK only."
+            }
+          ],
+          "max_tokens": 16,
+          "stream": false
+        }
+      ],
+      "estimated_worst_case_cost_inr": 0.013396,
+      "estimate_detail": [
+        {
+          "schema_version": "athelia.velona.estimate.v1",
+          "currency": "INR",
+          "input_estimate": {
+            "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
+            "request_utf8_bytes": 1222,
+            "message_count": 1,
+            "tool_count": 0,
+            "overhead_fixed_tokens": 512,
+            "overhead_per_message_tokens": 48,
+            "overhead_per_tool_tokens": 64,
+            "template_tool_overhead_tokens": 560,
+            "estimated_input_tokens": 1782,
+            "includes_system_prompts_tools_history": true,
+            "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
+          },
+          "requested_max_output_tokens": 16,
+          "default_max_output_tokens": 512,
+          "max_output_tokens_per_request": 2048,
+          "output_tokens_exceed_cap": false,
+          "output_tokens_missing_in_request": false,
+          "rates_used": {
+            "input_per_million_inr": 3.367,
+            "output_per_million_inr": 43.567
+          },
+          "estimated_input_cost_inr": 0.006,
+          "estimated_output_cost_inr": 0.000698,
+          "reservation_inr": 0.006698,
+          "reservation_decimal": "0.006698",
+          "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+          "billing_uncertainty_disclosed": true,
+          "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
+        },
+        {
+          "schema_version": "athelia.velona.estimate.v1",
+          "currency": "INR",
+          "input_estimate": {
+            "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
+            "request_utf8_bytes": 1222,
+            "message_count": 1,
+            "tool_count": 0,
+            "overhead_fixed_tokens": 512,
+            "overhead_per_message_tokens": 48,
+            "overhead_per_tool_tokens": 64,
+            "template_tool_overhead_tokens": 560,
+            "estimated_input_tokens": 1782,
+            "includes_system_prompts_tools_history": true,
+            "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
+          },
+          "requested_max_output_tokens": 16,
+          "default_max_output_tokens": 512,
+          "max_output_tokens_per_request": 2048,
+          "output_tokens_exceed_cap": false,
+          "output_tokens_missing_in_request": false,
+          "rates_used": {
+            "input_per_million_inr": 3.367,
+            "output_per_million_inr": 43.567
+          },
+          "estimated_input_cost_inr": 0.006,
+          "estimated_output_cost_inr": 0.000698,
+          "reservation_inr": 0.006698,
+          "reservation_decimal": "0.006698",
+          "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+          "billing_uncertainty_disclosed": true,
+          "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
+        }
+      ],
+      "cached_input_pricing_note": "probe records cache reporting if supported; absence does not fail but is reported"
+    }
+  ],
+  "estimated_max_qualification_cost_inr": 0.035029,
+  "qualification_ceiling_inr": 2.0,
+  "initial_spending_target_inr": 0.5,
+  "wallet_balance_inr": 36.0,
+  "fits_under_ceiling": true,
+  "fits_under_initial_target": true,
+  "max_per_request_inr": 0.2,
+  "automatic_provider_fallback": false,
+  "max_retries": 0,
+  "max_concurrent_paid_requests": 1,
+  "input_reservation_method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption_not_provider_verified_tokenizer",
+  "billing_uncertainty_disclosed": true,
+  "note": "Worst-case sum of upper-bound-style pre-dispatch reservations using provided rate card and enforced output caps; residual billing uncertainty remains until qualification/wallet reconciliation. No live request has been made by preparation."
+}

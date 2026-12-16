@@ -44,7 +44,7 @@ try {
   console.error("[athelia-ief] node import failure", String(err));
 }
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const TELEMETRY = (process.env.ATHELIA_LAB_IEF_TELEMETRY || "").trim();
 const CONFIG_PATH = (process.env.ATHELIA_LAB_IEF_CONFIG || "").trim();
 const EVIDENCE_DIR_ENV = (process.env.ATHELIA_LAB_IEF_EVIDENCE_DIR || process.env.ATHELIA_IEF_EVIDENCE_DIR || "").trim();
@@ -53,6 +53,18 @@ const NEW_COMPONENTS = new Set([
   "context_accounting", "revision_file_cache", "tool_output_reduction",
   "context_deduplication", "prefix_cache_optimization", "structured_task_memory",
 ]);
+const EXEC_COMPONENTS = new Set([
+  "execution_task_manager", "execution_loop_prevention", "execution_verification_guard",
+  "execution_failure_recovery", "execution_effort_allocation", "adaptive_optimization_controller",
+]);
+const CONTROLLED_TARGETS = [
+  "tool_output_reduction", "revision_file_cache", "context_deduplication", "structured_task_memory",
+  "execution_task_manager", "execution_loop_prevention", "execution_failure_recovery", "execution_verification_guard",
+  "execution_effort_allocation",
+];
+const EXECUTION_STATE_MARKER = "[ief: execution_state";
+const VERIFICATION_GUARD_PREFIX = "[ief: execution_verification_guard]";
+const FAILURE_RECOVERY_PREFIX = "[ief: execution_failure_recovery]";
 const MUTATION_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"]);
 const SEARCH_TOOLS = new Set(["grep", "glob"]);
 const SHELL_TOOLS = new Set(["shell", "bash", "execute"]);
@@ -86,6 +98,7 @@ const COMPONENTS = new Map(CONFIG.components.map((c) => [c.id, c.params]));
 function has(id) { return COMPONENTS.has(id); }
 function params(id) { return COMPONENTS.get(id) || {}; }
 function hasAnyNew() { for (const id of NEW_COMPONENTS) if (has(id)) return true; return false; }
+function hasAnyExec() { for (const id of EXEC_COMPONENTS) if (has(id)) return true; return false; }
 function hasAny() { return COMPONENTS.size > 0; }
 function nowMs() { return Date.now(); }
 function hrMs() { try { return Number(process.hrtime.bigint()) / 1e6; } catch { return nowMs(); } }
@@ -249,7 +262,9 @@ function categorizeContext(context, tokenizerMode = "auto") {
   for (const part of system) {
     const txt = typeof part === "string" ? part : String((part && part.text) || "");
     if (!txt) continue;
-    if (txt.includes(TASK_MEMORY_MARKER) || txt.startsWith(FAILURE_HINT_PREFIX)) addToCategory(cats, "generated_summaries", txt, tokenizerMode);
+    if (txt.includes(TASK_MEMORY_MARKER) || txt.startsWith(FAILURE_HINT_PREFIX)
+      || txt.startsWith(EXECUTION_STATE_MARKER) || txt.startsWith(VERIFICATION_GUARD_PREFIX) || txt.startsWith(FAILURE_RECOVERY_PREFIX)
+      || txt.startsWith("[ief: execution_loop_prevention")) addToCategory(cats, "generated_summaries", txt, tokenizerMode);
     else addToCategory(cats, "system_instructions", txt, tokenizerMode);
   }
   const tools = context && context.tools;
@@ -1537,14 +1552,39 @@ const STATES = new Map();
 function workspaceRootDir() {
   try { return realpathOrResolve(process.cwd()); } catch { return process.cwd(); }
 }
+function newExecutionState() {
+  return {
+    phase: "discovery",
+    mutationEpoch: 0,
+    editCount: 0,
+    toolCalls: 0,
+    verification: {
+      status: "not_run", command: null, commandSha256: null, exitCode: null, callID: null, attempts: 0,
+      changesSince: 0, lastVerifiedMutationEpoch: null, triedAfterChange: false,
+    },
+    lastFailure: null,
+    failureHistory: [],
+    failureSignatureCounts: new Map(),
+    repeatedReadRecords: new Map(),
+    loopSuppressed: 0,
+    guidance: null,
+    guidancePending: false,
+    phaseTransitions: 0,
+    stateSnapshots: 0,
+  };
+}
 function sessionState(sessionID) {
   const key = String(sessionID || "unknown");
   let st = STATES.get(key);
   if (!st) {
     st = {
       requestIndex: 0, seenOutputs: new Map(), pendingFailure: null, lastFailure: null,
-      fileCache: null, taskMemory: null, prefixPrev: null, hookStats: { contextCalls: 0, contextMs: 0, toolCalls: 0, toolMs: 0, beforeCalls: 0, beforeMs: 0, maxRssBytes: 0 },
+      fileCache: null, taskMemory: null, prefixPrev: null,
+      execution: newExecutionState(),
+      controller: { contextDecisions: null, toolDecisions: null, lastMetrics: null, decisionsCount: 0, deniedCounts: {} },
+      hookStats: { contextCalls: 0, contextMs: 0, toolCalls: 0, toolMs: 0, beforeCalls: 0, beforeMs: 0, maxRssBytes: 0 },
     };
+    st._sessionID = key;
     STATES.set(key, st);
   }
   return st;
@@ -1586,6 +1626,270 @@ function taskMemoryFor(st, sessionID) {
     });
   }
   return st.taskMemory;
+}
+
+// ------------------------------------------------------------------------------------------------
+// ATH-ELIA-IEF-02 execution intelligence helpers (experimental, lab-only, default off)
+// ------------------------------------------------------------------------------------------------
+function isIef02MarkerText(text) {
+  const t = String(text || "");
+  return t.startsWith(EXECUTION_STATE_MARKER) || t.startsWith(VERIFICATION_GUARD_PREFIX) || t.startsWith(FAILURE_RECOVERY_PREFIX)
+    || t.startsWith("[ief: execution_loop_prevention");
+}
+function safeNum(v, fallback) { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
+function currentReadRevision(tool, input) {
+  if (!READ_TOOLS.has(tool) || !input || typeof input.path !== "string" || !fs || !path) return null;
+  try {
+    const root = workspaceRootDir();
+    const abs = path.resolve(root, input.path);
+    const real = realpathOrResolve(abs);
+    if (!isInsideRoot(root, real)) return null;
+    const st = fs.statSync(real);
+    if (!st.isFile()) return null;
+    const content = fs.readFileSync(real);
+    return { path: path.relative(root, real).replace(/\\/g, "/"), sha256: sha256(content), bytes: content.length, mtimeMs: Math.round(st.mtimeMs) };
+  } catch { return null; }
+}
+function classifyExecutionFailure(tool, message, exitCode) {
+  const msg = String(message || "").toLowerCase();
+  const ec = typeof exitCode === "number" ? exitCode : null;
+  let category = "unknown";
+  let guidance = "Inspect the error, change the approach, and avoid repeating the identical failing call.";
+  if (/oldstring not found|could not find|not found in file|no match|anchor|legacy_formula/.test(msg)) {
+    category = "missing_anchor";
+    guidance = "The edit anchor was not found. Re-read the current file content and choose an exact anchor from the current revision instead of repeating the same edit.";
+  } else if (/file.*not found|no such file|enoent|cannot find/.test(msg)) {
+    category = "file_not_found";
+    guidance = "The referenced path was not found. List/search the workspace or re-read the directory before retrying with an existing path.";
+  } else if (/assert|test|failed|failure|traceback|error:/.test(msg) && (SHELL_TOOLS.has(tool) || ec !== null)) {
+    category = "test_or_command_failure";
+    guidance = "Verification/command failed. Read the first error and failing assertion, identify the root cause, and make a targeted change before re-running.";
+  } else if (/permission|denied|not allowed|policy|approval|forbidden/.test(msg)) {
+    category = "permission_or_policy";
+    guidance = "The action was blocked by permissions/policy. Do not retry the same call; explain the limitation or request the appropriate user decision.";
+  } else if (/timeout|timed out|deadline/.test(msg)) {
+    category = "timeout";
+    guidance = "The previous operation timed out. Reduce scope or use a bounded command rather than repeating the unchanged call.";
+  } else if (ec === 127 || ec === 126 || /syntaxerror|invalid syntax|unknown option|command not found/.test(msg)) {
+    category = "command_or_syntax";
+    guidance = "The command or syntax was invalid. Fix the invocation/arguments using observed output before retrying.";
+  } else if (ec !== null && ec !== 0) {
+    category = "nonzero_exit";
+  }
+  return { category, guidance };
+}
+function taskComplexityOf(metrics) {
+  if (metrics.messageCount >= 10 || metrics.contextTokens >= 9000 || metrics.toolCallCount >= 6) return "high";
+  if (metrics.messageCount >= 5 || metrics.contextTokens >= 3000 || metrics.toolCallCount >= 2) return "medium";
+  return "low";
+}
+function collectControllerMetrics(st, event, obs) {
+  const o = obs || {};
+  if (o.scope === "tool") {
+    const base = st.controller.lastMetrics || {};
+    return {
+      scope: "tool", tool: String(o.tool || "tool"),
+      toolOutputChars: Math.round(safeNum(o.toolOutputChars, 0)),
+      toolOutputLines: Math.round(safeNum(o.toolOutputLines, 0)),
+      toolFailed: !!o.toolFailed,
+      cacheRawChars: Math.round(safeNum(o.cacheRawChars, 0)),
+      loopCandidate: !!o.loopCandidate,
+      expectedToolReductionChars: Math.round(safeNum(o.expectedToolReductionChars, 0)),
+      contextTokens: Math.round(safeNum(base.contextTokens, 0)),
+      duplicateContentChars: Math.round(safeNum(base.duplicateContentChars, 0)),
+      expectedReductionChars: Math.round(safeNum(base.expectedReductionChars, 0)),
+      taskComplexity: base.taskComplexity || "low",
+      remainingBudgetFraction: safeNum(base.remainingBudgetFraction, 1),
+      fileFreshness: base.fileFreshness || "clean",
+      verificationStale: !!(st.execution.verification.changesSince > 0 || st.execution.verification.status === "failed"),
+      verificationFailed: st.execution.verification.status === "failed",
+      failureCategory: o.failureCategory || null,
+      requestIndex: st.requestIndex,
+    };
+  }
+  const system = Array.isArray(event.system) ? event.system : [];
+  const messages = Array.isArray(event.messages) ? event.messages : [];
+  const sysChars = system.reduce((n, p) => n + String((p && p.text) || p || "").length, 0);
+  let toolsChars = 0, msgChars = 0;
+  try { toolsChars = canonicalStringify(event.tools === undefined ? null : event.tools).length; } catch {}
+  try { msgChars = messages.reduce((n, m) => n + canonicalStringify(m).length, 0); } catch {}
+  const contextChars = sysChars + toolsChars + msgChars;
+  const contextTokens = Math.ceil(contextChars / 4);
+  let duplicateContentChars = 0, expectedToolReductionChars = 0, totalToolResultChars = 0, toolResultCount = 0, toolCallCount = 0;
+  const seenHashes = new Set();
+  const maxReducedChars = Math.max(400, safeNum(params("tool_output_reduction").max_chars, 1600));
+  for (const m of messages) {
+    if (!m || !Array.isArray(m.content)) continue;
+    for (const part of m.content) {
+      if (!part || typeof part !== "object") continue;
+      if (part.type === "tool-call") toolCallCount++;
+      if (part.type !== "tool-result") continue;
+      toolResultCount++;
+      const txt = flattenToolResultPart(part);
+      if (!txt || isIef02MarkerText(txt)) continue;
+      totalToolResultChars += txt.length;
+      const h = sha256(txt);
+      if (seenHashes.has(h)) duplicateContentChars += txt.length;
+      else seenHashes.add(h);
+      const name = String(part.name || part.tool || "");
+      const isVerification = SHELL_TOOLS.has(name) && isVerificationCommand((part.input && part.input.command) || "");
+      if (!isVerification && txt.length > maxReducedChars) expectedToolReductionChars += Math.max(0, txt.length - maxReducedChars);
+    }
+  }
+  let budgetRequests = safeNum(process.env.ATHELIA_LAB_IEF_BUDGET_REQUESTS, 0);
+  if (!(budgetRequests > 0)) budgetRequests = safeNum(params("adaptive_optimization_controller").default_budget_requests, 12);
+  const remainingBudgetFraction = Math.max(0, Math.min(1, 1 - (st.requestIndex / Math.max(1, budgetRequests))));
+  const metrics = {
+    scope: "context", requestIndex: st.requestIndex,
+    contextChars, contextTokens, systemChars: sysChars, toolsChars, messagesChars: msgChars,
+    messageCount: messages.length, toolCallCount, toolResultCount, totalToolResultChars,
+    duplicateContentChars, duplicateRatio: totalToolResultChars > 0 ? duplicateContentChars / totalToolResultChars : 0,
+    expectedToolReductionChars, expectedReductionChars: duplicateContentChars + expectedToolReductionChars,
+    taskComplexity: "low", remainingBudgetFraction,
+    remainingBudgetRequests: Math.max(0, Math.round(budgetRequests - st.requestIndex)),
+    fileFreshness: st.execution.mutationEpoch > 0 ? "mutations_observed_revalidate_before_cache_reference" : "clean",
+    overheadMsMean: st.hookStats.contextCalls > 0 ? Math.round((st.hookStats.contextMs / st.hookStats.contextCalls) * 1000) / 1000 : 0,
+    expectedReductionTokens: Math.ceil((duplicateContentChars + expectedToolReductionChars) / 4),
+    phase: st.execution.phase,
+    verificationStatus: st.execution.verification.status,
+    verificationChangesSince: st.execution.verification.changesSince,
+  };
+  metrics.taskComplexity = taskComplexityOf(metrics);
+  return metrics;
+}
+function decideAdaptiveController(st, scope, obs) {
+  if (!has("adaptive_optimization_controller")) return null;
+  const p = params("adaptive_optimization_controller");
+  const metrics = collectControllerMetrics(st, obs && obs.event ? obs.event : {}, { ...(obs || {}), scope });
+  if (scope === "context") st.controller.lastMetrics = metrics;
+  const mode = p.mode === "zero_intervention" ? "zero_intervention" : "adaptive";
+  const minCtx = Math.max(100, safeNum(p.min_context_tokens_for_memory, 8000));
+  const minRed = Math.max(40, safeNum(p.min_expected_reduction_chars, 400));
+  const minBudgetFrac = Math.max(0, Math.min(1, safeNum(p.min_remaining_budget_fraction, 0.05)));
+  const ctxTokens = safeNum(metrics.contextTokens, 0);
+  const dupChars = safeNum(metrics.duplicateContentChars, 0);
+  const expToolChars = safeNum(metrics.expectedToolReductionChars, 0);
+  const toolChars = safeNum(metrics.toolOutputChars, 0);
+  const decisions = {};
+  const put = (id, allowed, reason, expectedSavedTokens, overheadTokens, evidence) => {
+    decisions[id] = {
+      allowed: !!allowed, reason,
+      expected_saved_tokens_estimate: Math.max(0, Math.round(expectedSavedTokens)),
+      estimated_overhead_tokens: Math.max(0, Math.round(overheadTokens)),
+      net_estimate_tokens: Math.round(expectedSavedTokens - overheadTokens),
+      evidence: evidence || null,
+    };
+  };
+  if (mode === "zero_intervention") {
+    for (const id of CONTROLLED_TARGETS) put(id, false, "zero_intervention_baseline", 0, 0, "controller mode=zero_intervention");
+  } else {
+    const budgetOk = metrics.remainingBudgetFraction > minBudgetFrac;
+    // P0/P1 IEF-01 controlled transformations.
+    const memEvidence = ctxTokens >= minCtx && metrics.taskComplexity !== "low" && budgetOk && (metrics.toolCallCount >= 1 || metrics.messageCount >= 4 || dupChars > 0 || expToolChars > 0);
+    {
+      const expected = Math.round(ctxTokens * 0.12);
+      const overhead = 350;
+      put("structured_task_memory", memEvidence && expected > overhead, memEvidence ? "context_complexity_benefit_evidence" : "insufficient_context_or_complexity_evidence", memEvidence ? expected : 0, overhead, { context_tokens: ctxTokens, threshold: minCtx, complexity: metrics.taskComplexity, remaining_budget_fraction: metrics.remainingBudgetFraction, heuristic: "12pct future_reconstruction_avoided_placeholder" });
+    }
+    {
+      const expTool = scope === "tool" ? safeNum(obs && obs.expectedToolReductionChars, 0) : expToolChars;
+      const srcChars = scope === "tool" ? toolChars : expToolChars;
+      const expected = Math.ceil(expTool / 4);
+      const overhead = 40;
+      const evidence = scope === "tool" ? (expTool >= minRed && toolChars > 0) : (expToolChars >= minRed);
+      put("tool_output_reduction", evidence && expected > overhead, evidence ? "large_output_expected_reduction" : "no_large_output_evidence", evidence ? expected : 0, overhead, { expected_reduction_chars: expTool, tool_chars: srcChars, min_expected_reduction_chars: minRed });
+    }
+    {
+      const cacheChars = scope === "tool" ? safeNum(obs && obs.cacheRawChars, 0) : 0;
+      const expected = Math.ceil(cacheChars / 4);
+      const evidence = scope === "tool" && !!obs && obs.cacheHit && cacheChars >= minRed;
+      put("revision_file_cache", evidence && expected > 15, evidence ? "verified_repeat_read_marker_benefit" : "no_verified_repeat_read_benefit", evidence ? expected : 0, 15, { cache_raw_chars: cacheChars, file_freshness: metrics.fileFreshness });
+    }
+    {
+      const expected = Math.ceil(dupChars / 4);
+      const overhead = 25;
+      const evidence = scope === "context" ? dupChars >= minRed : false;
+      put("context_deduplication", evidence && expected > overhead, evidence ? "duplicate_content_evidence" : "no_meaningful_duplicate_evidence", evidence ? expected : 0, overhead, { duplicate_content_chars: dupChars, expected_reduction_chars: dupChars });
+    }
+    {
+      const loopChars = scope === "tool" ? toolChars : 0;
+      const evidence = scope === "tool" && !!obs && obs.loopCandidate && loopChars >= minRed;
+      const expected = Math.ceil(loopChars / 4);
+      put("execution_loop_prevention", evidence && expected > 30, evidence ? "verified_unchanged_repeat_read_evidence" : "no_demonstrable_redundant_call", evidence ? expected : 0, 30, { redundant_read_chars: loopChars, file_freshness: metrics.fileFreshness });
+    }
+    {
+      const evidence = (scope === "tool" ? !!obs && !!obs.toolFailed : !!st.execution.guidancePending) && budgetOk;
+      put("execution_failure_recovery", evidence, evidence ? "failure_observed_with_budget" : "no_active_failure_evidence", evidence ? 120 : 0, 45, { failure_category: metrics.failureCategory || (st.execution.lastFailure && st.execution.lastFailure.category) || null, remaining_budget_fraction: metrics.remainingBudgetFraction });
+    }
+    {
+      const stale = st.execution.verification.changesSince > 0 || st.execution.verification.status === "failed";
+      const evidence = stale && budgetOk;
+      put("execution_verification_guard", evidence, evidence ? "verification_stale_or_failed_after_changes" : "verification_not_stale_or_no_evidence", evidence ? 100 : 0, 35, { verification_status: st.execution.verification.status, changes_since_verification: st.execution.verification.changesSince });
+    }
+    {
+      const evidence = scope === "context" && ctxTokens >= 2500 && (metrics.taskComplexity !== "low" || metrics.messageCount >= 4) && budgetOk;
+      const expected = Math.ceil(ctxTokens * 0.04);
+      put("execution_task_manager", evidence && expected > 65, evidence ? "multi_step_execution_state_evidence" : "simple_or_early_task_no_state_injection", evidence ? expected : 0, 65, { context_tokens: ctxTokens, complexity: metrics.taskComplexity, request_index: metrics.requestIndex, heuristic: "4pct_rework_avoidance_placeholder" });
+    }
+    {
+      const evidence = scope === "context" && budgetOk && (st.execution.phase === "recovery" || st.execution.lastFailure || st.execution.verification.status === "failed" || metrics.taskComplexity === "high" || metrics.toolCallCount >= 2);
+      put("execution_effort_allocation", evidence, evidence ? "effort_complexity_or_failure_evidence" : "simple_task_keep_initial_effort_without_controller_intervention", evidence ? 80 : 0, 20, { phase: st.execution.phase, complexity: metrics.taskComplexity, last_failure: !!(st.execution.lastFailure), verification_status: st.execution.verification.status });
+    }
+  }
+  if (scope === "tool") {
+    st.controller.toolDecisions = decisions;
+  } else {
+    st.controller.contextDecisions = decisions;
+  }
+  st.controller.decisionsCount++;
+  for (const [id, d] of Object.entries(decisions)) {
+    if (!d.allowed) st.controller.deniedCounts[id] = (st.controller.deniedCounts[id] || 0) + 1;
+  }
+  log({
+    event: "adaptive_controller.decision", sessionID: st._sessionID || null, scope, mode, requestIndex: st.requestIndex,
+    metrics, decisions,
+    summary: {
+      enabled: Object.entries(decisions).filter(([, d]) => d.allowed).map(([id]) => id),
+      disabled: Object.entries(decisions).filter(([, d]) => !d.allowed).map(([id]) => id),
+      total_expected_saved_tokens_estimate: Object.values(decisions).filter((d) => d.allowed).reduce((n, d) => n + d.expected_saved_tokens_estimate, 0),
+      total_estimated_overhead_tokens: Object.values(decisions).filter((d) => d.allowed).reduce((n, d) => n + d.estimated_overhead_tokens, 0),
+    },
+  });
+  return decisions;
+}
+function controllerAllows(id, st, scope) {
+  if (!has("adaptive_optimization_controller")) return true;
+  const c = st.controller || {};
+  const d = scope === "tool" ? (c.toolDecisions || {} )[id] : (c.contextDecisions || {})[id];
+  if (!d) return false;
+  return d.allowed !== false;
+}
+function taskManagerBlock(st) {
+  const e = st.execution;
+  const v = e.verification;
+  const vstatus = v.status === "passed" && v.changesSince > 0 ? "passed_stale_after_changes" : v.status;
+  const lastFail = e.lastFailure ? `${e.lastFailure.tool}:${e.lastFailure.category}` : "none";
+  return `${EXECUTION_STATE_MARKER} version="1" observed_first="true"]phase=${e.phase}; request_index=${st.requestIndex}; tool_calls=${e.toolCalls}; mutations=${e.editCount}; mutation_epoch=${e.mutationEpoch}; verification=${vstatus}; verification_attempts=${v.attempts}; changes_since_verification=${v.changesSince}; last_failure=${lastFail}; deterministic_observed_state_only=true[/ief: execution_state]`;
+}
+function verificationGuardBlock(st) {
+  const e = st.execution.verification;
+  if (e.attempts === 0 && e.changesSince === 0) return null;
+  if (e.changesSince === 0 && e.status === "passed") return null;
+  let state = "unknown";
+  if (e.status === "failed") state = "failed";
+  else if (e.attempts === 0) state = "not_run";
+  else if (e.changesSince > 0) state = "stale_after_changes";
+  else if (e.status === "passed") state = "passed";
+  else if (e.status === "unknown") state = "unknown_exit_status";
+  const detail = e.status === "failed" ? `last_exit_code=${e.exitCode}; changes_since_last_verification=${e.changesSince}` : e.changesSince > 0 ? `changes_since_last_verification=${e.changesSince}` : "run the configured independent verification";
+  return `${VERIFICATION_GUARD_PREFIX} state=${state}; ${detail}; verification_rule=only an observed exit_code 0 from the configured verification command counts as passed; do not claim verification success without fresh verification evidence.`;
+}
+function failureRecoveryBlock(st) {
+  const f = st.execution.lastFailure;
+  if (!f || !st.execution.guidancePending) return null;
+  const p = params("execution_failure_recovery");
+  const maxLen = Math.min(4000, Math.max(100, safeNum(p.max_guidance_chars, 450)));
+  return clip(`${FAILURE_RECOVERY_PREFIX} failure_class=${f.category}; tool=${f.tool}; attempts_same_call=${f.sameCallAttempts}; guidance=${f.guidance}`, maxLen);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1693,7 +1997,8 @@ export default {
     }
 
     // ---- Tool execute.after hook --------------------------------------------------------------
-    const needsToolHook = has("tool_output_compaction") || has("observation_dedup") || has("failure_hint") || has("tool_output_reduction") || has("revision_file_cache") || has("structured_task_memory");
+    const needsToolHook = has("tool_output_compaction") || has("observation_dedup") || has("failure_hint")
+      || has("tool_output_reduction") || has("revision_file_cache") || has("structured_task_memory") || hasAnyExec();
     if (needsToolHook) {
       await ctx.tool.hook("execute.after", (event) => {
         const t0 = hrMs();
@@ -1709,6 +2014,15 @@ export default {
           let currentText = rawText;
           let result = event.result;
           let changed = false;
+          const exec = st.execution;
+          exec.toolCalls++;
+          let failureInfo = null;
+          let isVerificationTool = false;
+          let verificationCommand = "";
+          if (SHELL_TOOLS.has(tool)) {
+            verificationCommand = input && typeof input.command === "string" ? input.command : "";
+            isVerificationTool = isVerificationCommand(verificationCommand);
+          }
 
           // ---- Legacy failure_hint observation (preserve old behavior) -------------------------
           if (failed) {
@@ -1723,9 +2037,36 @@ export default {
             }
           }
 
+          // ---- IEF-02 failure classification (observed error only; no hidden calls) --------------
+          if (failed) {
+            const fmsg = event.error ? (event.error.message || String(event.error)) :
+              (event.result && event.result.metadata && `exit code ${event.result.metadata.exit}`) || "tool failed";
+            failureInfo = classifyExecutionFailure(tool, fmsg, exitCode);
+            const fkey = tool + ":" + sha256(canonicalStringify(input));
+            const prevF = exec.failureSignatureCounts.get(fkey) || 0;
+            exec.failureSignatureCounts.set(fkey, prevF + 1);
+            failureInfo.sameCallAttempts = prevF + 1;
+            failureInfo.callID = callID;
+            failureInfo.tool = tool;
+            failureInfo.atRequestIndex = st.requestIndex;
+            failureInfo.observedAt = new Date().toISOString();
+            exec.lastFailure = failureInfo;
+            exec.failureHistory.push({ tool, category: failureInfo.category, callID, atRequestIndex: st.requestIndex });
+            if (exec.failureHistory.length > 50) exec.failureHistory.shift();
+            exec.guidancePending = true;
+            exec.phase = "recovery";
+            if (has("execution_failure_recovery")) {
+              log({ event: "failure_recovery.guidance_queued", sessionID, tool, callID, category: failureInfo.category, sameCallAttempts: failureInfo.sameCallAttempts, guidanceChars: failureInfo.guidance.length });
+            }
+            if (has("execution_loop_prevention") && failureInfo.sameCallAttempts >= 2) {
+              log({ event: "loop_prevention.repeated_failure_detected", sessionID, tool, callID, sameCallAttempts: failureInfo.sameCallAttempts, failureCategory: failureInfo.category, note: "guidance only; failing side-effecting calls are never replayed or suppressed silently" });
+            }
+          }
+
           // ---- Component 2: revision-aware file cache ------------------------------------------
           let cacheInfo = null;
           let observedRevision = null;
+          const cacheRecords = [];
           if (has("revision_file_cache")) {
             const cache = fileCacheFor(st, sessionID);
             if (MUTATION_TOOLS.has(tool)) {
@@ -1740,35 +2081,98 @@ export default {
                 }
               }
             } else if (SHELL_TOOLS.has(tool)) {
-              const command = input && typeof input.command === "string" ? input.command : "";
-              if (shellMayMutate(command)) {
+              if (shellMayMutate(verificationCommand)) {
                 const n = cache.invalidateAll("shell_command_may_mutate_or_uncertain");
-                if (n > 0) log({ event: "file_cache.invalidated", sessionID, tool, callID, scope: "all", reason: "shell_command_may_mutate_or_uncertain", entriesInvalidated: n, command: clip(command, 160) });
+                if (n > 0) log({ event: "file_cache.invalidated", sessionID, tool, callID, scope: "all", reason: "shell_command_may_mutate_or_uncertain", entriesInvalidated: n, command: clip(verificationCommand, 160) });
               }
             } else if (READ_TOOLS.has(tool) && !failed && rawText) {
               const paths = extractPathsFromInput(tool, input);
               for (const p of paths) {
                 const rec = cache.recordRead({ inputPath: p, input, resultText: rawText, callID, tool });
-                observedRevision = rec.revision || null;
+                observedRevision = rec.revision || observedRevision;
                 if (rec.invalidation) {
                   log({ event: "file_cache.invalidated", sessionID, tool, callID, ...rec.invalidation, phase: "after_read" });
                 }
-                const cacheParams = params("revision_file_cache");
-                const minChars = Math.max(20, Number.isFinite(Number(cacheParams.min_chars)) ? Number(cacheParams.min_chars) : 120);
-                let markerApplied = false, savedChars = 0;
-                if (rec.status === "hit" && rawText.length >= minChars) {
-                  const marker = `[ief: revision_file_cache hit; path=${rec.path}; revision=sha256:${rec.revision.sha256.slice(0, 16)}; range=lines ${rec.range.startLine}-${rec.range.endLine}; identical content already loaded by call=${rec.earlierCallID || "unknown"}; fresh read verified current revision; original_chars=${rawText.length}; elided_chars=${Math.max(0, rawText.length - 220)}]`;
-                  if (marker.length < rawText.length) {
-                    result = setContent(event.result, marker);
-                    currentText = marker;
-                    changed = true;
-                    markerApplied = true;
-                    savedChars = rawText.length - marker.length;
-                  }
-                }
-                cacheInfo = { status: rec.status, reason: rec.reason || null, path: rec.path, revisionSha256: rec.revision ? rec.revision.sha256 : null, range: rec.range || null, markerApplied, originalChars: rawText.length, elidedChars: savedChars, earlierCallID: rec.earlierCallID || null };
-                log({ event: "file_cache.read", sessionID, tool, callID, ...cacheInfo, cacheStats: cache.snapshot().stats });
+                cacheRecords.push(rec);
               }
+            }
+          }
+          const cacheParams = params("revision_file_cache");
+          const cacheMinChars = Math.max(20, Number.isFinite(Number(cacheParams.min_chars)) ? Number(cacheParams.min_chars) : 120);
+          const cacheHitRec = cacheRecords.find((rec) => rec.status === "hit" && rawText.length >= cacheMinChars) || null;
+
+          // ---- IEF-02 loop candidate (only verified-unchanged repeated read content) ------------
+          let loopCandidate = false, loopKey = null, loopPrev = null, loopRevision = null;
+          if (has("execution_loop_prevention") && READ_TOOLS.has(tool) && !failed && rawText) {
+            const lp = params("execution_loop_prevention");
+            const loopMinChars = Math.max(20, safeNum(lp.min_chars, 80));
+            if (rawText.length >= loopMinChars) {
+              loopRevision = currentReadRevision(tool, input);
+              if (loopRevision) {
+                loopKey = tool + "|" + canonicalStringify(input);
+                loopPrev = exec.repeatedReadRecords.get(loopKey) || null;
+                const outSha = sha256(rawText);
+                loopCandidate = !!(loopPrev && loopPrev.revisionSha256 === loopRevision.sha256 && loopPrev.outputSha256 === outSha && loopPrev.mutationEpoch === exec.mutationEpoch);
+                if (!loopCandidate) {
+                  exec.repeatedReadRecords.set(loopKey, { callID, revisionSha256: loopRevision.sha256, outputSha256: outSha, mutationEpoch: exec.mutationEpoch, chars: rawText.length });
+                } else {
+                  loopPrev = { ...loopPrev, currentCallID: callID, chars: rawText.length };
+                }
+              }
+            }
+          }
+
+          // ---- IEF-02 adaptive optimization controller (decides before any transform) -----------
+          if (has("adaptive_optimization_controller")) {
+            const rp = params("tool_output_reduction");
+            const reduceMax = Math.max(120, safeNum(rp.max_chars, 1600));
+            const expToolReduction = (has("tool_output_reduction") && !failed && rawText) ? Math.max(0, rawText.length - reduceMax) : 0;
+            decideAdaptiveController(st, "tool", {
+              event, tool, toolOutputChars: rawText.length, toolOutputLines: rawText.split(/\r?\n/).length,
+              toolFailed: failed, cacheHit: !!cacheHitRec, cacheRawChars: cacheHitRec ? rawText.length : 0,
+              loopCandidate, expectedToolReductionChars: expToolReduction,
+              failureCategory: failureInfo ? failureInfo.category : null,
+            });
+          }
+
+          // Apply revision cache markers only when controller allows (or controller absent).
+          for (const rec of cacheRecords) {
+            let markerApplied = false, savedChars = 0;
+            const allowCacheMarker = controllerAllows("revision_file_cache", st, "tool");
+            if (rec.status === "hit" && rawText.length >= cacheMinChars && allowCacheMarker) {
+              const marker = `[ief: revision_file_cache hit; path=${rec.path}; revision=sha256:${rec.revision.sha256.slice(0, 16)}; range=lines ${rec.range.startLine}-${rec.range.endLine}; identical content already loaded by call=${rec.earlierCallID || "unknown"}; fresh read verified current revision; original_chars=${rawText.length}; elided_chars=${Math.max(0, rawText.length - 220)}]`;
+              if (marker.length < rawText.length) {
+                result = setContent(event.result, marker);
+                currentText = marker;
+                changed = true;
+                markerApplied = true;
+                savedChars = rawText.length - marker.length;
+              }
+            }
+            cacheInfo = {
+              status: rec.status, reason: rec.reason || null, path: rec.path, revisionSha256: rec.revision ? rec.revision.sha256 : null,
+              range: rec.range || null, markerApplied, originalChars: rawText.length, elidedChars: savedChars,
+              earlierCallID: rec.earlierCallID || null, controller_allowed: allowCacheMarker,
+            };
+            log({ event: "file_cache.read", sessionID, tool, callID, ...cacheInfo, cacheStats: fileCacheFor(st, sessionID).snapshot().stats });
+          }
+
+          // ---- IEF-02 loop prevention: suppress only verified-unchanged repeated read content -----
+          let loopSuppressed = false;
+          if (loopCandidate && controllerAllows("execution_loop_prevention", st, "tool") && !(cacheInfo && cacheInfo.markerApplied)) {
+            const marker = `[ief: execution_loop_prevention suppressed redundant identical ${tool} result; earlier_call=${loopPrev.callID || "unknown"}; current_call=${callID || "unknown"}; revision=sha256:${loopRevision.sha256.slice(0, 16)}; mutation_epoch=${exec.mutationEpoch}; original_chars=${rawText.length}; file revision verified unchanged; full unchanged content was returned by the earlier call and was not modified]`;
+            if (marker.length < rawText.length) {
+              result = setContent(result, marker);
+              currentText = marker;
+              changed = true;
+              loopSuppressed = true;
+              exec.loopSuppressed++;
+              log({
+                event: "loop_prevention.redundant_result_suppressed", sessionID, tool, callID,
+                earlierCallID: loopPrev.callID || null, path: loopRevision.path, revisionSha256: loopRevision.sha256,
+                mutationEpoch: exec.mutationEpoch, originalChars: rawText.length, markerChars: marker.length,
+                savedChars: rawText.length - marker.length, fileFreshnessVerified: true,
+              });
             }
           }
 
@@ -1776,7 +2180,7 @@ export default {
           // Runs before legacy compaction so evidence-backed markers/retrieval are not pre-empted
           // when legacy and new components are combined. Legacy-only behavior is unchanged below.
           let reductionInfo = null;
-          if (has("tool_output_reduction") && rawText) {
+          if (has("tool_output_reduction") && rawText && controllerAllows("tool_output_reduction", st, "tool")) {
             const p = params("tool_output_reduction");
             const strategyPreview = chooseReductionStrategy(tool, input, currentText);
             const maxChars = Number.isFinite(Number(p.max_chars)) ? Number(p.max_chars) : 1600;
@@ -1852,6 +2256,65 @@ export default {
 
           if (changed) event.result = result;
 
+          // ---- IEF-02 execution state updates (observed tool/verification facts only) -----------
+          let phaseChanged = null;
+          const prevExecPhase = exec.phase;
+          if (!failed && MUTATION_TOOLS.has(tool)) {
+            exec.editCount++;
+            exec.mutationEpoch++;
+            exec.verification.changesSince++;
+          } else if (SHELL_TOOLS.has(tool)) {
+            if (isVerificationTool) {
+              exec.verification.attempts++;
+              exec.verification.command = clip(verificationCommand, 240);
+              exec.verification.commandSha256 = sha256(verificationCommand).slice(0, 16);
+              exec.verification.exitCode = exitCode;
+              exec.verification.callID = callID;
+              exec.verification.triedAfterChange = true;
+              const passed = !failed && exitCode === 0;
+              const status = passed ? "passed" : (exitCode === null ? "unknown" : "failed");
+              exec.verification.status = status;
+              if (passed) {
+                exec.verification.changesSince = 0;
+                exec.verification.lastVerifiedMutationEpoch = exec.mutationEpoch;
+              }
+              log({
+                event: "verification_guard.verification_observed", sessionID, tool, callID,
+                commandSha256: exec.verification.commandSha256, exitCode, status, passed,
+                changesSince: exec.verification.changesSince, attempts: exec.verification.attempts,
+                note: "pass requires observed exit_code 0 and no tool failure; no success evidence is fabricated",
+              });
+            } else if (shellMayMutate(verificationCommand)) {
+              exec.mutationEpoch++;
+              if (!failed) exec.editCount++;
+              exec.verification.changesSince++;
+            }
+          }
+          if (failed) exec.phase = "recovery";
+          else if (isVerificationTool && exitCode === 0 && !failed) exec.phase = exec.verification.changesSince === 0 ? "verified_pending_final" : "implementation";
+          else if (MUTATION_TOOLS.has(tool)) exec.phase = "implementation";
+          if (exec.phase !== prevExecPhase) {
+            phaseChanged = { from: prevExecPhase, to: exec.phase };
+            exec.phaseTransitions++;
+            log({ event: "execution_task_manager.phase_changed", sessionID, requestIndex: st.requestIndex, tool, callID, ...phaseChanged });
+          }
+          if (has("execution_task_manager")) {
+            exec.stateSnapshots++;
+            log({
+              event: "execution_task_manager.state_updated", sessionID, requestIndex: st.requestIndex, tool, callID,
+              phase: exec.phase, toolCalls: exec.toolCalls, editCount: exec.editCount, mutationEpoch: exec.mutationEpoch,
+              verification: {
+                status: exec.verification.status, attempts: exec.verification.attempts,
+                exitCode: exec.verification.exitCode, changesSince: exec.verification.changesSince,
+              },
+              lastFailureCategory: exec.lastFailure ? exec.lastFailure.category : null,
+              phaseChanged,
+            });
+          }
+          if (has("execution_verification_guard")) {
+            log({ event: "verification_guard.state_updated", sessionID, requestIndex: st.requestIndex, phase: exec.phase, verificationStatus: exec.verification.status, changesSinceVerification: exec.verification.changesSince, failed: !!failed });
+          }
+
           // ---- Component 6: structured task memory observation --------------------------------
           if (has("structured_task_memory")) {
             const mem = taskMemoryFor(st, sessionID);
@@ -1867,12 +2330,13 @@ export default {
 
           const processingMs = durationMs(t0);
           recordHookTiming(st, "toolCalls", processingMs);
-          if (hasAnyNew()) {
+          if (hasAnyNew() || hasAnyExec()) {
             const mem = memorySnapshot(); trackMemory(st, mem);
             log({
               event: "tool.processed", sessionID, tool, callID, status: event.status || null, failed,
               originalChars: rawText.length, finalChars: currentText.length, modified: changed,
               cacheStatus: cacheInfo ? cacheInfo.status : null, reductionStrategy: reductionInfo ? reductionInfo.strategy : null,
+              loopSuppressed, failureCategory: failureInfo ? failureInfo.category : null,
               savedChars: Math.max(0, rawText.length - currentText.length), processingMs, memory: mem,
             });
           }
@@ -1891,6 +2355,8 @@ export default {
           const st = sessionState(sessionID);
           st.requestIndex += 1;
           const idx = st.requestIndex;
+          const priorEffort = event.options && typeof event.options.reasoningEffort === "string" && event.options.reasoningEffort.trim() !== ""
+            ? event.options.reasoningEffort.trim() : null;
           const tokenizerMode = params("context_accounting").tokenizer || "auto";
           let rawAccounting = null;
           const beforeSystemChars = (event.system || []).reduce((n, p) => n + String((p && p.text) || "").length, 0);
@@ -1898,6 +2364,9 @@ export default {
           try { beforeToolsChars = canonicalStringify(event.tools === undefined ? null : event.tools).length; } catch {}
           try { beforeMessagesChars = (Array.isArray(event.messages) ? event.messages : []).reduce((n, m) => n + canonicalStringify(m).length, 0); } catch {}
           if (has("context_accounting")) rawAccounting = categorizeContext({ system: event.system, tools: event.tools, messages: event.messages }, tokenizerMode);
+
+          // IEF-02 adaptive controller evaluates raw pre-transform context evidence and records decisions.
+          if (has("adaptive_optimization_controller")) decideAdaptiveController(st, "context", { event });
 
           // Legacy adaptive_effort (preserved)
           if (has("adaptive_effort")) {
@@ -1912,6 +2381,29 @@ export default {
             event.options = event.options || {};
             event.options.reasoningEffort = chosen;
             log({ event: "adaptive_effort.selected", sessionID, requestIndex: idx, effort: chosen, reason, initial, escalated, lastRequest: idx > 1 });
+          }
+
+          // IEF-02 execution_effort_allocation (respects explicit user/request effort; never silently overrides)
+          if (has("execution_effort_allocation") && controllerAllows("execution_effort_allocation", st, "context")) {
+            const p = params("execution_effort_allocation");
+            const initial = p.initial || "low";
+            const failureEscalated = p.failure_escalated || "high";
+            const recoveryEscalated = p.recovery_escalated || "high";
+            const respectExplicit = p.respect_explicit_effort !== false;
+            const lockEffort = p.lock_effort === true;
+            if (lockEffort) {
+              log({ event: "execution_effort_allocation.skipped", sessionID, requestIndex: idx, reason: "effort_locked" });
+            } else if (respectExplicit && priorEffort) {
+              log({ event: "execution_effort_allocation.skipped", sessionID, requestIndex: idx, reason: "explicit_effort_respected", explicitEffort: priorEffort });
+            } else {
+              let chosen = initial, reason = "initial_observed_state";
+              if (st.execution.lastFailure && st.execution.guidancePending) { chosen = failureEscalated; reason = "observed_failure_recovery"; }
+              else if (st.execution.phase === "recovery" || st.execution.verification.status === "failed") { chosen = recoveryEscalated; reason = "recovery_or_verification_failure"; }
+              else if (st.execution.verification.changesSince > 0) { chosen = "medium"; reason = "changes_need_verification"; }
+              event.options = event.options || {};
+              event.options.reasoningEffort = chosen;
+              log({ event: "execution_effort_allocation.selected", sessionID, requestIndex: idx, effort: chosen, reason, priorEffort: priorEffort || null });
+            }
           }
 
           // Component 2: revalidate cache + resolve cache references whose earlier message may be gone
@@ -1947,13 +2439,14 @@ export default {
           }
 
           // Component 6: update task memory from observed messages before transforms
-          if (has("structured_task_memory")) {
+          const allowTaskMemory = controllerAllows("structured_task_memory", st, "context");
+          if (has("structured_task_memory") && allowTaskMemory) {
             taskMemoryFor(st, sessionID).updateFromContext(event, idx);
           }
 
           // Component 4: safe context deduplication
           let dedupSummary = null;
-          if (has("context_deduplication")) {
+          if (has("context_deduplication") && controllerAllows("context_deduplication", st, "context")) {
             const p = params("context_deduplication");
             const ded = dedupeContextMessages({ messages: event.messages, params: p, requestIndex: idx, sessionID });
             if (ded.changed) event.messages = ded.messages;
@@ -1985,7 +2478,7 @@ export default {
 
           // Component 6: inject rendered task memory as trailing dynamic system part
           let memoryBlock = null;
-          if (has("structured_task_memory")) {
+          if (has("structured_task_memory") && allowTaskMemory) {
             const mem = taskMemoryFor(st, sessionID);
             memoryBlock = mem.render();
             const sys = Array.isArray(event.system) ? event.system.filter((part) => !(typeof part === "string" ? part : String((part && part.text) || "")).startsWith(TASK_MEMORY_MARKER)) : [];
@@ -2003,6 +2496,32 @@ export default {
               verification_status: mem.state.verification_status.status,
               observed_vs_inferred_separated: true, snapshot: mem.snapshot(), processingMs: durationMs(t0), memory: memorySnapshot(),
             });
+          }
+
+          // IEF-02 execution intelligence injections (gated by adaptive controller when present).
+          event.system = Array.isArray(event.system) ? event.system.filter((part) => {
+            const t = typeof part === "string" ? part : String((part && part.text) || "");
+            return !(t.startsWith(EXECUTION_STATE_MARKER) || t.startsWith(VERIFICATION_GUARD_PREFIX) || t.startsWith(FAILURE_RECOVERY_PREFIX));
+          }) : [];
+          if (has("execution_task_manager") && controllerAllows("execution_task_manager", st, "context")) {
+            const block = taskManagerBlock(st);
+            event.system.push({ type: "text", text: block });
+            log({ event: "execution_task_manager.injected", sessionID, requestIndex: idx, phase: st.execution.phase, blockChars: block.length, deterministic_observed_state_only: true });
+          }
+          if (has("execution_verification_guard") && controllerAllows("execution_verification_guard", st, "context")) {
+            const block = verificationGuardBlock(st);
+            if (block) {
+              event.system.push({ type: "text", text: block });
+              log({ event: "verification_guard.injected", sessionID, requestIndex: idx, state: st.execution.verification.status, changesSince: st.execution.verification.changesSince, blockChars: block.length });
+            }
+          }
+          if (has("execution_failure_recovery") && controllerAllows("execution_failure_recovery", st, "context")) {
+            const block = failureRecoveryBlock(st);
+            if (block) {
+              event.system.push({ type: "text", text: block });
+              log({ event: "failure_recovery.injected", sessionID, requestIndex: idx, category: st.execution.lastFailure.category, sameCallAttempts: st.execution.lastFailure.sameCallAttempts, blockChars: block.length, guidanceSha256: sha256(block).slice(0, 16) });
+              st.execution.guidancePending = false;
+            }
           }
 
           // Legacy failure_hint injection (after dynamic memory; still a trailing system-level hint)

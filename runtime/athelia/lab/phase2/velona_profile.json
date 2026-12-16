@@ -1,0 +1,77 @@
+{
+  "schema_version": "athelia.velona.phase2.v1",
+  "profile": {
+    "provider": {
+      "id": "velona",
+      "name": "Velona AI",
+      "route": "velona-gateway-v1",
+      "base_url": "https://velona.in/gateway/v1"
+    },
+    "model": {
+      "display_name": "DeepSeek: DeepSeek V4.1 Flash 1214",
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "provider": "deepseek",
+      "context_tokens_from_card": 1049000,
+      "context_card_display": "1049K",
+      "pricing_inr_per_million_tokens": {
+        "input": 3.367,
+        "output": 43.567,
+        "cached_input": null,
+        "cache_write": null
+      }
+    },
+    "identity_source": "founder-provided Velona model card screenshot, 2026-12-16",
+    "capabilities": {
+      "text_generation": "to_be_verified_by_qualification",
+      "streaming": "to_be_verified_by_qualification",
+      "tool_calling": "to_be_verified_by_qualification",
+      "usage_reporting": "to_be_verified_by_qualification",
+      "reasoning_controls": "not_assumed_unverified",
+      "cached_input_pricing": "not_provided_unknown_conservative_input_rate",
+      "wallet_deduction_api": "not_assumed"
+    },
+    "pricing_verified": false,
+    "pricing_note": "Rates are from the founder-provided model card screenshot; not independently confirmed by Velona API documentation or invoice."
+  },
+  "accounting_defaults": {
+    "currency": "INR",
+    "pricing_source": "founder_provided_velona_model_card_2026-12-16",
+    "price_verified": false,
+    "rates_per_million_tokens": {
+      "input": 3.367,
+      "output": 43.567,
+      "cached_input": null,
+      "cache_write": null
+    },
+    "unknown_rate_policy": "conservative_cached_as_input_reasoning_as_output_or_completion_until_provider_evidence",
+    "limits": {
+      "wallet_balance_inr": 36.0,
+      "max_cumulative_spend_inr": 2.0,
+      "max_per_request_inr": 0.2,
+      "stop_buffer_inr": 0.05,
+      "default_max_output_tokens": 512,
+      "max_output_tokens_per_request": 2048,
+      "input_upper_bound_overhead_fixed_tokens": 512,
+      "input_upper_bound_overhead_per_message": 48,
+      "input_upper_bound_overhead_per_tool": 64,
+      "initial_spending_target_inr": 0.5,
+      "require_usage_reporting": true,
+      "max_retries": 0,
+      "max_concurrent_paid_requests": 1
+    }
+  },
+  "qualification_ceiling_inr": 2.0,
+  "initial_spending_target_inr": 0.5,
+  "wallet_balance_inr": 36.0,
+  "currently_authorized_expenditure_inr": 0.0,
+  "credential_gate": {
+    "shared_chat_credential_status": "treated_as_compromised_must_be_revoked",
+    "replacement_status": "not_generated_offline_no_external_actions",
+    "injection": "environment variable VELONA_API_KEY only; never committed/chat/screenshot/report",
+    "isolation_design": "loopback proxy holds key in subprocess env; engine gets only per-trial local proxy token; proxy logs content-free metadata"
+  },
+  "future_arms": {
+    "D": "IEF-02 only (later; after genuine baseline and IEF-01 comparison established)",
+    "E": "Combined IEF (later)"
+  }
+}

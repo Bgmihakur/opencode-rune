@@ -12,6 +12,7 @@ from typing import Any
 
 from . import LAB_ROOT, RUN_SCHEMA, TRIAL_SCHEMA
 from .config import ConfigError, ensure_provider_authorized, load_suite, resolve_experiment
+from .economics import inr
 from .engine import EngineRunError, EngineSetupError, EngineTrial, engine_version, kill_recorded_pids, resolve_engine_bin
 from .grader import changed_files_summary, evaluate_criteria, finalize_acceptance, run_acceptance, substitute_placeholders
 from .storage import (
@@ -343,6 +344,11 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
     last_fc = fc_events[-1] if fc_events else None
     mem_events = [e for e in dict_events if isinstance(e.get("memory"), dict)]
     last_mem = mem_events[-1]["memory"] if mem_events else None
+    # ATH-ELIA-IEF-02 execution intelligence additive summaries.
+    exec_events = [e for e in dict_events if str(e.get("event") or "").startswith(("execution_", "verification_guard.", "failure_recovery.", "loop_prevention.", "adaptive_controller."))]
+    controller_context = [e for e in dict_events if e.get("event") == "adaptive_controller.decision" and e.get("scope") == "context"]
+    controller_tool = [e for e in dict_events if e.get("event") == "adaptive_controller.decision" and e.get("scope") == "tool"]
+    last_controller = (controller_context[-1] if controller_context else (controller_tool[-1] if controller_tool else None))
     prefix_pairs = [e for e in prefix_events if e.get("first_request") is False]
     prefix_rates = {
         "pairs": len(prefix_pairs),
@@ -437,12 +443,164 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
             "final_chars": sum(int(e.get("finalChars") or 0) for e in processed_events),
             "modified": sum(1 for e in processed_events if e.get("modified") is True),
         },
+        "execution_intelligence": {
+            "events": len(exec_events),
+            "phase_changes": sum(1 for e in dict_events if e.get("event") == "execution_task_manager.phase_changed"),
+            "loop_suppressions": sum(1 for e in dict_events if e.get("event") == "loop_prevention.redundant_result_suppressed"),
+            "repeated_failures_detected": sum(1 for e in dict_events if e.get("event") == "loop_prevention.repeated_failure_detected"),
+            "verification_observations": sum(1 for e in dict_events if e.get("event") == "verification_guard.verification_observed"),
+            "failure_guidance_queued": sum(1 for e in dict_events if e.get("event") == "failure_recovery.guidance_queued"),
+            "failure_guidance_injected": sum(1 for e in dict_events if e.get("event") == "failure_recovery.injected"),
+            "effort_selections": sum(1 for e in dict_events if e.get("event") == "execution_effort_allocation.selected"),
+            "effort_skipped_explicit": sum(1 for e in dict_events if e.get("event") == "execution_effort_allocation.skipped" and e.get("reason") == "explicit_effort_respected"),
+            "controller_context_decisions": len(controller_context),
+            "controller_tool_decisions": len(controller_tool),
+            "controller_last_mode": last_controller.get("mode") if last_controller else None,
+            "controller_last_summary": last_controller.get("summary") if last_controller else None,
+        },
         "overhead": {
             "hook_processing_ms_total": round(sum(processing_values), 3),
             "hook_processing_ms_max": round(max(processing_values), 3) if processing_values else 0.0,
             "events_with_timing": len(processing_values),
             "plugin_memory_last": last_mem,
             "telemetry_events_bytes": None,
+        },
+    }
+
+
+def summarize_velona_proxy(events: list[dict[str, Any]] | None, accounting: dict[str, Any] | None = None,
+                           ledger_doc: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Summarize loopback Velona billing-guard proxy events for a trial (INR accounting)."""
+    evs = [e for e in (events or []) if isinstance(e, dict)]
+    if not evs:
+        return {
+            "schema_version": "athelia.velona.accounting.v1",
+            "status": "unavailable",
+            "reason": "not_a_velona_trial_or_no_proxy_events",
+            "currency": "INR",
+        }
+    completed = [e for e in evs if e.get("event") == "request_completed"]
+    failures = [e for e in evs if e.get("event") == "request_failed_conservative_charge"]
+    usage_unavail = [e for e in evs if e.get("event") == "request_usage_unavailable_conservative_charge"]
+    model_invalid = [e for e in evs if e.get("event") == "request_model_identity_invalid_conservative_charge"]
+    stream_ambiguous = [e for e in evs if e.get("event") == "request_streaming_ambiguous_conservative_charge"]
+    rejected = [e for e in evs if e.get("event") == "budget_rejected"]
+    reserved = [e for e in evs if e.get("event") == "request_reserved"]
+    token_totals = {"fresh_input_tokens": 0, "cached_input_tokens": 0, "reasoning_tokens": 0,
+                    "output_tokens": 0, "output_billed_tokens": 0}
+    cost_total = 0.0
+    latencies: list[float] = []
+    tool_calls = 0
+    tool_names: set[str] = set()
+    models_returned: set[str] = set()
+    assumptions: set[str] = set()
+    request_records: list[dict[str, Any]] = []
+    for e in completed:
+        u = e.get("usage") if isinstance(e.get("usage"), dict) else {}
+        for k in token_totals:
+            v = u.get(k)
+            if isinstance(v, int) and not isinstance(v, bool):
+                token_totals[k] += v
+        c = e.get("cost") if isinstance(e.get("cost"), dict) else {}
+        cv = c.get("cost_inr")
+        if isinstance(cv, (int, float)) and not isinstance(cv, bool):
+            cost_total += float(cv)
+        for a in c.get("assumptions") or []:
+            assumptions.add(str(a))
+        if isinstance(e.get("latency_ms"), (int, float)):
+            latencies.append(float(e["latency_ms"]))
+        if isinstance(e.get("tool_calls_count"), int):
+            tool_calls += int(e["tool_calls_count"])
+        for n in e.get("tool_names") or []:
+            tool_names.add(str(n))
+        if e.get("model_returned"):
+            models_returned.add(str(e.get("model_returned")))
+        request_records.append({
+            "event": "request_completed", "request_id": e.get("request_id"), "ts": e.get("ts"),
+            "model_requested": e.get("model_requested"), "model_returned": e.get("model_returned"),
+            "upstream_status": e.get("upstream_status"), "stream_requested": e.get("stream_requested"),
+            "response_streamed": e.get("response_streamed"), "latency_ms": e.get("latency_ms"),
+            "request_bytes": e.get("request_utf8_bytes"), "response_bytes": e.get("response_bytes"),
+            "usage": u, "cost": {"cost_inr": cv, "assumptions": c.get("assumptions"), "rates_used": c.get("rates_used"),
+                                 "price_verified": c.get("price_verified"), "pricing_source": c.get("pricing_source")},
+            "tool_calls_count": e.get("tool_calls_count"), "finish_reason": e.get("finish_reason"),
+            "over_reservation": e.get("over_reservation"),
+        })
+    conservative_charge_total = 0.0
+    for e in failures + usage_unavail + model_invalid + stream_ambiguous:
+        if isinstance(e.get("latency_ms"), (int, float)):
+            latencies.append(float(e["latency_ms"]))
+        est = e.get("estimate") if isinstance(e.get("estimate"), dict) else {}
+        resv = e.get("reservation_inr", est.get("reservation_inr"))
+        if isinstance(resv, (int, float)) and not isinstance(resv, bool):
+            conservative_charge_total += float(resv)
+        request_records.append({
+            "event": e.get("event"), "request_id": e.get("request_id"), "ts": e.get("ts"),
+            "upstream_status": e.get("upstream_status"), "outcome": e.get("outcome"), "reason": e.get("reason"),
+            "reservation_inr": resv, "latency_ms": e.get("latency_ms"),
+            "model_returned": e.get("model_returned"), "response_streamed": e.get("response_streamed"),
+        })
+    for e in rejected:
+        request_records.append({
+            "event": "budget_rejected", "request_id": e.get("request_id"), "ts": e.get("ts"),
+            "reason": e.get("reason"), "reservation_inr": e.get("reservation_inr"),
+        })
+    lat_sorted = sorted(latencies)
+    mean_lat = (sum(latencies) / len(latencies)) if latencies else None
+    median_lat = None
+    if lat_sorted:
+        n = len(lat_sorted)
+        median_lat = lat_sorted[n // 2] if n % 2 else (lat_sorted[n // 2 - 1] + lat_sorted[n // 2]) / 2.0
+    ledger_summary = inr.summarize_ledger_doc(ledger_doc)
+    return {
+        "schema_version": "athelia.velona.accounting.v1",
+        "status": "measured_velona_proxy_inr_accounting",
+        "currency": "INR",
+        "provider": "velona",
+        "accounting_source": "local_loopback_billing_guard_proxy",
+        "pricing_source": (accounting or {}).get("pricing_source"),
+        "price_verified": bool((accounting or {}).get("price_verified", False)),
+        "rates_per_million_tokens": (accounting or {}).get("rates_per_million_tokens"),
+        "unknown_rate_policy": (accounting or {}).get("unknown_rate_policy"),
+        "requests": {
+            "proxy_upstream_attempts": len(reserved),
+            "completed_with_usage": len(completed),
+            "usage_unavailable_conservative": len(usage_unavail),
+            "model_identity_invalid_conservative": len(model_invalid),
+            "streaming_ambiguous_conservative": len(stream_ambiguous),
+            "upstream_or_transport_failures_conservative": len(failures),
+            "budget_rejections_before_dispatch": len(rejected),
+            "proxy_upstream_retries": 0,
+            "automatic_provider_fallback": False,
+        },
+        "token_totals": token_totals,
+        "cost_totals": {
+            "calculated_provider_usage_cost_inr": round(cost_total, 6),
+            "conservative_charge_from_events_inr": round(conservative_charge_total, 6),
+            "total_inference_expenditure_inr": round(cost_total + conservative_charge_total, 6),
+            "conservative_unresolved_charge_inr": (ledger_summary or {}).get("unresolved_conservative_charge_inr"),
+            "assumptions_observed": sorted(assumptions),
+        },
+        "latency_ms": {
+            "count": len(latencies),
+            "total": round(sum(latencies), 3) if latencies else None,
+            "mean": round(mean_lat, 3) if mean_lat is not None else None,
+            "median": round(median_lat, 3) if median_lat is not None else None,
+            "max": round(max(latencies), 3) if latencies else None,
+        },
+        "models_returned": sorted(models_returned),
+        "tool_calls_observed": tool_calls,
+        "tool_names_observed": sorted(tool_names),
+        "streaming": {
+            "requests_stream_requested": sum(1 for e in evs if e.get("event") == "request_reserved" and e.get("stream_requested")),
+            "responses_streamed": sum(1 for e in completed if e.get("response_streamed") is True),
+            "injected_stream_usage_option": any("stream_options_include_usage_injected" in (e.get("request_modified") or []) for e in completed),
+        },
+        "ledger": ledger_summary,
+        "requests_detail": request_records,
+        "wallet_reconciliation": {
+            "status": "unavailable_no_wallet_statement",
+            "note": "Wallet deductions require explicit dashboard before/after balance evidence during qualification; no wallet API is assumed.",
         },
     }
 
@@ -660,6 +818,38 @@ class LabRunner:
                 put("provider-routing.json", json.dumps(rdoc, indent=1, ensure_ascii=False) + "\n")
             except Exception:
                 pass
+        proxy_log_p = engine_dir / "velona-proxy.jsonl"
+        if proxy_log_p.is_file():
+            try:
+                lines = proxy_log_p.read_text(encoding="utf-8", errors="replace").splitlines()
+                clean = redactor.redact_lines(lines, max_bytes=max_bytes)
+                put("velona-proxy.jsonl", "\n".join(clean) + ("\n" if clean else ""))
+            except Exception:
+                pass
+        proxy_cfg_p = engine_dir / "velona-proxy-config.json"
+        if proxy_cfg_p.is_file():
+            try:
+                # Config file has no credential (api_key_env is a variable name only).
+                pdoc = redactor.value(read_json(proxy_cfg_p))
+                put("velona-proxy-config.json", json.dumps(pdoc, indent=1, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
+        if raw is not None and isinstance(raw.get("velona_ledger"), dict):
+            try:
+                ldoc = inr.summarize_ledger_doc(raw["velona_ledger"])
+                snap = {
+                    "summary": ldoc,
+                    "entries": redactor.value((raw["velona_ledger"].get("entries") or [])[-200:]),
+                    "rejection_count": len(raw["velona_ledger"].get("rejections") or []),
+                }
+                put("velona-spend-ledger-snapshot.json", json.dumps(snap, indent=1, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
+        if raw is not None and raw.get("velona_proxy_err_tail"):
+            try:
+                put("velona-proxy-err.txt", redactor.string(raw["velona_proxy_err_tail"], cap=False))
+            except Exception:
+                pass
         if raw is not None:
             reqs = sanitize_mock_requests(raw.get("mock_requests") or [])
             clean_reqs = [redactor.value(r) for r in reqs]
@@ -757,6 +947,7 @@ class LabRunner:
                                                "cache_read_tokens": 0, "cache_write_tokens": 0, "total_tokens": 0, "cost_usd": 0.0},
                 "tool_operations": [], "runtime_usage": [], "runtime_journal_event_counts": {},
                 "runtime_budget_events": [], "runtime_cancel_tree_killed": [], "mock_requests": [],
+                "velona_accounting": summarize_velona_proxy([], exp.get("accounting"), None),
                 "ief": {"components": [c["id"] for c in exp["ief_components"]], "ready": False, "events": [], "summary": summarize_ief(exp["ief_components"], [])},
             },
             "artifacts": {},
@@ -926,7 +1117,21 @@ class LabRunner:
 
         acceptance = finalize_acceptance(acceptance_raw, changes, task) if acceptance_raw is not None and changes is not None else dict(trial["acceptance"])
         acceptance["ran"] = acceptance_raw is not None
+        velona_events = raw.get("velona_proxy_events") or []
+        velona_accounting = summarize_velona_proxy(velona_events, self.experiment.get("accounting"), raw.get("velona_ledger"))
         classification, effective_limit = classify_trial(raw, acceptance, norm["tool_operations"], verification.get("runtime_task_state"), runtime_budget_events, runtime_journal)
+        guard_blocked = any(isinstance(e, dict) and (
+            e.get("event") in (
+                "budget_rejected", "budget_ledger_unavailable",
+                "request_usage_unavailable_conservative_charge",
+                "request_model_identity_invalid_conservative_charge",
+                "request_streaming_ambiguous_conservative_charge",
+                "request_failed_conservative_charge",
+            )
+        ) for e in velona_events)
+        if guard_blocked and classification != "success":
+            classification = "budget_exhausted"
+            effective_limit = "velona_inr_budget_guard_stop"
         failure_category = "none" if classification == "success" else "agent"
         trial["classification"] = classification
         trial["failure_category"] = failure_category
@@ -973,6 +1178,7 @@ class LabRunner:
             "runtime_usage": norm["runtime_usage"],
             "inference_telemetry": norm.get("inference_telemetry", []),
             "mock_requests": sanitize_mock_requests(raw.get("mock_requests") or []),
+            "velona_accounting": velona_accounting,
             "runtime_journal_event_counts": dict(sorted(Counter(e.get("event") for e in runtime_journal if isinstance(e, dict)).items())),
             "runtime_budget_events": runtime_budget_events,
             "runtime_cancel_tree_killed": [e for e in runtime_journal if isinstance(e, dict) and e.get("event") == "cancel.tree_killed"],

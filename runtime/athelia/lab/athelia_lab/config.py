@@ -129,6 +129,29 @@ def _validate_ief_params(component_id: str, params: dict[str, Any]) -> dict[str,
     elif component_id == "structured_task_memory":
         _require(_is_int(merged["max_chars"]) and 400 <= merged["max_chars"] <= 50000, "structured_task_memory.params.max_chars must be an integer in [400, 50000]")
         _require(isinstance(merged["include_model_interpretations"], bool), "structured_task_memory.params.include_model_interpretations must be a boolean")
+    elif component_id == "execution_task_manager":
+        _require(isinstance(merged["inject_reminder"], bool), "execution_task_manager.params.inject_reminder must be a boolean")
+    elif component_id == "execution_loop_prevention":
+        _require(_is_int(merged["min_chars"]) and 20 <= merged["min_chars"] <= 100000, "execution_loop_prevention.params.min_chars must be an integer in [20, 100000]")
+    elif component_id == "execution_verification_guard":
+        _require(isinstance(merged["inject_reminder"], bool), "execution_verification_guard.params.inject_reminder must be a boolean")
+    elif component_id == "execution_failure_recovery":
+        _require(_is_int(merged["max_guidance_chars"]) and 100 <= merged["max_guidance_chars"] <= 4000, "execution_failure_recovery.params.max_guidance_chars must be an integer in [100, 4000]")
+    elif component_id == "execution_effort_allocation":
+        for k in ("initial", "failure_escalated", "recovery_escalated"):
+            _require(merged[k] in VARIANT_EFFORTS, f"execution_effort_allocation.params.{k} must be one of {VARIANT_EFFORTS}")
+        for k in ("respect_explicit_effort", "lock_effort"):
+            _require(isinstance(merged[k], bool), f"execution_effort_allocation.params.{k} must be a boolean")
+    elif component_id == "adaptive_optimization_controller":
+        _require(merged["mode"] in ("adaptive", "zero_intervention"), "adaptive_optimization_controller.params.mode must be 'adaptive' or 'zero_intervention'")
+        _require(_is_int(merged["min_context_tokens_for_memory"]) and 100 <= merged["min_context_tokens_for_memory"] <= 200000,
+                 "adaptive_optimization_controller.params.min_context_tokens_for_memory must be an integer in [100, 200000]")
+        _require(_is_int(merged["min_expected_reduction_chars"]) and 40 <= merged["min_expected_reduction_chars"] <= 200000,
+                 "adaptive_optimization_controller.params.min_expected_reduction_chars must be an integer in [40, 200000]")
+        for k in ("min_remaining_budget_fraction",):
+            _require(_is_num(merged[k]) and 0.0 <= float(merged[k]) <= 1.0, f"adaptive_optimization_controller.params.{k} must be in [0, 1]")
+        _require(_is_int(merged["default_budget_requests"]) and 1 <= merged["default_budget_requests"] <= 10000,
+                 "adaptive_optimization_controller.params.default_budget_requests must be an integer in [1, 10000]")
     return merged
 
 
@@ -314,9 +337,9 @@ def all_suites() -> list[Suite]:
 # ------------------------------------------------------------------------------------------------
 EXP_ALLOWED = {
     "schema_version", "id", "version", "title", "description", "task_suite", "task_suite_version", "tasks",
-    "repository_fixture_revision", "harness_revision", "harness", "provider", "provider_routing", "model",
-    "ief_components", "ief_feature_flags", "tool_permissions", "limits", "repetitions", "seed", "evaluation",
-    "retention",
+    "repository_fixture_revision", "harness_revision", "harness", "provider", "provider_routing", "accounting",
+    "model", "ief_components", "ief_feature_flags", "tool_permissions", "limits", "repetitions", "seed",
+    "evaluation", "retention",
 }
 
 ROUTING_POLICIES = ("sticky", "sticky_failover", "round_robin")
@@ -367,6 +390,99 @@ def _normalize_provider_routing(raw: Any, provider_id: str) -> dict[str, Any] | 
         "providers": providers,
         "failover_on_http_error": bool(raw["failover_on_http_error"]),
     }
+VELONA_PROVIDER_ID = "velona"
+VELONA_ROUTE = "velona-gateway-v1"
+VELONA_DEFAULT_BASE_URL = "https://velona.in/gateway/v1"
+VELONA_DEFAULT_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214"
+VELONA_DEFAULT_API_KEY_ENV = "VELONA_API_KEY"
+VELONA_LIVE_AUTHORIZATION_ENV = "ATHELIA_LAB_ALLOW_VELONA_LIVE"
+VELONA_BENCHMARK_AUTHORIZATION_ENV = "ATHELIA_LAB_ALLOW_VELONA_BENCHMARK"
+VELONA_UNKNOWN_RATE_POLICY = "conservative_cached_as_input_reasoning_as_output_or_completion_until_provider_evidence"
+
+
+def _normalize_accounting(raw: Any, provider_id: str) -> dict[str, Any] | None:
+    """Validate optional INR accounting config (required for Velona live experiments)."""
+    if raw is None:
+        if provider_id == VELONA_PROVIDER_ID:
+            raise ConfigError("provider 'velona' requires an 'accounting' object with INR rate card and spending limits")
+        return None
+    _require(provider_id == VELONA_PROVIDER_ID, "accounting is currently supported only for provider 'velona'")
+    _require(isinstance(raw, dict), "accounting must be an object")
+    _check_keys(raw, {"currency", "pricing_source", "price_verified", "rates_per_million_tokens", "unknown_rate_policy", "limits"},
+                "accounting", {"currency", "pricing_source", "price_verified", "rates_per_million_tokens", "unknown_rate_policy", "limits"})
+    _require(raw["currency"] == "INR", "accounting.currency must be 'INR' for Velona")
+    _require(isinstance(raw["pricing_source"], str) and raw["pricing_source"].strip() != "", "accounting.pricing_source required")
+    _require(isinstance(raw["price_verified"], bool), "accounting.price_verified must be a boolean")
+    _require(raw["unknown_rate_policy"] == VELONA_UNKNOWN_RATE_POLICY,
+             f"accounting.unknown_rate_policy must be {VELONA_UNKNOWN_RATE_POLICY!r}")
+    rates_raw = raw["rates_per_million_tokens"]
+    _require(isinstance(rates_raw, dict), "accounting.rates_per_million_tokens must be an object")
+    _check_keys(rates_raw, {"input", "output", "cached_input", "cache_write"}, "accounting.rates_per_million_tokens",
+                {"input", "output", "cached_input", "cache_write"})
+    for k in ("input", "output"):
+        v = rates_raw[k]
+        _require(_is_num(v) and float(v) >= 0.0, f"accounting.rates_per_million_tokens.{k} must be a non-negative number")
+    for k in ("cached_input", "cache_write"):
+        v = rates_raw[k]
+        _require(v is None or (_is_num(v) and float(v) >= 0.0), f"accounting.rates_per_million_tokens.{k} must be null or a non-negative number")
+    rates = {k: (None if rates_raw[k] is None else float(rates_raw[k])) for k in ("input", "output", "cached_input", "cache_write")}
+    lim_raw = raw["limits"]
+    _require(isinstance(lim_raw, dict), "accounting.limits must be an object")
+    _check_keys(lim_raw, {"wallet_balance_inr", "max_cumulative_spend_inr", "max_per_request_inr", "stop_buffer_inr",
+                          "default_max_output_tokens", "max_output_tokens_per_request",
+                          "input_upper_bound_overhead_fixed_tokens", "input_upper_bound_overhead_per_message",
+                          "input_upper_bound_overhead_per_tool", "initial_spending_target_inr",
+                          "require_usage_reporting", "max_retries", "max_concurrent_paid_requests"},
+                "accounting.limits",
+                {"wallet_balance_inr", "max_cumulative_spend_inr", "max_per_request_inr", "stop_buffer_inr",
+                 "default_max_output_tokens", "max_output_tokens_per_request",
+                 "input_upper_bound_overhead_fixed_tokens", "input_upper_bound_overhead_per_message",
+                 "input_upper_bound_overhead_per_tool", "initial_spending_target_inr",
+                 "require_usage_reporting", "max_retries", "max_concurrent_paid_requests"})
+    for k in ("wallet_balance_inr", "max_cumulative_spend_inr", "max_per_request_inr", "stop_buffer_inr"):
+        _require(_is_num(lim_raw[k]) and float(lim_raw[k]) >= 0.0, f"accounting.limits.{k} must be a non-negative number")
+    wallet = float(lim_raw["wallet_balance_inr"])
+    ceiling = float(lim_raw["max_cumulative_spend_inr"])
+    per_req = float(lim_raw["max_per_request_inr"])
+    buffer = float(lim_raw["stop_buffer_inr"])
+    _require(ceiling > 0, "accounting.limits.max_cumulative_spend_inr must be > 0")
+    _require(ceiling <= wallet, "accounting.limits.max_cumulative_spend_inr cannot exceed wallet_balance_inr")
+    _require(per_req > 0 and per_req <= ceiling, "accounting.limits.max_per_request_inr must be > 0 and <= max_cumulative_spend_inr")
+    _require(0.0 <= buffer < ceiling, "accounting.limits.stop_buffer_inr must be >= 0 and < max_cumulative_spend_inr")
+    dout = lim_raw["default_max_output_tokens"]
+    mo = lim_raw["max_output_tokens_per_request"]
+    _require(_is_int(dout) and 1 <= dout <= 128000, "accounting.limits.default_max_output_tokens must be an integer in [1, 128000]")
+    _require(_is_int(mo) and dout <= mo <= 128000, "accounting.limits.max_output_tokens_per_request must be integer >= default and <= 128000")
+    ohf = lim_raw["input_upper_bound_overhead_fixed_tokens"]
+    ohm = lim_raw["input_upper_bound_overhead_per_message"]
+    oht = lim_raw["input_upper_bound_overhead_per_tool"]
+    for k, v in (("fixed", ohf), ("per_message", ohm), ("per_tool", oht)):
+        _require(_is_int(v) and 0 <= v <= 100000, f"accounting.limits.input_upper_bound_overhead_{k}_tokens must be a non-negative integer")
+    target = lim_raw["initial_spending_target_inr"]
+    _require(_is_num(target) and 0 < float(target) <= ceiling, "accounting.limits.initial_spending_target_inr must be > 0 and <= max_cumulative_spend_inr")
+    _require(lim_raw["require_usage_reporting"] is True, "accounting.limits.require_usage_reporting must be true in this safety build")
+    _require(lim_raw["max_retries"] == 0 and _is_int(lim_raw["max_retries"]), "accounting.limits.max_retries must be 0 in this qualification-safety build")
+    _require(lim_raw["max_concurrent_paid_requests"] == 1 and _is_int(lim_raw["max_concurrent_paid_requests"]),
+             "accounting.limits.max_concurrent_paid_requests must be 1 in this initial qualification-safety build")
+    limits = {
+        "wallet_balance_inr": wallet, "max_cumulative_spend_inr": ceiling, "max_per_request_inr": per_req,
+        "stop_buffer_inr": buffer, "default_max_output_tokens": int(dout), "max_output_tokens_per_request": int(mo),
+        "input_upper_bound_overhead_fixed_tokens": int(ohf),
+        "input_upper_bound_overhead_per_message": int(ohm),
+        "input_upper_bound_overhead_per_tool": int(oht),
+        "initial_spending_target_inr": float(target),
+        "require_usage_reporting": True, "max_retries": 0, "max_concurrent_paid_requests": 1,
+    }
+    return {
+        "currency": "INR",
+        "pricing_source": raw["pricing_source"].strip(),
+        "price_verified": bool(raw["price_verified"]),
+        "rates_per_million_tokens": rates,
+        "unknown_rate_policy": VELONA_UNKNOWN_RATE_POLICY,
+        "limits": limits,
+    }
+
+
 EXP_REQUIRED = {
     "schema_version", "id", "version", "title", "task_suite", "task_suite_version", "repository_fixture_revision",
     "harness_revision", "harness", "provider", "model", "ief_components", "tool_permissions", "limits",
@@ -388,6 +504,7 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
         raise ConfigError("provider must be an object")
     provider_id = provider_raw.get("id")
     is_live = False
+    is_velona = False
     if provider_id == "mock":
         _check_keys(provider_raw, {"id", "route"}, "provider", {"id", "route"})
         _require(provider_raw["route"] == "loopback-scripted-mock", "mock provider route must be 'loopback-scripted-mock' (offline loopback only)")
@@ -409,9 +526,37 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
                  "provider.api_key_env must name a credential-like environment variable (API_KEY/TOKEN/SECRET)")
         provider_norm = {"id": "openai-compatible", "route": "openai-compatible-v1", "base_url": base_url.strip().rstrip("/"), "api_key_env": key_env}
         is_live = True
+    elif provider_id == VELONA_PROVIDER_ID:
+        _check_keys(provider_raw, {"id", "route", "base_url", "api_key_env"}, "provider",
+                    {"id", "route", "base_url", "api_key_env"})
+        _require(provider_raw["route"] == VELONA_ROUTE, f"velona provider route must be {VELONA_ROUTE!r}")
+        from urllib.parse import urlparse
+        base_url = provider_raw["base_url"]
+        _require(isinstance(base_url, str) and base_url.strip() != "", "provider.base_url is required for velona providers")
+        u = urlparse(base_url.strip())
+        _require(u.scheme in ("https", "http") and bool(u.netloc), "provider.base_url must be an http(s) URL with a host")
+        loopback_host = (u.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+        _require(u.scheme == "https" or loopback_host, "Velona provider requires https:// (http:// only allowed for loopback offline tests)")
+        if not loopback_host:
+            _require((u.hostname or "").lower() == "velona.in" and u.path.rstrip("/") == "/gateway/v1",
+                     "Velona upstream destination is restricted to the approved endpoint https://velona.in/gateway/v1 (loopback allowed only for offline tests)")
+        key_env = provider_raw["api_key_env"]
+        _require(isinstance(key_env, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{2,64}", key_env) is not None,
+                 "provider.api_key_env must be an uppercase environment variable name")
+        _require(re.search(r"(API_?KEY|TOKEN|SECRET|KEY)", key_env, re.IGNORECASE) is not None,
+                 "provider.api_key_env must name a credential-like environment variable (API_KEY/TOKEN/SECRET)")
+        _require(key_env == VELONA_DEFAULT_API_KEY_ENV,
+                 f"velona provider.api_key_env is fixed to {VELONA_DEFAULT_API_KEY_ENV!r}; alternatives are not permitted")
+        provider_norm = {
+            "id": VELONA_PROVIDER_ID, "route": VELONA_ROUTE, "base_url": base_url.strip().rstrip("/"),
+            "api_key_env": key_env,
+        }
+        is_live = True
+        is_velona = True
     else:
-        raise ConfigError("provider.id must be 'mock' (offline scripted loopback mock) or 'openai-compatible' (live provider, requires separate authorization)")
+        raise ConfigError("provider.id must be 'mock' (offline scripted loopback mock), 'openai-compatible' or 'velona'")
     provider_routing_norm = _normalize_provider_routing(doc.get("provider_routing"), provider_id)
+    accounting_norm = _normalize_accounting(doc.get("accounting"), provider_id)
     model = doc["model"]
     _check_keys(model, {"id", "revision", "variant", "parameters", "reasoning", "context", "cost"}, "model",
                 {"id", "revision", "variant", "parameters", "reasoning", "context"})
@@ -420,8 +565,9 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
                  "model.id must be a simple identifier")
     else:
         _require(model["id"] == "mock-1", "model.id must be 'mock-1' for the offline scripted mock")
+    if is_velona:
+        _require(model["id"] == VELONA_DEFAULT_MODEL_ID, f"velona initial model.id must be {VELONA_DEFAULT_MODEL_ID!r}")
     _require(isinstance(model["revision"], str) and model["revision"].strip() != "", "model.revision required")
-    _require(model["variant"] in VARIANT_EFFORTS, f"model.variant must be one of {VARIANT_EFFORTS}")
     params = model["parameters"]
     _require(isinstance(params, dict), "model.parameters must be an object")
     _check_keys(params, {"temperature"}, "model.parameters")
@@ -430,9 +576,15 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
     reasoning = model["reasoning"]
     _require(isinstance(reasoning, dict), "model.reasoning must be an object")
     _check_keys(reasoning, {"enabled", "effort"}, "model.reasoning")
-    _require(reasoning.get("enabled") is True, "model.reasoning.enabled must be true for controlled experiments")
-    _require(reasoning.get("effort") in VARIANT_EFFORTS, f"model.reasoning.effort must be one of {VARIANT_EFFORTS}")
-    _require(reasoning["effort"] == model["variant"], "model.reasoning.effort must equal model.variant for a controlled baseline")
+    if is_velona:
+        _require(model["variant"] == "default", "velona model.variant must be 'default' (no unverified reasoning-effort control)")
+        _require(reasoning.get("enabled") is False and reasoning.get("effort") is None,
+                 "velona model.reasoning must be {'enabled': false, 'effort': null} until provider reasoning support is qualified")
+    else:
+        _require(model["variant"] in VARIANT_EFFORTS, f"model.variant must be one of {VARIANT_EFFORTS}")
+        _require(reasoning.get("enabled") is True, "model.reasoning.enabled must be true for controlled experiments")
+        _require(reasoning.get("effort") in VARIANT_EFFORTS, f"model.reasoning.effort must be one of {VARIANT_EFFORTS}")
+        _require(reasoning["effort"] == model["variant"], "model.reasoning.effort must equal model.variant for a controlled baseline")
     ctx = model["context"]
     _require(isinstance(ctx, dict), "model.context must be an object")
     _check_keys(ctx, {"instructions", "max_output_tokens", "max_context_tokens"}, "model.context")
@@ -449,16 +601,22 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
         mct = mct_raw
     elif is_live:
         mct = 128000
+    if is_velona:
+        _require(mot is not None and mct is not None,
+                 "velona experiments require explicit model.context.max_output_tokens (lab cap) and max_context_tokens from supplied model card")
     context_norm = {"instructions": instr_norm, "max_output_tokens": mot}
     if mct is not None:
         context_norm["max_context_tokens"] = mct
     model_norm = {
         "id": model["id"], "revision": model["revision"], "variant": model["variant"],
-        "parameters": dict(params), "reasoning": {"enabled": True, "effort": reasoning["effort"]},
+        "parameters": dict(params),
+        "reasoning": {"enabled": False, "effort": None} if is_velona else {"enabled": True, "effort": reasoning["effort"]},
         "context": context_norm,
     }
     cost_raw = model.get("cost")
-    if is_live and cost_raw is None:
+    if is_velona and cost_raw is not None:
+        raise ConfigError("velona experiments must not set model.cost (USD); provide INR rates in accounting.rates_per_million_tokens")
+    if is_live and not is_velona and cost_raw is None:
         raise ConfigError("live provider experiments require model.cost (input_usd_per_million, output_usd_per_million[, cache_read_usd_per_million, cache_write_usd_per_million]) for economic accounting")
     if cost_raw is not None:
         _require(isinstance(cost_raw, dict), "model.cost must be an object")
@@ -514,11 +672,19 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
     }
 
     lim = doc["limits"]
-    _check_keys(lim, {"max_steps", "max_execution_duration_s", "max_estimated_cost_usd", "max_requests", "max_tokens"},
-                "limits", {"max_steps", "max_execution_duration_s", "max_estimated_cost_usd"})
+    if is_velona:
+        _check_keys(lim, {"max_steps", "max_execution_duration_s", "max_estimated_cost_usd", "max_requests", "max_tokens"},
+                    "limits", {"max_steps", "max_execution_duration_s"})
+        _require(lim.get("max_estimated_cost_usd") is None,
+                 "velona experiments must use accounting.limits.max_cumulative_spend_inr instead of limits.max_estimated_cost_usd")
+        max_cost_usd = None
+    else:
+        _check_keys(lim, {"max_steps", "max_execution_duration_s", "max_estimated_cost_usd", "max_requests", "max_tokens"},
+                    "limits", {"max_steps", "max_execution_duration_s", "max_estimated_cost_usd"})
+        _require(_is_num(lim["max_estimated_cost_usd"]) and lim["max_estimated_cost_usd"] > 0, "limits.max_estimated_cost_usd must be > 0")
+        max_cost_usd = float(lim["max_estimated_cost_usd"])
     _require(_is_int(lim["max_steps"]) and 1 <= lim["max_steps"] <= 10000, "limits.max_steps must be an integer in [1, 10000]")
     _require(_is_num(lim["max_execution_duration_s"]) and 0.5 <= lim["max_execution_duration_s"] <= 86400, "limits.max_execution_duration_s must be in [0.5, 86400]")
-    _require(_is_num(lim["max_estimated_cost_usd"]) and lim["max_estimated_cost_usd"] > 0, "limits.max_estimated_cost_usd must be > 0")
     max_req = lim.get("max_requests", lim["max_steps"])
     _require(_is_int(max_req) and 1 <= max_req <= 100000, "limits.max_requests must be a positive integer")
     max_tok = lim.get("max_tokens")
@@ -526,7 +692,7 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
         _require(_is_int(max_tok) and max_tok >= 1, "limits.max_tokens must be null or a positive integer")
     limits_norm = {
         "max_steps": lim["max_steps"], "max_execution_duration_s": float(lim["max_execution_duration_s"]),
-        "max_estimated_cost_usd": float(lim["max_estimated_cost_usd"]), "max_requests": max_req, "max_tokens": max_tok,
+        "max_estimated_cost_usd": max_cost_usd, "max_requests": max_req, "max_tokens": max_tok,
     }
 
     reps = doc["repetitions"]
@@ -584,6 +750,7 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
         "harness": doc["harness"],
         "provider": provider_norm,
         "provider_routing": provider_routing_norm,
+        "accounting": accounting_norm,
         "model": model_norm,
         "ief_components": ief,
         "ief_feature_flags": flags_norm,
@@ -710,6 +877,13 @@ def ensure_provider_authorized(experiment: dict[str, Any]) -> None:
             "live provider execution is disabled in this build: separate authorization is required "
             f"(set {LIVE_AUTHORIZATION_ENV}=1 only after explicit authorization; offline mock runs do not need this)"
         )
+    if provider.get("id") == VELONA_PROVIDER_ID:
+        if os.environ.get(VELONA_LIVE_AUTHORIZATION_ENV) != "1":
+            raise ConfigError(
+                "Velona paid execution is disabled until explicitly authorized: set "
+                f"{VELONA_LIVE_AUTHORIZATION_ENV}=1 only after founder approval of the readiness report and budget ceiling"
+            )
+        _require(isinstance(experiment.get("accounting"), dict), "velona execution requires normalized INR accounting configuration")
     key_env = provider.get("api_key_env")
     if not key_env or not os.environ.get(key_env):
         raise ConfigError(f"live provider credentials missing: environment variable {key_env!r} is not set")
@@ -761,6 +935,7 @@ def list_experiments() -> list[dict[str, Any]]:
                 "harness": exp["harness"], "ief_components": [c["id"] for c in exp["ief_components"]],
                 "ief_feature_flags": exp.get("ief_feature_flags", {}),
                 "provider_routing": exp.get("provider_routing"),
+                "accounting_currency": (exp.get("accounting") or {}).get("currency") if isinstance(exp.get("accounting"), dict) else None,
                 "tasks": exp["tasks"] if exp["tasks"] is not None else [t["id"] for t in suite.doc["tasks"]],
                 "task_suite": f"{exp['task_suite']}@{exp['task_suite_version']}", "repetitions": exp["repetitions"],
                 "seed": exp["seed"], "path": str(f),

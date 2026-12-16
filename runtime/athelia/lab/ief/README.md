@@ -1,4 +1,29 @@
-# Athelia IEF Experimental Context Intelligence Components (ATH-ELIA-IEF-01)
+# Athelia IEF Experimental Components (ATH-ELIA-IEF-01 context + ATH-ELIA-IEF-02 execution)
+
+## ATH-ELIA-IEF-02 execution intelligence (experimental, lab-only, independently toggleable)
+
+Continued as six independently toggleable components in the same opt-in lab plugin: five execution
+components plus an adaptive activation controller. All are default-off, never installed by the
+desktop app, and introduce no hidden model calls or replay of side effects.
+
+| Component | Priority | Behavior | Safety boundaries |
+|---|---|---|---|
+| `execution_task_manager` | P0 | Tracks deterministic observed phase (`discovery`/`implementation`/`verification`/`recovery`/`verified_pending_final`), tool/verification state; injects compact state only when needed | State comes only from observed tool/status/exit-code events; no synthesized success evidence |
+| `execution_loop_prevention` | P0 | Suppresses only redundant identical `read` results when current file revision hash and mutation epoch are verified unchanged; warns on repeated identical failures | Never suppresses changed file content, edits, shell/other side-effecting calls, or ambiguous outcomes; never replays |
+| `execution_verification_guard` | P0 | Tracks observed verification command exit codes; marks verification stale after changes; injects reminder when stale/failed/not run | Passed requires observed exit code 0 and no tool failure; never weakens verification requirements or fabricates pass |
+| `execution_failure_recovery` | P1 | Deterministically classifies observed failures (missing anchor, file not found, test/command failure, permission, timeout, syntax) and queues concise guidance injected once | Guidance only; never blocks/retries/replays calls or modifies args; no hidden model calls |
+| `execution_effort_allocation` | P1 | Chooses reasoning effort from observed phase/failure/verification state | Explicit pre-existing user/request reasoning effort is respected by default (`respect_explicit_effort: true`); `lock_effort` skips all changes |
+| `adaptive_optimization_controller` | founder requirement | Evaluates current context consumption, duplicate content, expected reduction, overhead estimate, file revision freshness, task complexity and remaining request budget; allows/disallows each controlled optimization per request/tool call and logs every decision with metrics/evidence/expected savings/overhead. `mode: "zero_intervention"` disables all controlled interventions as a baseline | Controlled targets: `tool_output_reduction`, `revision_file_cache`, `context_deduplication`, `structured_task_memory`, `execution_task_manager`, `execution_loop_prevention`, `execution_failure_recovery`, `execution_verification_guard`, `execution_effort_allocation`; all decisions visible in `adaptive_controller.decision` events |
+
+Example configs: `experiments/example-ief02-execution.json`, `example-ief02-adaptive.json`,
+`example-ief02-adaptive-zero.json` (zero-intervention baseline). Selftests:
+`node runtime/athelia/lab/ief/ief02_selftest.mjs` (7/7 groups, including zero-intervention on a
+small simple task). All IEF remains disabled in
+production/default paths; no IEF-02 live experiment before genuine baseline and IEF-01 comparison.
+
+---
+
+# ATH-ELIA-IEF-01 Experimental Context Intelligence Components
 
 Experimental, opt-in context intelligence engine implemented as real OpenCode 2.4.2 plugin hooks in
 `athelia-ief.js`. **IEF is not part of the default Athelia runtime path and is never installed by

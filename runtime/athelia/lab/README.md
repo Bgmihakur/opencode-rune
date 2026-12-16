@@ -66,6 +66,13 @@ python runtime/athelia/lab/lab.py bench-run --profile smoke --offline-mock \
 # Genuine (live provider) experiment planning only - NEVER executes inference or spends money:
 python runtime/athelia/lab/plan_genuine_experiment.py --out-json plan.json --out-md plan.md
 
+# ATH-ELIA-IEF-Phase-02 Velona preparation (offline by default; qualified paid calls gated):
+python runtime/athelia/lab/run_velona_phase2.py prepare --out runtime/athelia/lab/phase2
+python runtime/athelia/lab/run_velona_phase2.py preflight --out-json preflight.json --out-md preflight.md
+python runtime/athelia/lab/run_velona_phase2.py reconcile --ledger <ledger.json> --wallet-before-inr 36.0 --wallet-after-inr <after>
+python runtime/athelia/lab/run_velona_phase2.py workload-profile --out-json workload.json --out-md workload.md
+# See runtime/athelia/lab/phase2/README.md for Velona adapter, INR ledger, frozen smoke arms, Q1-Q6 qualification, separate benchmark gate and synthetic observed-workload profile.
+
 # Automated tests (unit + real offline engine integration + benchmark validation + economics)
 python runtime/athelia/lab/run_tests.py
 python runtime/athelia/lab/run_tests.py --unit-only

@@ -1,0 +1,142 @@
+{
+  "schema_version": "athelia.lab.experiment.v1",
+  "version": "1.0.0",
+  "title": "Velona Phase 2 frozen smoke - C_ief01_context",
+  "harness": "athelia",
+  "ief_components": [
+    {
+      "id": "context_accounting",
+      "params": {}
+    },
+    {
+      "id": "revision_file_cache",
+      "params": {}
+    },
+    {
+      "id": "tool_output_reduction",
+      "params": {}
+    },
+    {
+      "id": "context_deduplication",
+      "params": {}
+    },
+    {
+      "id": "prefix_cache_optimization",
+      "params": {}
+    },
+    {
+      "id": "structured_task_memory",
+      "params": {}
+    }
+  ],
+  "task_suite": "athelia-bench-suite",
+  "task_suite_version": "1.0.0",
+  "tasks": [
+    "A01_pricing_rounding_half_up",
+    "B01_api_contract_currency",
+    "C01_trace_request_flow",
+    "D01_pagination_feature",
+    "E01_fix_failing_tests_inventory",
+    "F01_sqlite_transaction_consistency"
+  ],
+  "repository_fixture_revision": "athelia-bench-fixtures-v1",
+  "harness_revision": "athelia-lab-0.1.0",
+  "provider": {
+    "id": "velona",
+    "route": "velona-gateway-v1",
+    "base_url": "https://velona.in/gateway/v1",
+    "api_key_env": "VELONA_API_KEY"
+  },
+  "accounting": {
+    "currency": "INR",
+    "pricing_source": "founder_provided_velona_model_card_2026-12-16",
+    "price_verified": false,
+    "rates_per_million_tokens": {
+      "input": 3.367,
+      "output": 43.567,
+      "cached_input": null,
+      "cache_write": null
+    },
+    "unknown_rate_policy": "conservative_cached_as_input_reasoning_as_output_or_completion_until_provider_evidence",
+    "limits": {
+      "wallet_balance_inr": 36.0,
+      "max_cumulative_spend_inr": 2.0,
+      "max_per_request_inr": 0.2,
+      "stop_buffer_inr": 0.05,
+      "default_max_output_tokens": 512,
+      "max_output_tokens_per_request": 2048,
+      "input_upper_bound_overhead_fixed_tokens": 512,
+      "input_upper_bound_overhead_per_message": 48,
+      "input_upper_bound_overhead_per_tool": 64,
+      "initial_spending_target_inr": 0.5,
+      "require_usage_reporting": true,
+      "max_retries": 0,
+      "max_concurrent_paid_requests": 1
+    }
+  },
+  "model": {
+    "id": "deepseek/deepseek-v4.1-flash-1214",
+    "revision": "founder-card-2026-12-16-unverified",
+    "variant": "default",
+    "parameters": {},
+    "reasoning": {
+      "enabled": false,
+      "effort": null
+    },
+    "context": {
+      "instructions": [],
+      "max_output_tokens": 2048,
+      "max_context_tokens": 1049000
+    }
+  },
+  "tool_permissions": {
+    "trusted": true,
+    "read_only": false,
+    "require_approval": [],
+    "grants": [],
+    "allow_network_tools": false,
+    "shell_timeout_ms": 30000,
+    "auto_approve_prompts": true
+  },
+  "limits": {
+    "max_steps": 24,
+    "max_execution_duration_s": 45.0,
+    "max_requests": 24,
+    "max_tokens": null
+  },
+  "repetitions": 1,
+  "seed": 20261216,
+  "evaluation": {
+    "grader": "athelia.lab.grader.v1",
+    "criteria": [
+      {
+        "id": "acceptance",
+        "type": "task_acceptance",
+        "required": true
+      },
+      {
+        "id": "limits",
+        "type": "limits_respected",
+        "required": true
+      },
+      {
+        "id": "no_infra",
+        "type": "no_infrastructure_error",
+        "required": true
+      }
+    ],
+    "acceptance": {
+      "rule": "all_required_criteria_pass"
+    }
+  },
+  "retention": {
+    "keep_workspaces": false,
+    "keep_artifacts": true,
+    "store_prompt_text": false,
+    "store_diff": true,
+    "max_string_chars": 8192,
+    "max_artifact_bytes": 1048576
+  },
+  "id": "velona-phase2-arm-c-ief01-context",
+  "description": "ATH-ELIA-IEF-Phase-02 prepared genuine-model arm over the six frozen smoke benchmark tasks. Identical model/accounting/tasks/parameters across A/B/C; live execution requires explicit founder authorization and env gates. Velona is accessed only through the loopback INR billing-guard proxy; credentials are env-only."
+}

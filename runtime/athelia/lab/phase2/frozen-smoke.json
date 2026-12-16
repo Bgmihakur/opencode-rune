@@ -1,0 +1,96 @@
+{
+  "schema_version": "athelia.velona.frozen_smoke.v1",
+  "frozen_at": "2026-12-16",
+  "benchmark": "athelia-internal-swe-bench@1.0.0",
+  "manifest_path": "runtime/athelia/lab/benchmarks/manifest.json",
+  "manifest_sha256": "657fef1602d486af9c3a06bbf93f31ade36d09ad9129e1d4a3d04feb71e8ad58",
+  "task_suite": "athelia-bench-suite@1.0.0",
+  "suite_digest": "435e9b5a4812b6f1a99422ed20e6aecb2d39fb65f7107116597f2957f572a1f7",
+  "fixture_revision": "athelia-bench-fixtures-v1",
+  "profile": "smoke",
+  "task_count": 6,
+  "task_ids": [
+    "A01_pricing_rounding_half_up",
+    "B01_api_contract_currency",
+    "C01_trace_request_flow",
+    "D01_pagination_feature",
+    "E01_fix_failing_tests_inventory",
+    "F01_sqlite_transaction_consistency"
+  ],
+  "tasks": [
+    {
+      "id": "A01_pricing_rounding_half_up",
+      "title": "Incorrect half-up rounding in pricing totals",
+      "category": "A_simple_bug_fixes",
+      "language": "python",
+      "difficulty": "easy",
+      "expected_outcome": "change",
+      "fixture": "A01_pricing_rounding_half_up",
+      "fixture_digest": "sha256:032a077120272250dc121647ab407bd8ae28ea27f955108cdbc3c99bbcf14d23",
+      "timeout_s": 45.0,
+      "max_steps": 24
+    },
+    {
+      "id": "B01_api_contract_currency",
+      "title": "Backward-compatible API contract change across models, serializers and handlers",
+      "category": "B_multifile_engineering",
+      "language": "python",
+      "difficulty": "medium",
+      "expected_outcome": "change",
+      "fixture": "B01_api_contract_currency",
+      "fixture_digest": "sha256:87963f01ac3d73376eee3799628f4c844e69e34a2706d8d223a71f65e3b80d48",
+      "timeout_s": 45.0,
+      "max_steps": 24
+    },
+    {
+      "id": "C01_trace_request_flow",
+      "title": "Trace an order request through multiple modules",
+      "category": "C_repository_understanding",
+      "language": "python",
+      "difficulty": "medium",
+      "expected_outcome": "no_modification",
+      "fixture": "C01_trace_request_flow",
+      "fixture_digest": "sha256:1dc7ae48335baed061082276265a41e75be02094261fb8bbafcac8dea238c49c",
+      "timeout_s": 45.0,
+      "max_steps": 24
+    },
+    {
+      "id": "D01_pagination_feature",
+      "title": "Add offset pagination to the product listing",
+      "category": "D_feature_implementation",
+      "language": "python",
+      "difficulty": "medium",
+      "expected_outcome": "change",
+      "fixture": "D01_pagination_feature",
+      "fixture_digest": "sha256:4ab7070ed63b292a72ec98017ad889b94e127bc06ee0df8f0d81946c853af112",
+      "timeout_s": 45.0,
+      "max_steps": 24
+    },
+    {
+      "id": "E01_fix_failing_tests_inventory",
+      "title": "Resolve failing inventory tests without modifying tests",
+      "category": "E_debugging_testing",
+      "language": "python",
+      "difficulty": "easy",
+      "expected_outcome": "change",
+      "fixture": "E01_fix_failing_tests_inventory",
+      "fixture_digest": "sha256:4a57a30f6882cc3d769349ac982462aa3a9c004418f575d881ab15d4bd91b281",
+      "timeout_s": 45.0,
+      "max_steps": 24
+    },
+    {
+      "id": "F01_sqlite_transaction_consistency",
+      "title": "Enforce transaction consistency in SQLite account transfers",
+      "category": "F_advanced_engineering",
+      "language": "python",
+      "difficulty": "hard",
+      "expected_outcome": "change",
+      "fixture": "F01_sqlite_transaction_consistency",
+      "fixture_digest": "sha256:fe976e4e41727d91f234cfcac502d5dabc14683492404169690568104bc4424a",
+      "timeout_s": 45.0,
+      "max_steps": 24
+    }
+  ],
+  "protected_files_verified": true,
+  "note": "Six frozen representative smoke tasks for ATH-ELIA-IEF-Phase-02. Fixtures are disposable synthetic repositories; hidden checks/reference/negative data remain outside workspaces."
+}

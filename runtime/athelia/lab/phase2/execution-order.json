@@ -1,0 +1,106 @@
+{
+  "schema_version": "athelia.velona.execution_order.v1",
+  "method": "deterministic_counterbalanced_latin_square",
+  "seed": 20261216,
+  "task_count": 6,
+  "arm_count": 3,
+  "total_runs": 18,
+  "arm_keys": [
+    "A_baseline",
+    "B_runtime_no_ief",
+    "C_ief01_context"
+  ],
+  "note": "Counterbalanced order across arms per task reduces cache/provider-timing bias; preserve this order for paired runs.",
+  "entries": [
+    {
+      "sequence": 1,
+      "task_id": "A01_pricing_rounding_half_up",
+      "arm_key": "A_baseline"
+    },
+    {
+      "sequence": 2,
+      "task_id": "A01_pricing_rounding_half_up",
+      "arm_key": "B_runtime_no_ief"
+    },
+    {
+      "sequence": 3,
+      "task_id": "A01_pricing_rounding_half_up",
+      "arm_key": "C_ief01_context"
+    },
+    {
+      "sequence": 4,
+      "task_id": "B01_api_contract_currency",
+      "arm_key": "B_runtime_no_ief"
+    },
+    {
+      "sequence": 5,
+      "task_id": "B01_api_contract_currency",
+      "arm_key": "C_ief01_context"
+    },
+    {
+      "sequence": 6,
+      "task_id": "B01_api_contract_currency",
+      "arm_key": "A_baseline"
+    },
+    {
+      "sequence": 7,
+      "task_id": "C01_trace_request_flow",
+      "arm_key": "C_ief01_context"
+    },
+    {
+      "sequence": 8,
+      "task_id": "C01_trace_request_flow",
+      "arm_key": "A_baseline"
+    },
+    {
+      "sequence": 9,
+      "task_id": "C01_trace_request_flow",
+      "arm_key": "B_runtime_no_ief"
+    },
+    {
+      "sequence": 10,
+      "task_id": "D01_pagination_feature",
+      "arm_key": "A_baseline"
+    },
+    {
+      "sequence": 11,
+      "task_id": "D01_pagination_feature",
+      "arm_key": "B_runtime_no_ief"
+    },
+    {
+      "sequence": 12,
+      "task_id": "D01_pagination_feature",
+      "arm_key": "C_ief01_context"
+    },
+    {
+      "sequence": 13,
+      "task_id": "E01_fix_failing_tests_inventory",
+      "arm_key": "B_runtime_no_ief"
+    },
+    {
+      "sequence": 14,
+      "task_id": "E01_fix_failing_tests_inventory",
+      "arm_key": "C_ief01_context"
+    },
+    {
+      "sequence": 15,
+      "task_id": "E01_fix_failing_tests_inventory",
+      "arm_key": "A_baseline"
+    },
+    {
+      "sequence": 16,
+      "task_id": "F01_sqlite_transaction_consistency",
+      "arm_key": "C_ief01_context"
+    },
+    {
+      "sequence": 17,
+      "task_id": "F01_sqlite_transaction_consistency",
+      "arm_key": "A_baseline"
+    },
+    {
+      "sequence": 18,
+      "task_id": "F01_sqlite_transaction_consistency",
+      "arm_key": "B_runtime_no_ief"
+    }
+  ]
+}
