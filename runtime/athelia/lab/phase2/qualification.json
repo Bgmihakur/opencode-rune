@@ -5,7 +5,7 @@
   "provider": {
     "id": "velona",
     "route": "velona-gateway-v1",
-    "base_url": "https://velona.in/gateway/v1",
+    "base_url": "https://velona.in/v1",
     "api_key_env": "VELONA_API_KEY"
   },
   "model": {
@@ -87,7 +87,7 @@
       "id": "Q1_text_generation",
       "kind": "text",
       "stream": false,
-      "max_tokens": 24,
+      "max_tokens": 512,
       "request_body": {
         "model": "deepseek/deepseek-v4.1-flash-1214",
         "messages": [
@@ -96,27 +96,27 @@
             "content": "In Python, which standard library module provides Decimal for exact currency rounding? Reply with the module name only."
           }
         ],
-        "max_tokens": 24,
+        "max_tokens": 512,
         "stream": false
       },
-      "estimated_worst_case_cost_inr": 0.00373,
+      "estimated_worst_case_cost_inr": 0.024994,
       "estimate_detail": {
         "schema_version": "athelia.velona.estimate.v1",
         "currency": "INR",
         "input_estimate": {
           "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-          "request_utf8_bytes": 237,
+          "request_utf8_bytes": 238,
           "message_count": 1,
           "tool_count": 0,
           "overhead_fixed_tokens": 512,
           "overhead_per_message_tokens": 48,
           "overhead_per_tool_tokens": 64,
           "template_tool_overhead_tokens": 560,
-          "estimated_input_tokens": 797,
+          "estimated_input_tokens": 798,
           "includes_system_prompts_tools_history": true,
           "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
         },
-        "requested_max_output_tokens": 24,
+        "requested_max_output_tokens": 512,
         "default_max_output_tokens": 512,
         "max_output_tokens_per_request": 2048,
         "output_tokens_exceed_cap": false,
@@ -125,11 +125,13 @@
           "input_per_million_inr": 3.367,
           "output_per_million_inr": 43.567
         },
-        "estimated_input_cost_inr": 0.002684,
-        "estimated_output_cost_inr": 0.001046,
-        "reservation_inr": 0.00373,
-        "reservation_decimal": "0.003730",
-        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "estimated_input_cost_inr": 0.002687,
+        "estimated_output_cost_inr": 0.022307,
+        "minimum_charge_inr": 0.01,
+        "minimum_charge_applied": false,
+        "reservation_inr": 0.024994,
+        "reservation_decimal": "0.024994",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote_including_1_paise_minimum_call_charge",
         "billing_uncertainty_disclosed": true,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
       }
@@ -138,7 +140,7 @@
       "id": "Q2_streaming",
       "kind": "streaming",
       "stream": true,
-      "max_tokens": 24,
+      "max_tokens": 512,
       "request_body": {
         "model": "deepseek/deepseek-v4.1-flash-1214",
         "messages": [
@@ -147,30 +149,30 @@
             "content": "A pytest test passes locally but fails in CI on Python 3.12. In one short sentence, what should I check first?"
           }
         ],
-        "max_tokens": 24,
+        "max_tokens": 512,
         "stream": true,
         "stream_options": {
           "include_usage": true
         }
       },
-      "estimated_worst_case_cost_inr": 0.003831,
+      "estimated_worst_case_cost_inr": 0.025095,
       "estimate_detail": {
         "schema_version": "athelia.velona.estimate.v1",
         "currency": "INR",
         "input_estimate": {
           "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-          "request_utf8_bytes": 267,
+          "request_utf8_bytes": 268,
           "message_count": 1,
           "tool_count": 0,
           "overhead_fixed_tokens": 512,
           "overhead_per_message_tokens": 48,
           "overhead_per_tool_tokens": 64,
           "template_tool_overhead_tokens": 560,
-          "estimated_input_tokens": 827,
+          "estimated_input_tokens": 828,
           "includes_system_prompts_tools_history": true,
           "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
         },
-        "requested_max_output_tokens": 24,
+        "requested_max_output_tokens": 512,
         "default_max_output_tokens": 512,
         "max_output_tokens_per_request": 2048,
         "output_tokens_exceed_cap": false,
@@ -179,11 +181,13 @@
           "input_per_million_inr": 3.367,
           "output_per_million_inr": 43.567
         },
-        "estimated_input_cost_inr": 0.002785,
-        "estimated_output_cost_inr": 0.001046,
-        "reservation_inr": 0.003831,
-        "reservation_decimal": "0.003831",
-        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "estimated_input_cost_inr": 0.002788,
+        "estimated_output_cost_inr": 0.022307,
+        "minimum_charge_inr": 0.01,
+        "minimum_charge_applied": false,
+        "reservation_inr": 0.025095,
+        "reservation_decimal": "0.025095",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote_including_1_paise_minimum_call_charge",
         "billing_uncertainty_disclosed": true,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
       }
@@ -192,7 +196,7 @@
       "id": "Q3_tool_calling",
       "kind": "tool_calling",
       "stream": false,
-      "max_tokens": 64,
+      "max_tokens": 512,
       "request_body": {
         "model": "deepseek/deepseek-v4.1-flash-1214",
         "messages": [
@@ -201,7 +205,7 @@
             "content": "Record the validation value 'athelia-phase2' using record_qualification_probe. Call the tool exactly once."
           }
         ],
-        "max_tokens": 64,
+        "max_tokens": 512,
         "stream": false,
         "tools": [
           {
@@ -224,24 +228,24 @@
           }
         ]
       },
-      "estimated_worst_case_cost_inr": 0.006546,
+      "estimated_worst_case_cost_inr": 0.026068,
       "estimate_detail": {
         "schema_version": "athelia.velona.estimate.v1",
         "currency": "INR",
         "input_estimate": {
           "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-          "request_utf8_bytes": 492,
+          "request_utf8_bytes": 493,
           "message_count": 1,
           "tool_count": 1,
           "overhead_fixed_tokens": 512,
           "overhead_per_message_tokens": 48,
           "overhead_per_tool_tokens": 64,
           "template_tool_overhead_tokens": 624,
-          "estimated_input_tokens": 1116,
+          "estimated_input_tokens": 1117,
           "includes_system_prompts_tools_history": true,
           "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
         },
-        "requested_max_output_tokens": 64,
+        "requested_max_output_tokens": 512,
         "default_max_output_tokens": 512,
         "max_output_tokens_per_request": 2048,
         "output_tokens_exceed_cap": false,
@@ -250,11 +254,13 @@
           "input_per_million_inr": 3.367,
           "output_per_million_inr": 43.567
         },
-        "estimated_input_cost_inr": 0.003758,
-        "estimated_output_cost_inr": 0.002789,
-        "reservation_inr": 0.006546,
-        "reservation_decimal": "0.006546",
-        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "estimated_input_cost_inr": 0.003761,
+        "estimated_output_cost_inr": 0.022307,
+        "minimum_charge_inr": 0.01,
+        "minimum_charge_applied": false,
+        "reservation_inr": 0.026068,
+        "reservation_decimal": "0.026068",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote_including_1_paise_minimum_call_charge",
         "billing_uncertainty_disclosed": true,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
       }
@@ -263,7 +269,7 @@
       "id": "Q4_multi_turn_tool_result",
       "kind": "multi_turn_tool_result",
       "stream": false,
-      "max_tokens": 64,
+      "max_tokens": 512,
       "request_body": {
         "model": "deepseek/deepseek-v4.1-flash-1214",
         "messages": [
@@ -295,7 +301,7 @@
             "content": "Reply with only the exact JSON object {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"}."
           }
         ],
-        "max_tokens": 64,
+        "max_tokens": 512,
         "stream": false,
         "tools": [
           {
@@ -318,24 +324,24 @@
           }
         ]
       },
-      "estimated_worst_case_cost_inr": 0.009294,
+      "estimated_worst_case_cost_inr": 0.028815,
       "estimate_detail": {
         "schema_version": "athelia.velona.estimate.v1",
         "currency": "INR",
         "input_estimate": {
           "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-          "request_utf8_bytes": 1164,
+          "request_utf8_bytes": 1165,
           "message_count": 4,
           "tool_count": 1,
           "overhead_fixed_tokens": 512,
           "overhead_per_message_tokens": 48,
           "overhead_per_tool_tokens": 64,
           "template_tool_overhead_tokens": 768,
-          "estimated_input_tokens": 1932,
+          "estimated_input_tokens": 1933,
           "includes_system_prompts_tools_history": true,
           "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
         },
-        "requested_max_output_tokens": 64,
+        "requested_max_output_tokens": 512,
         "default_max_output_tokens": 512,
         "max_output_tokens_per_request": 2048,
         "output_tokens_exceed_cap": false,
@@ -344,11 +350,13 @@
           "input_per_million_inr": 3.367,
           "output_per_million_inr": 43.567
         },
-        "estimated_input_cost_inr": 0.006506,
-        "estimated_output_cost_inr": 0.002789,
-        "reservation_inr": 0.009294,
-        "reservation_decimal": "0.009294",
-        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "estimated_input_cost_inr": 0.006509,
+        "estimated_output_cost_inr": 0.022307,
+        "minimum_charge_inr": 0.01,
+        "minimum_charge_applied": false,
+        "reservation_inr": 0.028815,
+        "reservation_decimal": "0.028815",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote_including_1_paise_minimum_call_charge",
         "billing_uncertainty_disclosed": true,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
       }
@@ -357,7 +365,7 @@
       "id": "Q5_repeated_prefix_cache_reporting",
       "kind": "repeated_prefix",
       "stream": false,
-      "max_tokens": 16,
+      "max_tokens": 128,
       "request_bodies": [
         {
           "model": "deepseek/deepseek-v4.1-flash-1214",
@@ -367,7 +375,7 @@
               "content": "Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Based on the project notes above, which Python type should be used for invoice money calculations? Reply with one word."
             }
           ],
-          "max_tokens": 16,
+          "max_tokens": 128,
           "stream": false
         },
         {
@@ -378,29 +386,29 @@
               "content": "Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Based on the project notes above, which Python type should be used for invoice money calculations? Reply with one word."
             }
           ],
-          "max_tokens": 16,
+          "max_tokens": 128,
           "stream": false
         }
       ],
-      "estimated_worst_case_cost_inr": 0.019638,
+      "estimated_worst_case_cost_inr": 0.029404,
       "estimate_detail": [
         {
           "schema_version": "athelia.velona.estimate.v1",
           "currency": "INR",
           "input_estimate": {
             "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-            "request_utf8_bytes": 2149,
+            "request_utf8_bytes": 2150,
             "message_count": 1,
             "tool_count": 0,
             "overhead_fixed_tokens": 512,
             "overhead_per_message_tokens": 48,
             "overhead_per_tool_tokens": 64,
             "template_tool_overhead_tokens": 560,
-            "estimated_input_tokens": 2709,
+            "estimated_input_tokens": 2710,
             "includes_system_prompts_tools_history": true,
             "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
           },
-          "requested_max_output_tokens": 16,
+          "requested_max_output_tokens": 128,
           "default_max_output_tokens": 512,
           "max_output_tokens_per_request": 2048,
           "output_tokens_exceed_cap": false,
@@ -409,11 +417,13 @@
             "input_per_million_inr": 3.367,
             "output_per_million_inr": 43.567
           },
-          "estimated_input_cost_inr": 0.009122,
-          "estimated_output_cost_inr": 0.000698,
-          "reservation_inr": 0.009819,
-          "reservation_decimal": "0.009819",
-          "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+          "estimated_input_cost_inr": 0.009125,
+          "estimated_output_cost_inr": 0.005577,
+          "minimum_charge_inr": 0.01,
+          "minimum_charge_applied": false,
+          "reservation_inr": 0.014702,
+          "reservation_decimal": "0.014702",
+          "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote_including_1_paise_minimum_call_charge",
           "billing_uncertainty_disclosed": true,
           "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
         },
@@ -422,18 +432,18 @@
           "currency": "INR",
           "input_estimate": {
             "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-            "request_utf8_bytes": 2149,
+            "request_utf8_bytes": 2150,
             "message_count": 1,
             "tool_count": 0,
             "overhead_fixed_tokens": 512,
             "overhead_per_message_tokens": 48,
             "overhead_per_tool_tokens": 64,
             "template_tool_overhead_tokens": 560,
-            "estimated_input_tokens": 2709,
+            "estimated_input_tokens": 2710,
             "includes_system_prompts_tools_history": true,
             "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
           },
-          "requested_max_output_tokens": 16,
+          "requested_max_output_tokens": 128,
           "default_max_output_tokens": 512,
           "max_output_tokens_per_request": 2048,
           "output_tokens_exceed_cap": false,
@@ -442,11 +452,13 @@
             "input_per_million_inr": 3.367,
             "output_per_million_inr": 43.567
           },
-          "estimated_input_cost_inr": 0.009122,
-          "estimated_output_cost_inr": 0.000698,
-          "reservation_inr": 0.009819,
-          "reservation_decimal": "0.009819",
-          "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+          "estimated_input_cost_inr": 0.009125,
+          "estimated_output_cost_inr": 0.005577,
+          "minimum_charge_inr": 0.01,
+          "minimum_charge_applied": false,
+          "reservation_inr": 0.014702,
+          "reservation_decimal": "0.014702",
+          "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote_including_1_paise_minimum_call_charge",
           "billing_uncertainty_disclosed": true,
           "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
         }
@@ -454,7 +466,7 @@
       "cached_input_pricing_note": "probe records cache reporting if supported; absence does not fail but is reported"
     }
   ],
-  "estimated_max_qualification_cost_inr": 0.043039,
+  "estimated_max_qualification_cost_inr": 0.134376,
   "qualification_ceiling_inr": 2.0,
   "initial_spending_target_inr": 0.5,
   "wallet_balance_inr": 36.0,

@@ -29,6 +29,7 @@ from .config import (
     VELONA_DEFAULT_BASE_URL,
     VELONA_DEFAULT_MODEL_ID,
     VELONA_LIVE_AUTHORIZATION_ENV,
+    VELONA_NATIVE_BASE_URL,
     VELONA_PROVIDER_ID,
     VELONA_ROUTE,
     ConfigError,
@@ -76,7 +77,8 @@ CONTEXT_COMPONENT_IDS = [
 ]
 
 VELONA_MODEL_CARD = {
-    "provider": {"id": VELONA_PROVIDER_ID, "name": "Velona AI", "route": VELONA_ROUTE, "base_url": VELONA_DEFAULT_BASE_URL},
+    "provider": {"id": VELONA_PROVIDER_ID, "name": "Velona AI", "route": VELONA_ROUTE,
+                 "base_url": VELONA_DEFAULT_BASE_URL, "native_base_url": VELONA_NATIVE_BASE_URL},
     "model": {
         "display_name": "DeepSeek: DeepSeek V4.1 Flash 1214",
         "id": VELONA_DEFAULT_MODEL_ID,
@@ -120,20 +122,20 @@ _BILLING_PROJECT_NOTES = (
 )
 QUALIFICATION_PROBES: list[dict[str, Any]] = [
     {
-        "id": "Q1_text_generation", "kind": "text", "stream": False, "max_tokens": 24,
+        "id": "Q1_text_generation", "kind": "text", "stream": False, "max_tokens": 512,
         "messages": [{"role": "user", "content": "In Python, which standard library module provides Decimal for exact currency rounding? Reply with the module name only."}],
     },
     {
-        "id": "Q2_streaming", "kind": "streaming", "stream": True, "max_tokens": 24,
+        "id": "Q2_streaming", "kind": "streaming", "stream": True, "max_tokens": 512,
         "messages": [{"role": "user", "content": "A pytest test passes locally but fails in CI on Python 3.12. In one short sentence, what should I check first?"}],
     },
     {
-        "id": "Q3_tool_calling", "kind": "tool_calling", "stream": False, "max_tokens": 64,
+        "id": "Q3_tool_calling", "kind": "tool_calling", "stream": False, "max_tokens": 512,
         "messages": [{"role": "user", "content": "Record the validation value 'athelia-phase2' using record_qualification_probe. Call the tool exactly once."}],
         "tools": [_TOOL_DEF],
     },
     {
-        "id": "Q4_multi_turn_tool_result", "kind": "multi_turn_tool_result", "stream": False, "max_tokens": 64,
+        "id": "Q4_multi_turn_tool_result", "kind": "multi_turn_tool_result", "stream": False, "max_tokens": 512,
         "messages": [
             {"role": "user", "content": "Please record the validation value 'athelia-phase2' with record_qualification_probe, then reply with only the exact JSON acknowledgment {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"} using the value returned by the tool."},
             {"role": "assistant", "content": "", "tool_calls": [{
@@ -146,7 +148,7 @@ QUALIFICATION_PROBES: list[dict[str, Any]] = [
         "tools": [_TOOL_DEF],
     },
     {
-        "id": "Q5_repeated_prefix_cache_reporting", "kind": "repeated_prefix", "stream": False, "max_tokens": 16,
+        "id": "Q5_repeated_prefix_cache_reporting", "kind": "repeated_prefix", "stream": False, "max_tokens": 128,
         "messages": [{"role": "user", "content": (_BILLING_PROJECT_NOTES * 8) + "Based on the project notes above, which Python type should be used for invoice money calculations? Reply with one word."}],
     },
 ]
@@ -501,6 +503,7 @@ def preflight_report() -> dict[str, Any]:
         "spend_inr": 0.0,
         "provider_identity": {
             "provider_id": VELONA_PROVIDER_ID, "route": VELONA_ROUTE, "base_url": VELONA_DEFAULT_BASE_URL,
+            "native_base_url": VELONA_NATIVE_BASE_URL,
             "adapter": "loopback_billing_guard_openai-compatible",
         },
         "model_identity": {
@@ -669,7 +672,7 @@ def render_preflight_markdown(rep: dict[str, Any]) -> str:
         "",
         "## Provider and model identity (founder-supplied card; not independently verified)",
         "",
-        f"- Provider: `{rep['provider_identity']['provider_id']}` via `{rep['provider_identity']['base_url']}` (adapter: {rep['provider_identity']['adapter']})",
+        f"- Provider: `{rep['provider_identity']['provider_id']}` via OpenAI-compatible `{rep['provider_identity']['base_url']}` (native surface `{rep['provider_identity'].get('native_base_url')}`; adapter: {rep['provider_identity']['adapter']})",
         f"- Model: **{rep['model_identity']['display_name']}** — `{rep['model_identity']['model_id']}`",
         f"- Context from card: {rep['model_identity']['context_tokens_from_card']:,} tokens (displayed 1049K); max_output_tokens 2048 is a lab-imposed cap.",
         f"- Pricing: input ₹{rep['model_identity']['pricing_inr_per_million_tokens']['input']}/1M, output ₹{rep['model_identity']['pricing_inr_per_million_tokens']['output']}/1M; cached-input price **not provided** (conservatively charged at input rate); `price_verified={rep['model_identity']['price_verified']}`; source `{rep['model_identity']['pricing_source']}`.",

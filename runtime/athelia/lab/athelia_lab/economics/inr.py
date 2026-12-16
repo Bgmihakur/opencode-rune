@@ -26,6 +26,7 @@ COST_SCHEMA = "athelia.velona.cost.v1"
 ESTIMATE_SCHEMA = "athelia.velona.estimate.v1"
 RECON_SCHEMA = "athelia.velona.reconciliation.v1"
 MICRO = Decimal("0.000001")
+MINIMUM_CHARGE_INR = Decimal("0.01")  # Velona docs: minimum charge for a call is 1 paise
 
 
 class InrAccountingError(ValueError):
@@ -135,7 +136,8 @@ def estimate_request_cost_inr(body: dict[str, Any], accounting: dict[str, Any]) 
     input_tokens = input_est["estimated_input_tokens"]
     input_cost = Decimal(input_tokens) * input_rate / Decimal("1000000")
     output_cost = Decimal(requested_output) * output_rate / Decimal("1000000")
-    reservation = _ceil_micro(input_cost + output_cost)
+    raw_reservation = _ceil_micro(input_cost + output_cost)
+    reservation = max(raw_reservation, MINIMUM_CHARGE_INR)
     return {
         "schema_version": ESTIMATE_SCHEMA,
         "currency": CURRENCY,
@@ -148,9 +150,11 @@ def estimate_request_cost_inr(body: dict[str, Any], accounting: dict[str, Any]) 
         "rates_used": {"input_per_million_inr": float(input_rate), "output_per_million_inr": float(output_rate)},
         "estimated_input_cost_inr": float(_ceil_micro(input_cost)),
         "estimated_output_cost_inr": float(_ceil_micro(output_cost)),
+        "minimum_charge_inr": float(MINIMUM_CHARGE_INR),
+        "minimum_charge_applied": reservation == MINIMUM_CHARGE_INR and raw_reservation < MINIMUM_CHARGE_INR,
         "reservation_inr": float(reservation),
         "reservation_decimal": str(reservation),
-        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
+        "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote_including_1_paise_minimum_call_charge",
         "billing_uncertainty_disclosed": True,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation.",
     }
@@ -243,12 +247,16 @@ def calculate_usage_cost_inr(usage: Any, accounting: dict[str, Any]) -> dict[str
     input_cost = Decimal(fresh) * input_rate / Decimal("1000000")
     cached_cost = Decimal(cached) * cached_rate_used / Decimal("1000000")
     output_cost = Decimal(output_billed) * output_rate / Decimal("1000000")
-    total = _round_micro(input_cost + cached_cost + output_cost)
+    raw_total = _round_micro(input_cost + cached_cost + output_cost)
+    minimum_applied = raw_total < MINIMUM_CHARGE_INR
+    total = max(raw_total, MINIMUM_CHARGE_INR)
     assumptions = []
     if cached_rate is None:
         assumptions.append("cached_input_rate_unknown_charged_at_input_rate_conservatively")
     if reasoning > 0:
         assumptions.append("reasoning_tokens_assumed_included_in_completion_tokens_not_double_counted")
+    if minimum_applied:
+        assumptions.append("minimum_charge_1_paise_per_call_applied_velona_docs")
     return {
         "schema_version": COST_SCHEMA,
         "status": "ok",
@@ -268,6 +276,9 @@ def calculate_usage_cost_inr(usage: Any, accounting: dict[str, Any]) -> dict[str
         "input_cost_inr": float(_round_micro(input_cost)),
         "cached_input_cost_inr": float(_round_micro(cached_cost)),
         "output_cost_inr": float(_round_micro(output_cost)),
+        "raw_usage_cost_inr": float(raw_total),
+        "minimum_charge_inr": float(MINIMUM_CHARGE_INR),
+        "minimum_charge_applied": minimum_applied,
         "cost_inr": float(total),
         "cost_decimal": str(total),
         "assumptions": assumptions,

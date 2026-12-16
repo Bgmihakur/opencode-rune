@@ -5,7 +5,8 @@
       "id": "velona",
       "name": "Velona AI",
       "route": "velona-gateway-v1",
-      "base_url": "https://velona.in/gateway/v1"
+      "base_url": "https://velona.in/v1",
+      "native_base_url": "https://velona.in/gateway/v1"
     },
     "model": {
       "display_name": "DeepSeek: DeepSeek V4.1 Flash 1214",

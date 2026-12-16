@@ -22,8 +22,10 @@ only through the local environment. No credential value is printed, persisted, o
 ## Provider / model identity (founder-supplied model card; not independently verified)
 
 - Provider adapter id: `velona` (route `velona-gateway-v1`)
-- Approved upstream endpoint: `https://velona.in/gateway/v1`
-- Model: **DeepSeek: DeepSeek V4.1 Flash 1214** — `deepseek/deepseek-v4.1-flash-1214`
+- Velona native surface: `https://velona.in/gateway/v1` (`/inference/run`)
+- Approved upstream endpoint for the OpenAI-compatible lab adapter: **`https://velona.in/v1`**
+  (`/chat/completions`, streaming, tools, usage; per founder-supplied Velona docs)
+- Model: **DeepSeek: DeepSeek V4.1 Flash 1214** - `deepseek/deepseek-v4.1-flash-1214`
 - Context from card: 1,049,000 tokens (displayed 1049K)
 - Pricing from founder-provided screenshot: input ₹3.3670 / 1M tokens, output ₹43.5670 / 1M tokens
   (`price_verified=false`; cached-input price not provided; conservatively charged at input rate until
@@ -41,9 +43,13 @@ only through the local environment. No credential value is printed, persisted, o
   tests). Redirects are never followed; upstream retries and automatic provider fallback are
   disabled.
 - Pre-dispatch reservation includes the entire request body (system prompts, tool definitions,
-  conversation history, messages). Because no provider-verified tokenizer exists offline, the
-  estimate uses UTF-8 byte-length upper-bound style + explicit template/tool overhead assumptions;
-  residual billing uncertainty is disclosed. Output limits are enforced per request.
+  conversation history, messages), applies the documented Velona minimum charge of **1 paise
+  (₹0.01) per call**, and enforces output limits per request. Because no provider-verified tokenizer
+  exists offline, the estimate uses UTF-8 byte-length upper-bound style + explicit template/tool
+  overhead assumptions; residual billing uncertainty is disclosed. Per founder-supplied Velona docs,
+  the /v1 surface has identical INR billing/usage/rate limits to `/gateway/v1`; streaming uses
+  `stream_options.include_usage`, non-streaming calls must finish within 90 s, and the provider
+  reports `prompt_tokens_details.cached_tokens` (observed as 0 on the repeated-prefix probe).
 - Persistent cross-trial locked INR ledger (`athelia_lab/economics/inr.py`): atomic reservations,
   one open paid request at a time, per-request cap, cumulative ceiling, stop buffer, initial spending
   target. Refusals happen before upstream dispatch.

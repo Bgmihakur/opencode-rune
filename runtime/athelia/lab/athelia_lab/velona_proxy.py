@@ -111,8 +111,8 @@ class ProxyState:
         if u.scheme == "http" and not loopback:
             raise ValueError("http upstream_base_url is allowed only for loopback offline validation")
         if not loopback:
-            if not (u.scheme == "https" and u.hostname.lower() == "velona.in" and u.path.rstrip("/") == "/gateway/v1"):
-                raise ValueError("upstream_base_url must be the approved Velona endpoint https://velona.in/gateway/v1 (loopback permitted only for offline tests)")
+            if not (u.scheme == "https" and u.hostname.lower() == "velona.in" and u.path.rstrip("/") == "/v1"):
+                raise ValueError("upstream_base_url must be the approved Velona OpenAI-compatible surface https://velona.in/v1 (native surface https://velona.in/gateway/v1 is not the OpenAI chat-completions adapter; loopback permitted only for offline tests)")
         self._u = u
 
     def log_event(self, event: dict[str, Any]) -> None:

@@ -120,7 +120,7 @@ class VelonaConfigAndFreezeTests(unittest.TestCase):
         self.assertEqual([c["id"] for c in resolved["C_ief01_context"]["experiment"]["ief_components"]],
                          phase2.CONTEXT_COMPONENT_IDS)
         exp = resolved["A_baseline"]["experiment"]
-        self.assertEqual(exp["provider"]["base_url"], "https://velona.in/gateway/v1")
+        self.assertEqual(exp["provider"]["base_url"], "https://velona.in/v1")
         self.assertEqual(exp["provider"]["api_key_env"], "VELONA_API_KEY")
         self.assertEqual(exp["model"]["id"], "deepseek/deepseek-v4.1-flash-1214")
         self.assertEqual(exp["model"]["variant"], "default")
@@ -168,7 +168,8 @@ class VelonaConfigAndFreezeTests(unittest.TestCase):
         normalize_experiment(base)
         bad_mutations = [
             lambda d: d["provider"].__setitem__("base_url", "https://evil.example/v1"),
-            lambda d: d["provider"].__setitem__("base_url", "http://velona.in/gateway/v1"),
+            lambda d: d["provider"].__setitem__("base_url", "http://velona.in/v1"),
+            lambda d: d["provider"].__setitem__("base_url", "https://velona.in/gateway/v1"),
             lambda d: d["provider"].__setitem__("route", "wrong"),
             lambda d: d["provider"].__setitem__("api_key_env", "OTHER_API_KEY"),
             lambda d: d.pop("accounting"),
@@ -258,9 +259,9 @@ class InrAccountingTests(unittest.TestCase):
         small = {"model": "m", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 16}
         big = copy.deepcopy(small)
         big["messages"] = [
-            {"role": "system", "content": "S" * 500},
-            {"role": "user", "content": "U" * 500},
-            {"role": "assistant", "content": "A" * 500},
+            {"role": "system", "content": "S" * 5000},
+            {"role": "user", "content": "U" * 5000},
+            {"role": "assistant", "content": "A" * 5000},
         ]
         big["tools"] = [{"type": "function", "function": {"name": "t", "parameters": {"type": "object"}}}]
         a = inr.estimate_input_tokens_upper_bound(small)
@@ -292,8 +293,10 @@ class InrAccountingTests(unittest.TestCase):
         self.assertEqual(c1["cached_input_tokens"], 200)
         self.assertEqual(c1["output_billed_tokens"], 50)  # reasoning included, not 60
         self.assertEqual(c1["cost_inr"], c2["cost_inr"])
-        expected = round((1000 * 3.367 + 50 * 43.567) / 1_000_000, 6)
+        expected = max(round((1000 * 3.367 + 50 * 43.567) / 1_000_000, 6), 0.01)
         self.assertAlmostEqual(c1["cost_inr"], expected, places=6)
+        self.assertTrue(c1["minimum_charge_applied"])
+        self.assertAlmostEqual(c1["raw_usage_cost_inr"], round((1000 * 3.367 + 50 * 43.567) / 1_000_000, 6), places=6)
         self.assertIn("cached_input_rate_unknown_charged_at_input_rate_conservatively", c1["assumptions"])
         self.assertIn("reasoning_tokens_assumed_included_in_completion_tokens_not_double_counted", c1["assumptions"])
         # Inconsistent usage must suspend, not be guessed.
@@ -511,11 +514,11 @@ class VelonaProxyTests(unittest.TestCase):
                     self.assertTrue(any(e["event"] == "budget_rejected" for e in evs))
                     self.assertEqual(state.ledger.summary()["committed_inr"], 0.0)
                     self.assertEqual(state.ledger.summary()["rejections"], 1)
-            # Cumulative ceiling refusal: ceiling 0.003, buffer 0.0005 -> first reservation ~0.00343 > allowed.
+            # Cumulative ceiling refusal: min reservation 0.01 > ceiling 0.011 - buffer 0.002 = 0.009.
             root2 = Path(tempfile.mkdtemp(prefix="velona-proxy-ceiling-"))
             try:
                 with scripted_mock([{"text": "OK"}]) as (up_port2, up_root2, up_log2):
-                    cfg2 = make_proxy_config(root2, f"http://127.0.0.1:{up_port2}/v1", ceiling=0.003, per_request=0.003, buffer=0.0005)
+                    cfg2 = make_proxy_config(root2, f"http://127.0.0.1:{up_port2}/v1", ceiling=0.011, per_request=0.02, buffer=0.002)
                     with running_proxy(cfg2) as (port2, state2):
                         body = {"model": phase2.VELONA_DEFAULT_MODEL_ID, "max_tokens": 16, "messages": [{"role": "user", "content": "hi"}]}
                         st, raw, _ = http_call(port2, body)
@@ -934,7 +937,8 @@ class QualificationOfflineTests(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 phase2.validate_qualification_report(root / "out" / "qualification-report.json")
             # Stage 2: finalize with actual observed after balance; no paid requests repeated.
-            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            expected_after = round(36.0 - rep["actual_calculated_cost_inr"], 6)
+            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=expected_after)
             self.assertTrue(fin["qualification_finalized"])
             self.assertTrue(fin["qualification_passed"], fin["checks"])
             self.assertEqual(fin["wallet_reconciliation"]["status"], "reconciled")
@@ -944,7 +948,7 @@ class QualificationOfflineTests(unittest.TestCase):
                              "finalize must not repeat paid requests or alter ledger")
             self.assertEqual((root / "out" / "velona-qualification-proxy.jsonl").read_bytes(), proxy_log_before)
             # Idempotent repeat with identical observed values returns same finalized report.
-            fin2 = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            fin2 = phase2.finalize_qualification(root / "out", wallet_after_inr=expected_after)
             self.assertEqual(fin2["finalized_at"], fin["finalized_at"])
             # Different wallet values cannot overwrite immutable final report.
             with self.assertRaises(ConfigError):
@@ -976,8 +980,8 @@ class QualificationOfflineTests(unittest.TestCase):
             self.assertEqual(req_ev["failed_requests_conservative"], 0)
             self.assertGreater(req_ev["token_totals"]["fresh_input_tokens"], 0)
             self.assertEqual(req_ev["actual_model_identities_returned"], [phase2.VELONA_DEFAULT_MODEL_ID])
-            self.assertEqual(req_ev["observed_wallet_deduction_inr"], 0.0)
-            self.assertEqual(req_ev["remaining_balance_inr"], 36.0)
+            self.assertAlmostEqual(req_ev["observed_wallet_deduction_inr"], rep["actual_calculated_cost_inr"], places=6)
+            self.assertEqual(req_ev["remaining_balance_inr"], expected_after)
             self.assertTrue(req_ev["tool_call_correctness"]["Q3_tool_call_exactly_one"])
             self.assertTrue(req_ev["tool_call_correctness"]["Q3_tool_arguments_match_expected"])
             self.assertTrue(req_ev["tool_call_correctness"]["Q4_tool_result_ack_exact_structured"])
@@ -1058,7 +1062,8 @@ class QualificationOfflineTests(unittest.TestCase):
             self.assertTrue(q3["checks"]["tool_arguments_valid"])
             self.assertFalse(q3["checks"]["tool_arguments_match_expected"])
             self.assertFalse(rep["checks"]["Q3_tool_arguments_exact_match_single_call"])
-            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            expected_after = round(36.0 - rep["actual_calculated_cost_inr"], 6)
+            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=expected_after)
             self.assertFalse(fin["qualification_passed"])
             with self.assertRaises(ConfigError):
                 phase2.validate_qualification_report(root / "out" / "qualification-report.json")
@@ -1087,7 +1092,8 @@ class QualificationOfflineTests(unittest.TestCase):
             self.assertFalse(q4["checks"]["tool_result_ack_exact_structured"])
             self.assertFalse(q4["checks"]["tool_result_confirmation_value_matches"])
             self.assertFalse(rep["checks"]["Q4_tool_result_ack_exact_structured"])
-            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            expected_after = round(36.0 - rep["actual_calculated_cost_inr"], 6)
+            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=expected_after)
             self.assertFalse(fin["qualification_passed"])
             with self.assertRaises(ConfigError):
                 phase2.validate_qualification_report(root / "out" / "qualification-report.json")

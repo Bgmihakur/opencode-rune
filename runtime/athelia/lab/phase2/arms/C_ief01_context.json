@@ -44,7 +44,7 @@
   "provider": {
     "id": "velona",
     "route": "velona-gateway-v1",
-    "base_url": "https://velona.in/gateway/v1",
+    "base_url": "https://velona.in/v1",
     "api_key_env": "VELONA_API_KEY"
   },
   "accounting": {

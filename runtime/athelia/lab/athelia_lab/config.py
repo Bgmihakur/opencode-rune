@@ -392,7 +392,8 @@ def _normalize_provider_routing(raw: Any, provider_id: str) -> dict[str, Any] | 
     }
 VELONA_PROVIDER_ID = "velona"
 VELONA_ROUTE = "velona-gateway-v1"
-VELONA_DEFAULT_BASE_URL = "https://velona.in/gateway/v1"
+VELONA_NATIVE_BASE_URL = "https://velona.in/gateway/v1"
+VELONA_DEFAULT_BASE_URL = "https://velona.in/v1"
 VELONA_DEFAULT_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214"
 VELONA_DEFAULT_API_KEY_ENV = "VELONA_API_KEY"
 VELONA_LIVE_AUTHORIZATION_ENV = "ATHELIA_LAB_ALLOW_VELONA_LIVE"
@@ -538,8 +539,8 @@ def normalize_experiment(doc: Any) -> dict[str, Any]:
         loopback_host = (u.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
         _require(u.scheme == "https" or loopback_host, "Velona provider requires https:// (http:// only allowed for loopback offline tests)")
         if not loopback_host:
-            _require((u.hostname or "").lower() == "velona.in" and u.path.rstrip("/") == "/gateway/v1",
-                     "Velona upstream destination is restricted to the approved endpoint https://velona.in/gateway/v1 (loopback allowed only for offline tests)")
+            _require((u.hostname or "").lower() == "velona.in" and u.path.rstrip("/") == "/v1",
+                     "Velona OpenAI-compatible adapter upstream is restricted to the approved /v1 surface https://velona.in/v1 (native surface documented at https://velona.in/gateway/v1; loopback allowed only for offline tests)")
         key_env = provider_raw["api_key_env"]
         _require(isinstance(key_env, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{2,64}", key_env) is not None,
                  "provider.api_key_env must be an uppercase environment variable name")
