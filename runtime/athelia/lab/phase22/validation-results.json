@@ -1,0 +1,231 @@
+{
+  "schema_version": "athelia.phase22.validation.v1",
+  "results": {
+    "flask_4992_original": {
+      "exit_code": 1,
+      "passed": false,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": false,
+          "exit_code": 1,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 19
+    },
+    "flask_4992_gold": {
+      "exit_code": 0,
+      "passed": true,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 19
+    },
+    "flask_4992_negative": {
+      "exit_code": 1,
+      "passed": false,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": false,
+          "exit_code": 1,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 19
+    },
+    "flask_4992_protected_test_mutation_original_source": {
+      "exit_code": 1,
+      "passed": false,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": false,
+          "exit_code": 1,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 19
+    },
+    "flask_4992_protected_test_mutation_gold_source": {
+      "exit_code": 0,
+      "passed": true,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 19
+    },
+    "flask_4642_original": {
+      "exit_code": 1,
+      "passed": false,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": false,
+          "exit_code": 1,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 54
+    },
+    "flask_4642_gold": {
+      "exit_code": 0,
+      "passed": true,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 54
+    },
+    "flask_4642_negative": {
+      "exit_code": 1,
+      "passed": false,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": false,
+          "exit_code": 1,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 54
+    },
+    "flask_4642_protected_test_mutation_original_source": {
+      "exit_code": 1,
+      "passed": false,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": false,
+          "exit_code": 1,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 54
+    },
+    "flask_4642_protected_test_mutation_gold_source": {
+      "exit_code": 0,
+      "passed": true,
+      "check_count": 2,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "passed": true,
+          "exit_code": 0,
+          "timed_out": false,
+          "launch_error": null
+        }
+      ],
+      "tests_total": 54
+    }
+  },
+  "notes": [
+    "Flask 4992: 1 FAIL_TO_PASS + 18 PASS_TO_PASS = 19 tests; hidden runner restores protected tests/test_config.py from immutable fixture before applying protected test patch.",
+    "Flask 4642: 1 FAIL_TO_PASS + 53 PASS_TO_PASS = 54 tests; hidden runner restores protected tests/test_cli.py from immutable fixture before applying protected test patch; pytest invoked with -W ignore::DeprecationWarning for Python 3.13 compatibility.",
+    "Protected-test mutation checks: overwriting candidate tests with a trivial passing test does not bypass hidden acceptance on original source and does not break gold evaluation.",
+    "Negative controls: Flask 4992 accepts text kwarg but ignores binary mode (fails acceptance); Flask 4642 applies only partial app.py hunk (fails acceptance), both preserve regressions."
+  ]
+}

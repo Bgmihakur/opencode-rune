@@ -429,14 +429,18 @@ class IefLabIntegrationTests(unittest.TestCase):
         self.assertEqual(acct["provider_confirmed_tokens"]["status"], "unavailable_in_context_hook")
         self.assertEqual(set(acct["final"]["categories"].keys()), set(acct["final"]["categories"].keys()))
         self.assertEqual(len(acct["final"]["categories"]), 11)
-        # File cache hit on second manual.md read; invalidation on edit/shell; evidence artifact exists
+        # IEF-01.1: the first manual.md read was truncated, so the second explicit read triggers
+        # authorized automatic recovery (full raw content) instead of an unsafe cache marker that
+        # would claim truncated content was already loaded. Edit invalidation still works.
         fc = ief["summary"]["file_cache"]
-        self.assertGreaterEqual(fc["hits"], 1)
-        self.assertGreaterEqual(fc["marker_hits"], 1)
+        self.assertEqual(fc["hits"], 0)
+        self.assertEqual(fc["marker_hits"], 0)
+        self.assertGreaterEqual(fc["misses"], 2)
         self.assertGreaterEqual(fc["invalidations"], 1)
         tr = ief["summary"]["tool_reduction"]
         self.assertGreaterEqual(tr["events"], 1)
         self.assertGreater(tr["saved_chars"], 10000)
+        self.assertGreaterEqual(tr["source_recovery_applied_events"], 1)
         self.assertTrue(tr["evidence_refs"])
         ev_ref = tr["evidence_refs"][0]
         self.assertIn(ev_ref, comb_trial["artifacts"]["files"])
@@ -470,7 +474,7 @@ class IefLabIntegrationTests(unittest.TestCase):
         self.assertEqual(comb_row["prefix"]["wire"]["provider_cache_hit"]["status"], "not_reported")
         self.assertTrue(comb_row["acceptance_outcome_comparison"]["acceptance_outcome_preserved"])
         self.assertTrue(comb_row["information_preservation"]["all_checks_pass"], comb_row["information_preservation"]["checks"])
-        self.assertGreaterEqual(comb_row["file_cache"]["hits"], 1)
+        self.assertGreaterEqual(comb_row["tool_reduction"]["source_recovery_applied_events"], 1)
         self.assertGreater(comb_row["overhead"]["hook_processing_ms_total"], 0)
         self.assertEqual(base_row["overhead"]["status"], "unavailable_no_ief_plugin_events")
         self.assertFalse(comb_row["prefix"]["provider_cache_hit_claimed"])
@@ -590,15 +594,25 @@ class IefLabIntegrationTests(unittest.TestCase):
         events = [json.loads(l) for l in ief_log.read_text(encoding="utf-8").splitlines() if l.strip()]
         comp_events = [e for e in events if e.get("event") == "task_memory.compaction_preserved"]
         self.assertGreaterEqual(len(comp_events), 1)
-        self.assertTrue(comp_events[-1]["injectedIntoCompactionContext"])
+        # IEF-01.1 local-first: compaction preserves state locally and never injects into system prompt.
+        self.assertFalse(comp_events[-1]["injectedIntoCompactionContext"])
+        self.assertTrue(comp_events[-1]["local_only"])
+        self.assertFalse(comp_events[-1]["transmitted_to_prompt"])
         snaps = [e for e in events if e.get("event") == "task_memory.snapshot"]
-        self.assertTrue(any(int(e.get("compactionCount") or 0) >= 1 for e in snaps), "post-compaction context must still inject task memory")
+        self.assertTrue(snaps, "task memory snapshots recorded locally")
         after = [e for e in snaps if int(e.get("compactionCount") or 0) >= 1][-1]
         snap = after.get("snapshot") or {}
         self.assertIn("pricing.py", json.dumps(snap.get("objective")) + json.dumps(snap.get("user_constraints")) + json.dumps(snap.get("relevant_files")))
         self.assertTrue(snap.get("user_constraints"), "user constraints must survive compaction")
         self.assertIn("Audit manual.md", json.dumps(snap.get("objective")))
         self.assertTrue(snap.get("established_facts"))
+        # Normal snapshots remain local-only; any transmission must use a trailing non-system message
+        # only when measurable reconstruction was required (never system prompt injection).
+        for s in snaps:
+            self.assertIn("local_only", s)
+            if s.get("transmitted"):
+                self.assertEqual(s.get("transmission_channel"), "trailing_assistant_message_not_system_prompt")
+                self.assertFalse((s.get("reconstruction") or {}).get("objective_present", True))
         # Observed facts remain distinct from model interpretations after compaction.
         for item in (snap.get("established_facts") or []):
             self.assertTrue(item.get("observed"))

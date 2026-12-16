@@ -117,6 +117,9 @@ def _validate_ief_params(component_id: str, params: dict[str, Any]) -> dict[str,
         _require(_is_int(merged["head_lines"]) and 1 <= merged["head_lines"] <= merged["max_lines"], "tool_output_reduction.params.head_lines must be in [1, max_lines]")
         _require(_is_int(merged["tail_lines"]) and 1 <= merged["tail_lines"] <= merged["max_lines"], "tool_output_reduction.params.tail_lines must be in [1, max_lines]")
         _require(_is_int(merged["min_chars"]) and 20 <= merged["min_chars"] <= 20000, "tool_output_reduction.params.min_chars must be an integer in [20, 20000]")
+        _require(isinstance(merged["preserve_source_reads"], bool), "tool_output_reduction.params.preserve_source_reads must be a boolean")
+        _require(_is_int(merged["source_max_chars"]) and 1000 <= merged["source_max_chars"] <= 200000, "tool_output_reduction.params.source_max_chars must be an integer in [1000, 200000]")
+        _require(_is_int(merged["source_max_lines"]) and 10 <= merged["source_max_lines"] <= 10000, "tool_output_reduction.params.source_max_lines must be an integer in [10, 10000]")
         for k in ("dedupe_repeated_lines", "evidence", "retrieval_tool"):
             _require(isinstance(merged[k], bool), f"tool_output_reduction.params.{k} must be a boolean")
         _require(_is_int(merged["evidence_max_bytes"]) and 1024 <= merged["evidence_max_bytes"] <= 100000000, "tool_output_reduction.params.evidence_max_bytes must be an integer in [1024, 100000000]")
@@ -125,10 +128,13 @@ def _validate_ief_params(component_id: str, params: dict[str, Any]) -> dict[str,
         for k in ("preserve_verification", "preserve_failures"):
             _require(isinstance(merged[k], bool), f"context_deduplication.params.{k} must be a boolean")
     elif component_id == "prefix_cache_optimization":
-        _require(isinstance(merged["canonical_tools_order"], bool), "prefix_cache_optimization.params.canonical_tools_order must be a boolean")
+        for k in ("canonical_tools_order", "reorder_dynamic_system_parts"):
+            _require(isinstance(merged[k], bool), f"prefix_cache_optimization.params.{k} must be a boolean")
     elif component_id == "structured_task_memory":
         _require(_is_int(merged["max_chars"]) and 400 <= merged["max_chars"] <= 50000, "structured_task_memory.params.max_chars must be an integer in [400, 50000]")
         _require(isinstance(merged["include_model_interpretations"], bool), "structured_task_memory.params.include_model_interpretations must be a boolean")
+        _require(merged["transmit_mode"] in ("local_first", "never"), "structured_task_memory.params.transmit_mode must be 'local_first' or 'never'")
+        _require(isinstance(merged["transmit_on_reconstruction"], bool), "structured_task_memory.params.transmit_on_reconstruction must be a boolean")
     elif component_id == "execution_task_manager":
         _require(isinstance(merged["inject_reminder"], bool), "execution_task_manager.params.inject_reminder must be a boolean")
     elif component_id == "execution_loop_prevention":

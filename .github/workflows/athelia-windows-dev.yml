@@ -19,6 +19,23 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Python lab offline regression tests (IEF-01.1 / Phase 2.2 / hidden runner checks)
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --quiet pytest flask
+          $env:ATHELIA_LAB_SKIP_INTEGRATION = "1"
+          python -m unittest discover -s runtime/athelia/lab/tests -p "test_lab_*.py"
+      - name: IEF JavaScript component selftests (IEF-01.1)
+        shell: pwsh
+        run: |
+          node runtime/athelia/lab/ief/ief_selftest.mjs runtime/athelia/lab/ief/athelia-ief.js
+          node runtime/athelia/lab/ief/ief02_selftest.mjs runtime/athelia/lab/ief/athelia-ief.js
       - name: Rust toolchain 1.99.1
         shell: pwsh
         run: |

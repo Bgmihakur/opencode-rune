@@ -1,0 +1,246 @@
+{
+  "schema_version": "athelia.phase22.execution_order.v1",
+  "method": "deterministic_counterbalanced_latin_square_4x4_per_task",
+  "seed": 20261216,
+  "task_count": 2,
+  "arm_count": 4,
+  "repetitions_per_task_per_arm": 4,
+  "total_runs": 32,
+  "arm_keys": [
+    "A_opencode_baseline",
+    "B_athelia_no_ief",
+    "C3_athelia_ief011_corrected",
+    "C4_athelia_ief011_zero"
+  ],
+  "tasks": [
+    "flask_4992_config_from_file_binary_mode",
+    "flask_4642_flaskgroup_nested_in_click_group"
+  ],
+  "note": "For each task, four repetitions use cyclic 4x4 Latin-square rotations so each arm occupies each position once per task; task #2 starts one rotation later. Execute sequentially with one shared INR ledger; stop on infrastructure/billing/budget stop. Live not authorized.",
+  "entries": [
+    {
+      "sequence": 1,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "A_opencode_baseline",
+      "repetition": 1,
+      "suggested_run_id": "phase22-01-4992-a-r1"
+    },
+    {
+      "sequence": 2,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "B_athelia_no_ief",
+      "repetition": 1,
+      "suggested_run_id": "phase22-02-4992-b-r1"
+    },
+    {
+      "sequence": 3,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "C3_athelia_ief011_corrected",
+      "repetition": 1,
+      "suggested_run_id": "phase22-03-4992-c3-r1"
+    },
+    {
+      "sequence": 4,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "C4_athelia_ief011_zero",
+      "repetition": 1,
+      "suggested_run_id": "phase22-04-4992-c4-r1"
+    },
+    {
+      "sequence": 5,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "B_athelia_no_ief",
+      "repetition": 2,
+      "suggested_run_id": "phase22-05-4992-b-r2"
+    },
+    {
+      "sequence": 6,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "C3_athelia_ief011_corrected",
+      "repetition": 2,
+      "suggested_run_id": "phase22-06-4992-c3-r2"
+    },
+    {
+      "sequence": 7,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "C4_athelia_ief011_zero",
+      "repetition": 2,
+      "suggested_run_id": "phase22-07-4992-c4-r2"
+    },
+    {
+      "sequence": 8,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "A_opencode_baseline",
+      "repetition": 2,
+      "suggested_run_id": "phase22-08-4992-a-r2"
+    },
+    {
+      "sequence": 9,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "C3_athelia_ief011_corrected",
+      "repetition": 3,
+      "suggested_run_id": "phase22-09-4992-c3-r3"
+    },
+    {
+      "sequence": 10,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "C4_athelia_ief011_zero",
+      "repetition": 3,
+      "suggested_run_id": "phase22-10-4992-c4-r3"
+    },
+    {
+      "sequence": 11,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "A_opencode_baseline",
+      "repetition": 3,
+      "suggested_run_id": "phase22-11-4992-a-r3"
+    },
+    {
+      "sequence": 12,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "B_athelia_no_ief",
+      "repetition": 3,
+      "suggested_run_id": "phase22-12-4992-b-r3"
+    },
+    {
+      "sequence": 13,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "C4_athelia_ief011_zero",
+      "repetition": 4,
+      "suggested_run_id": "phase22-13-4992-c4-r4"
+    },
+    {
+      "sequence": 14,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "A_opencode_baseline",
+      "repetition": 4,
+      "suggested_run_id": "phase22-14-4992-a-r4"
+    },
+    {
+      "sequence": 15,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "B_athelia_no_ief",
+      "repetition": 4,
+      "suggested_run_id": "phase22-15-4992-b-r4"
+    },
+    {
+      "sequence": 16,
+      "task_id": "flask_4992_config_from_file_binary_mode",
+      "arm_key": "C3_athelia_ief011_corrected",
+      "repetition": 4,
+      "suggested_run_id": "phase22-16-4992-c3-r4"
+    },
+    {
+      "sequence": 17,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "B_athelia_no_ief",
+      "repetition": 1,
+      "suggested_run_id": "phase22-17-4642-b-r1"
+    },
+    {
+      "sequence": 18,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "C3_athelia_ief011_corrected",
+      "repetition": 1,
+      "suggested_run_id": "phase22-18-4642-c3-r1"
+    },
+    {
+      "sequence": 19,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "C4_athelia_ief011_zero",
+      "repetition": 1,
+      "suggested_run_id": "phase22-19-4642-c4-r1"
+    },
+    {
+      "sequence": 20,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "A_opencode_baseline",
+      "repetition": 1,
+      "suggested_run_id": "phase22-20-4642-a-r1"
+    },
+    {
+      "sequence": 21,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "C3_athelia_ief011_corrected",
+      "repetition": 2,
+      "suggested_run_id": "phase22-21-4642-c3-r2"
+    },
+    {
+      "sequence": 22,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "C4_athelia_ief011_zero",
+      "repetition": 2,
+      "suggested_run_id": "phase22-22-4642-c4-r2"
+    },
+    {
+      "sequence": 23,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "A_opencode_baseline",
+      "repetition": 2,
+      "suggested_run_id": "phase22-23-4642-a-r2"
+    },
+    {
+      "sequence": 24,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "B_athelia_no_ief",
+      "repetition": 2,
+      "suggested_run_id": "phase22-24-4642-b-r2"
+    },
+    {
+      "sequence": 25,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "C4_athelia_ief011_zero",
+      "repetition": 3,
+      "suggested_run_id": "phase22-25-4642-c4-r3"
+    },
+    {
+      "sequence": 26,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "A_opencode_baseline",
+      "repetition": 3,
+      "suggested_run_id": "phase22-26-4642-a-r3"
+    },
+    {
+      "sequence": 27,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "B_athelia_no_ief",
+      "repetition": 3,
+      "suggested_run_id": "phase22-27-4642-b-r3"
+    },
+    {
+      "sequence": 28,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "C3_athelia_ief011_corrected",
+      "repetition": 3,
+      "suggested_run_id": "phase22-28-4642-c3-r3"
+    },
+    {
+      "sequence": 29,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "A_opencode_baseline",
+      "repetition": 4,
+      "suggested_run_id": "phase22-29-4642-a-r4"
+    },
+    {
+      "sequence": 30,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "B_athelia_no_ief",
+      "repetition": 4,
+      "suggested_run_id": "phase22-30-4642-b-r4"
+    },
+    {
+      "sequence": 31,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "C3_athelia_ief011_corrected",
+      "repetition": 4,
+      "suggested_run_id": "phase22-31-4642-c3-r4"
+    },
+    {
+      "sequence": 32,
+      "task_id": "flask_4642_flaskgroup_nested_in_click_group",
+      "arm_key": "C4_athelia_ief011_zero",
+      "repetition": 4,
+      "suggested_run_id": "phase22-32-4642-c4-r4"
+    }
+  ]
+}

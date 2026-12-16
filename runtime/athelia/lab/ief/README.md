@@ -1,5 +1,52 @@
 # Athelia IEF Experimental Components (ATH-ELIA-IEF-01 context + ATH-ELIA-IEF-02 execution)
 
+## IEF-01.1 architectural corrections (Phase 2.2, offline)
+
+Phase 2.2 corrects the two principal causes of the Phase 2.1 Flask-4992 regression and the
+experiment mistakes documented in the Phase 2.1 results report:
+
+- **Source preservation:** `tool_output_reduction.preserve_source_reads` (default `true`) keeps
+  explicitly requested source-code read ranges complete within `source_max_chars=32000` /
+  `source_max_lines=2000`. Oversized source reads use line-aware sequential chunks with explicit
+  continuation offsets/limits and evidence, never blind head/tail removal of the edit target.
+  Regression fixture: `ief/fixtures/flask-4992-config-four-reads.json` reproduces all four observed
+  `src/flask/config.py` read attempts.
+- **Automatic recovery:** an explicit read overlapping a previously omitted range bypasses the
+  destructive transformation after workspace authorization and unchanged revision verification;
+  changed revisions/outside-workspace paths invalidate recovery. Revision-file cache only reuses
+  content whose delivered context was not reduced.
+- **Local-first structured memory:** mutable task state is never injected into the system prompt on
+  normal requests. Locally maintained state preserves the full original user objective, separates
+  observed tool data from user instructions, avoids misclassifying errors as constraints and
+  reconciles resolved/stale failures. Memory is transmitted only when a measurable reconstruction
+  predicate finds the original objective missing from context (e.g. after compaction), via a
+  trailing assistant message explicitly labelled observed data—not instructions.
+- **Complete cache-prefix metrics:** `prefix.stats` measures the complete serialized request prefix
+  including all system sections (dynamic included), tools and messages; separates exact byte-prefix
+  retention, estimated token-prefix retention and provider-reported cache utilization (unavailable
+  in the hook, joined from provider telemetry separately). System/tool reordering is opt-in and off
+  by default.
+- **Revision-aware cache:** read-only shell inspection (`Get-Content`, PowerShell pipelines, etc.)
+  no longer broadly invalidates entries; unknown/mutating shell effects revalidate current file
+  fingerprints instead of unconditional invalidation; authorized cached content is reused when the
+  revision is demonstrably unchanged.
+- **Adaptive activation:** `adaptive_optimization_controller` mode `zero_intervention` disables all
+  controlled transforms, memory injection, legacy transforms and retrieval-tool schema
+  registration. `tool_output_reduction.retrieval_tool` defaults to `false` (explicit opt-in only).
+- **Offline counterfactual replay:** `athelia_lab.phase22` replays Phase 2.1 traces to compare B,
+  C, C1 (safe reduction only), C2 (local-only memory), C3 (corrected cache-preserving IEF-01.1) and
+  C4 (adaptive zero-intervention) without paid inference; it does not predict future model
+  decisions or genuine provider cache hits.
+- **Benchmark preparation:** suite `athelia-real-bench@1.1.0` pairs Flask #4992 with multi-file
+  Flask #4642 (SWE-bench full genuine historical instance), both with protected-test-reset hidden
+  runners, gold/negative controls and candidate-test mutation checks; four arms A/B/C3/C4 and a
+  4×4 Latin-square 32-trial counterbalanced execution order are prepared offline. No paid calls are
+  authorized by preparation.
+
+The original Phase 2.1 artifacts and reports are preserved unchanged. Earlier component notes below
+describe the historical IEF-01 implementation; where they conflict with this IEF-01.1 section, this
+section governs current behavior.
+
 ## ATH-ELIA-IEF-02 execution intelligence (experimental, lab-only, independently toggleable)
 
 Continued as six independently toggleable components in the same opt-in lab plugin: five execution

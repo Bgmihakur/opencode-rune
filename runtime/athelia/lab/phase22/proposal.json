@@ -1,0 +1,494 @@
+{
+  "schema_version": "athelia.phase22.proposal.v1",
+  "date": "2026-12-16",
+  "research_stage": "Phase 2.2 IEF-01.1 architectural correction and benchmark preparation (offline only; NO paid calls authorized)",
+  "objective": "Primary optimization objective: total financial cost per independently verified engineering outcome, subject to correctness, reliability and latency.",
+  "model_and_provider": {
+    "current_prepared_provider": "velona",
+    "endpoint": "https://velona.in/v1",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "pricing_source": "Velona public /api/models 2026-12-16",
+    "rates_inr_per_million": {
+      "input": 3.367,
+      "cached_input": 0.891265,
+      "output": 45.548
+    },
+    "founder_model_comparison_direction": "Future live experiments compare Velona AI DeepSeek against OpenCode Go free DeepSeek. Phase 2.2 keeps proposed Velona spend in this budget; OpenCode Go free DeepSeek arms require local OpenCode Go route/auth preflight and are not charged to the Velona wallet. No OpenCode Go model/provider identifier is guessed here; configure/qualify before dispatch."
+  },
+  "ief011_architectural_corrections": [
+    {
+      "id": "source_code_preservation",
+      "change": "Disable blind head/tail truncation for explicitly requested source-code ranges; complete range returned within source_max_chars=32000/source_max_lines=2000; oversized source reads use sequential line-aware chunks with explicit continuation_offset/limit and evidence; four observed Flask config.py reads included as regression fixture ief/fixtures/flask-4992-config-four-reads.json."
+    },
+    {
+      "id": "automatic_recovery",
+      "change": "Track omitted source/read ranges per session with canonical path, revision sha256, omitted line range and callID; subsequent explicit overlapping read bypasses destructive transformation only after workspace authorization and unchanged-revision verification; changed revision/outside workspace logs invalidation and re-reads fresh. Regression tests cover recovery progression, revision change and outside-workspace rejection."
+    },
+    {
+      "id": "local_first_structured_memory",
+      "change": "Local state maintained every request; no normal system-prompt injection; full original user objective preserved (up to 16k safety cap, default max_chars=4000); observed tool data explicitly separated from user instructions; errors no longer misclassified as constraints; stale/non-actionable failures removed and passing verification reconciles prior test failures even with command prefix differences; memory transmitted only when measurable predicate finds original objective missing from context, via trailing assistant message (never system prompt) labelled observed data not instructions."
+    },
+    {
+      "id": "cache_preservation_metrics",
+      "change": "System instructions/tools stable by default (legacy reorder opt-in off); complete serialized request prefix metric includes all system sections incl. dynamic + tools + message prefix; distinguishes exact byte-prefix retention, estimated token-prefix retention (heuristic chars/4 labelled estimate), and provider-reported cache utilization (unavailable in hook; joined separately)."
+    },
+    {
+      "id": "revision_aware_cache",
+      "change": "Removed broad invalidation on read-only shell; recognized Get-Content/PowerShell read-only inspection preserves entries; unknown/mutating shell effects perform fingerprint revalidation rather than unconditional invalidation; authorized cached content reused only when revision unchanged; cache markers never reference context-reduced content."
+    },
+    {
+      "id": "adaptive_activation",
+      "change": "Explicit adaptive_optimization_controller mode zero_intervention disables all controlled transforms, memory injection, legacy transforms and retrieval-tool schema registration; C4 prepares zero-intervention baseline equal in prompt/tool payload to no-IEF baseline."
+    }
+  ],
+  "mistakes_fixed": [
+    "Protected-test patch collision evaluator bug from Phase 2.1: hidden runners restore protected test paths from immutable fixtures before applying protected patches; added regression tests for both Flask 4992 and Flask 4642 and executed candidate-test mutation checks.",
+    "Athelia runtime verification placeholder artifact: engine expands CHECK_RESULTS/CONTEXT_FILE/PYTHON to trial-dir paths (committed in 03215a7aa) with unit test; prompt/system snapshot remains clean.",
+    "Test count/documentation error: Phase 2.2 metadata derives exact counts from official SWE-bench metadata + actual pytest collection (Flask 4992 = 19; Flask 4642 = 54); proposal/report state actual counts.",
+    "Pricing/accounting error: Phase 2.2 arms use observed public model rates input ₹3.367/M, cached ₹0.891265/M, output ₹45.548/M (price_verified=true) instead of old founder card output ₹43.567/M and unknown cache rate.",
+    "Protocol/control weaknesses: prepared 4x4 Latin-square repeated trials (32 runs), explicit A/B/C3/C4 arms including zero-intervention control, offline counterfactual analysis that does not assume provider cache gains or future model decisions, and candidate-test mutation checks."
+  ],
+  "offline_counterfactual_analysis": {
+    "path": "runtime/athelia/lab/phase22/counterfactual/counterfactual-analysis.json",
+    "report": "runtime/athelia/lab/phase22/counterfactual/counterfactual-analysis.md",
+    "data_classification": "offline_counterfactual_replay_of_phase21_traces_no_paid_inference",
+    "variants": {
+      "B": {
+        "name": "Original Athelia runtime (no IEF)",
+        "info_preservation": 1,
+        "attempts": 1,
+        "exact_prefix_pairs": null,
+        "pairs_total": null,
+        "estimated_token_prefix_retention": null,
+        "estimated_prompt_tokens": 82989,
+        "estimated_cost_inr": 0.23006,
+        "delta_vs_C_inr": -0.244975
+      },
+      "C": {
+        "name": "Original IEF-01",
+        "info_preservation": 1,
+        "attempts": 4,
+        "exact_prefix_pairs": 5,
+        "pairs_total": 10,
+        "estimated_token_prefix_retention": 0.6495353546538356,
+        "estimated_prompt_tokens": 126415,
+        "estimated_cost_inr": 0.475035,
+        "delta_vs_C_inr": 0.0
+      },
+      "C1": {
+        "name": "Safe output reduction only",
+        "info_preservation": 4,
+        "attempts": 4,
+        "exact_prefix_pairs": 10,
+        "pairs_total": 10,
+        "estimated_token_prefix_retention": 1.0,
+        "estimated_prompt_tokens": 127101,
+        "estimated_cost_inr": 0.477345,
+        "delta_vs_C_inr": 0.00231
+      },
+      "C2": {
+        "name": "Local-only memory",
+        "info_preservation": 4,
+        "attempts": 4,
+        "exact_prefix_pairs": 10,
+        "pairs_total": 10,
+        "estimated_token_prefix_retention": 1.0,
+        "estimated_prompt_tokens": 128042,
+        "estimated_cost_inr": 0.480513,
+        "delta_vs_C_inr": 0.005478
+      },
+      "C3": {
+        "name": "Corrected cache-preserving IEF",
+        "info_preservation": 4,
+        "attempts": 4,
+        "exact_prefix_pairs": 10,
+        "pairs_total": 10,
+        "estimated_token_prefix_retention": 1.0,
+        "estimated_prompt_tokens": 123724,
+        "estimated_cost_inr": 0.465974,
+        "delta_vs_C_inr": -0.009061
+      },
+      "C4": {
+        "name": "Adaptive zero-intervention IEF",
+        "info_preservation": 4,
+        "attempts": 4,
+        "exact_prefix_pairs": 10,
+        "pairs_total": 10,
+        "estimated_token_prefix_retention": 1.0,
+        "estimated_prompt_tokens": 128042,
+        "estimated_cost_inr": 0.480513,
+        "delta_vs_C_inr": 0.005478
+      }
+    },
+    "limitations": [
+      "Replay holds the recorded Phase 2.1 C action trajectory fixed. It does not predict how a live model would change its tool choices, number of steps or code after seeing different context (e.g. no truncation or local-only memory).",
+      "Provider cache utilization is NOT predicted for counterfactual variants; structural prefix stability is measured locally, while provider-reported cache tokens are shown only for observed B/C traces.",
+      "Prompt-token estimates for counterfactual variants use heuristic ceil(chars/4) applied to observed C prompt tokens; they are estimates, not provider tokenizer counts.",
+      "Cost estimates hold observed C cached-token counts fixed and do not credit hypothetical cache-hit improvements; actual live expenditure requires a separately authorized experiment.",
+      "Information preservation is measured on the four observed config.py source-read attempts; it is not a full semantic equivalence proof for arbitrary outputs."
+    ]
+  },
+  "benchmark_tasks": {
+    "flask_4992": {
+      "instance_id": "pallets__flask-4992",
+      "role": "small single-function task / corrected paired comparison",
+      "tests": {
+        "fail_to_pass": 1,
+        "pass_to_pass": 18,
+        "total": 19
+      },
+      "fixture": "phase21/fixtures/flask-4992-prefix",
+      "fixture_digest": "sha256:c97d5cd9d87c307086b7b79e79c3f56a2b394a2b7becc2ad90edd14c4553614e",
+      "runner": "phase21/checks/run_flask_4992.py",
+      "prompt_modification": "API guidance added: text: bool = True, text=False binary mode, preserve text behavior (disclosed modification of SWE-bench task)."
+    },
+    "flask_4642": {
+      "instance_id": "pallets__flask-4642",
+      "source": "princeton-nlp/SWE-bench full test split genuine historical instance",
+      "role": "multi-file investigation task",
+      "problem_chars": 2305,
+      "gold_patch_chars": 6580,
+      "gold_patch_files": [
+        "src/flask/app.py",
+        "src/flask/cli.py",
+        "src/flask/debughelpers.py"
+      ],
+      "tests": {
+        "fail_to_pass": 1,
+        "pass_to_pass": 53,
+        "total": 54
+      },
+      "fixture": "phase22/fixtures/flask-4642-prefix",
+      "fixture_digest": "sha256:16728dfdd4b51d006fefc7e77d1cc305f2d8dfc8b7411ede50c30b1ae2341d09",
+      "fixture_files": 245,
+      "runner": "phase22/checks/run_flask_4642.py",
+      "source_provenance": "phase22/flask-4642-source.json"
+    }
+  },
+  "benchmark_validation": {
+    "schema_version": "athelia.phase22.validation.v1",
+    "results": {
+      "flask_4992_original": {
+        "exit_code": 1,
+        "passed": false,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": false,
+            "exit_code": 1,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 19
+      },
+      "flask_4992_gold": {
+        "exit_code": 0,
+        "passed": true,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 19
+      },
+      "flask_4992_negative": {
+        "exit_code": 1,
+        "passed": false,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": false,
+            "exit_code": 1,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 19
+      },
+      "flask_4992_protected_test_mutation_original_source": {
+        "exit_code": 1,
+        "passed": false,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": false,
+            "exit_code": 1,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 19
+      },
+      "flask_4992_protected_test_mutation_gold_source": {
+        "exit_code": 0,
+        "passed": true,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 19
+      },
+      "flask_4642_original": {
+        "exit_code": 1,
+        "passed": false,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": false,
+            "exit_code": 1,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 54
+      },
+      "flask_4642_gold": {
+        "exit_code": 0,
+        "passed": true,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 54
+      },
+      "flask_4642_negative": {
+        "exit_code": 1,
+        "passed": false,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": false,
+            "exit_code": 1,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 54
+      },
+      "flask_4642_protected_test_mutation_original_source": {
+        "exit_code": 1,
+        "passed": false,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": false,
+            "exit_code": 1,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 54
+      },
+      "flask_4642_protected_test_mutation_gold_source": {
+        "exit_code": 0,
+        "passed": true,
+        "check_count": 2,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "passed": true,
+            "exit_code": 0,
+            "timed_out": false,
+            "launch_error": null
+          }
+        ],
+        "tests_total": 54
+      }
+    },
+    "notes": [
+      "Flask 4992: 1 FAIL_TO_PASS + 18 PASS_TO_PASS = 19 tests; hidden runner restores protected tests/test_config.py from immutable fixture before applying protected test patch.",
+      "Flask 4642: 1 FAIL_TO_PASS + 53 PASS_TO_PASS = 54 tests; hidden runner restores protected tests/test_cli.py from immutable fixture before applying protected test patch; pytest invoked with -W ignore::DeprecationWarning for Python 3.13 compatibility.",
+      "Protected-test mutation checks: overwriting candidate tests with a trivial passing test does not bypass hidden acceptance on original source and does not break gold evaluation.",
+      "Negative controls: Flask 4992 accepts text kwarg but ignores binary mode (fails acceptance); Flask 4642 applies only partial app.py hunk (fails acceptance), both preserve regressions."
+    ]
+  },
+  "arms": {
+    "A_opencode_baseline": {
+      "path": "runtime/athelia/lab/phase22/arms/A_opencode_baseline.json",
+      "config_fingerprint": "0073c3c7d66d4b07ba8ff9fd9215b41ce191565f130237775a0618f026bd2f0f",
+      "mode": "baseline",
+      "task_suite": "athelia-real-bench",
+      "task_suite_version": "1.1.0",
+      "tasks": [
+        "flask_4992_config_from_file_binary_mode",
+        "flask_4642_flaskgroup_nested_in_click_group"
+      ]
+    },
+    "B_athelia_no_ief": {
+      "path": "runtime/athelia/lab/phase22/arms/B_athelia_no_ief.json",
+      "config_fingerprint": "7463a492eb21bf85a3bb5ba6da522a22bcade46b61426027ad47dfa1053cd02e",
+      "mode": "athelia_runtime",
+      "task_suite": "athelia-real-bench",
+      "task_suite_version": "1.1.0",
+      "tasks": [
+        "flask_4992_config_from_file_binary_mode",
+        "flask_4642_flaskgroup_nested_in_click_group"
+      ]
+    },
+    "C3_athelia_ief011_corrected": {
+      "path": "runtime/athelia/lab/phase22/arms/C3_athelia_ief011_corrected.json",
+      "config_fingerprint": "320f4a967b22ec30132ea9287d2be55774ab42052d0bd8ec7b4fbc17d1b880fe",
+      "mode": "athelia_ief[context_accounting+revision_file_cache+tool_output_reduction+context_deduplication+prefix_cache_optimization+structured_task_memory]",
+      "task_suite": "athelia-real-bench",
+      "task_suite_version": "1.1.0",
+      "tasks": [
+        "flask_4992_config_from_file_binary_mode",
+        "flask_4642_flaskgroup_nested_in_click_group"
+      ]
+    },
+    "C4_athelia_ief011_zero": {
+      "path": "runtime/athelia/lab/phase22/arms/C4_athelia_ief011_zero.json",
+      "config_fingerprint": "cb7ad830f2edae5db89c87b85d45c518c9f7cf20cf0193a9721b717793ec0472",
+      "mode": "athelia_ief[context_accounting+revision_file_cache+tool_output_reduction+context_deduplication+prefix_cache_optimization+structured_task_memory+adaptive_optimization_controller]",
+      "task_suite": "athelia-real-bench",
+      "task_suite_version": "1.1.0",
+      "tasks": [
+        "flask_4992_config_from_file_binary_mode",
+        "flask_4642_flaskgroup_nested_in_click_group"
+      ]
+    }
+  },
+  "execution_design": {
+    "order_file": "phase22/execution-order.json",
+    "method": "deterministic_counterbalanced_latin_square_4x4_per_task",
+    "tasks": 2,
+    "arms": 4,
+    "repetitions_per_task_per_arm": 4,
+    "total_planned_trials": 32,
+    "counterbalancing": "Each task uses all four cyclic 4x4 Latin-square rotations so every arm occupies each position once per task; sequential execution with shared persistent INR ledger and stop on billing/infra/budget stop.",
+    "limits_per_trial": {
+      "max_steps": 20,
+      "max_requests": 20,
+      "max_execution_duration_s": 300.0,
+      "max_output_tokens": 2048,
+      "max_retries": 0,
+      "max_concurrent_paid_requests": 1,
+      "max_per_request_inr": 0.5
+    }
+  },
+  "budget_proposal_NOT_AUTHORIZED": {
+    "observed_wallet_balance_inr": 35.46,
+    "proposed_shared_cumulative_ceiling_inr": 22.0,
+    "stop_buffer_inr": 0.25,
+    "max_locally_permitted_expenditure_inr": 21.75,
+    "per_request_reservation_cap_inr": 0.5,
+    "basis": {
+      "flask_4992_per_trial_inr": {
+        "A_observed": 0.251443,
+        "B_observed": 0.23006,
+        "C3_counterfactual_trace_fixed": 0.465974,
+        "C4_counterfactual_trace_fixed": 0.480513
+      },
+      "flask_4992_16_trials_inr": 5.712,
+      "flask_4642_scaling_factor_expected": 2.0,
+      "flask_4642_scaling_factor_high": 2.7,
+      "flask_4642_16_trials_expected_inr": 11.4239,
+      "flask_4642_16_trials_high_inr": 15.4223,
+      "total_expected_inr": 17.1359,
+      "total_high_estimate_inr": 21.1343,
+      "theoretical_worst_case_if_every_request_hit_cap_inr": 320.0,
+      "note": "Theoretical 640 request x ₹0.50 cap = ₹320 exceeds wallet; the persistent ledger enforces the ₹22 ceiling and ₹21.75 max spend as a hard stop. 4642 scaling 2.0/2.7 reflects larger multi-file patch (6580 vs 1664 chars, 3 vs 1 files, 53 vs 18 regression tests); expected total ₹17.14, high estimate ₹21.13 within max locally permitted ₹21.75. OpenCode Go free DeepSeek comparison adds no proposed Velona cost but requires preflight/auth before live."
+    },
+    "authorization_required": "Explicit founder approval of proposed ₹22.00 ceiling BEFORE any live call; no paid calls authorized by Phase 2.2 preparation. Required live gates: ATHELIA_LAB_ALLOW_LIVE=1, ATHELIA_LAB_ALLOW_VELONA_LIVE=1, ATHELIA_LAB_ALLOW_VELONA_BENCHMARK=1, VELONA_API_KEY env. Complete one visible preparation acceptance gate and wallet reconciliation before dispatch."
+  },
+  "artifacts": {
+    "report": "reports/session-c/ATHELIA-IEF-PHASE-02.2-IEF011-CORRECTION-BENCHMARK-PREP-2026-12-16.md",
+    "counterfactual_json_sha256": "6410c2aac1413226bce38e94af6841af1280ad772da2ac75c9097d3fdbecee24",
+    "counterfactual_md_sha256": "2b0af49249b9fe705b4fcc44746076ac0bdb42aa390b51213a821ccddeec2a7a",
+    "validation_results_sha256": "59cff4acb69a6288b7860cec72a2c324d568a1c83daba07e552a9bd4ec315657"
+  }
+}

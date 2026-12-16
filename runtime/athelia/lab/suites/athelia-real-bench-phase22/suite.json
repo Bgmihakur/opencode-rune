@@ -1,0 +1,110 @@
+{
+  "schema_version": "athelia.lab.suite.v1",
+  "name": "athelia-real-bench",
+  "version": "1.1.0",
+  "description": "Phase 2.2 genuine software-engineering benchmark preparation: pair Flask #4992 (small single-function task) with Flask #4642 (multi-file nested FlaskGroup/click task), protected hidden tests, immutable pre-fix fixtures. Offline/mock validation only; no paid execution authorized.",
+  "fixture_revision": "phase22-multi-fixture",
+  "multi_fixture": true,
+  "fixtures": {
+    "flask-4992-prefix": {
+      "path": "phase21/fixtures/flask-4992-prefix",
+      "digest": "sha256:c97d5cd9d87c307086b7b79e79c3f56a2b394a2b7becc2ad90edd14c4553614e"
+    },
+    "flask-4642-prefix": {
+      "path": "phase22/fixtures/flask-4642-prefix",
+      "digest": "sha256:16728dfdd4b51d006fefc7e77d1cc305f2d8dfc8b7411ede50c30b1ae2341d09"
+    }
+  },
+  "evaluation": {
+    "grader": "athelia.lab.grader.v1",
+    "description": "Hidden protected tests are restored from immutable pre-fix fixtures and applied to a private copy by phase21/checks/run_flask_4992.py (19 tests: 1 F2P + 18 P2P) or phase22/checks/run_flask_4642.py (54 tests: 1 F2P + 53 P2P). Candidate workspace left unmodified. Protected test edits by candidate are reset before hidden tests are applied."
+  },
+  "tasks": [
+    {
+      "id": "flask_4992_config_from_file_binary_mode",
+      "version": "1.0.0",
+      "title": "Flask Config.from_file binary mode support (pallets/flask #4992)",
+      "prompt": "Add a file mode parameter to flask.Config.from_file()\nPython 3.11 introduced native TOML support with the `tomllib` package. This could work nicely with the `flask.Config.from_file()` method as an easy way to load TOML config files:\n\n\n\n```python\n\napp.config.from_file(\"config.toml\", tomllib.load)\n\n```\n\n\n\nHowever, `tomllib.load()` takes an object readable in binary mode, while `flask.Config.from_file()` opens a file in text mode, resulting in this error:\n\n\n\n```\n\nTypeError: File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`\n\n```\n\n\n\nWe can get around this with a more verbose expression, like loading from a file opened with the built-in `open()` function and passing the `dict` to `app.Config.from_mapping()`:\n\n\n\n```python\n\n# We have to repeat the path joining that from_file() does\n\nwith open(os.path.join(app.config.root_path, \"config.toml\"), \"rb\") as file:\n\n    app.config.from_mapping(tomllib.load(file))\n\n```\n\n\n\nBut adding a file mode parameter to `flask.Config.from_file()` would enable the use of a simpler expression. E.g.:\n\n\n\n```python\n\napp.config.from_file(\"config.toml\", tomllib.load, mode=\"b\")\n\n```\n\nProject maintainer API expectation for this task:\n- Add a boolean `text` parameter to `flask.Config.from_file` defaulting to `True`.\n- With `text=False`, open the file in binary mode so loaders such as Python 3.11's `tomllib.load` work; `text=True` preserves current text-mode behavior.\n- Existing callers and tests must keep working.\n",
+      "fixture": "flask-4992-prefix",
+      "acceptance": {
+        "command": [
+          "python",
+          "{{LAB_ROOT}}/phase21/checks/run_flask_4992.py",
+          "{{WORKSPACE}}",
+          "{{TRIAL_ID}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 180,
+        "required_changed_paths": []
+      },
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "read",
+            "args": {
+              "path": "src/flask/config.py"
+            }
+          },
+          {
+            "tool": "edit",
+            "args": {
+              "path": "src/flask/config.py",
+              "oldString": "        silent: bool = False,\n    ) -> bool:",
+              "newString": "        silent: bool = False,\n        text: bool = True,\n    ) -> bool:"
+            }
+          },
+          {
+            "tool": "edit",
+            "args": {
+              "path": "src/flask/config.py",
+              "oldString": "            with open(filename) as f:",
+              "newString": "            with open(filename, \"r\" if text else \"rb\") as f:"
+            }
+          },
+          {
+            "tool": "shell",
+            "args": {
+              "command": "python -m pytest -q tests/test_config.py"
+            }
+          },
+          {
+            "text": "Updated flask.Config.from_file to support text=False binary mode and verified with tests."
+          }
+        ]
+      }
+    },
+    {
+      "id": "flask_4642_flaskgroup_nested_in_click_group",
+      "version": "1.0.0",
+      "title": "Nested FlaskGroup inside a Click group (pallets/flask #4642)",
+      "prompt": "FlaskGroup does not work when nested in a click.group\n### Expected Behavior\nWhen using Flask CLI, I came to the case that we have a group of commands for a big program that uses `click`.\n```python\n# main group\n@click.group()\n@click.pass_context\ndef my_big_cli_group(ctx):\n    pass\n\n# sub group\n@my_big_cli_group.group()\n@click.pass_context\ndef my_nested_group(ctx):\n    pass\n\n# command for sub group\n@my_nested_group.command()\n@click.pass_context\n@click.option('-s', '--start', is_flag=True)\ndef my_command(ctx, start):\n    click.echo(start)\n```\n\nThe issue comes when nesting my flask app into the bigger group using `cls=FlaskGroup` and passing my `create_app` factory function.\n\n```python\n# flask app sub group\n@my_big_cli_group.group(cls=FlaskGroup, create_app=create_app)\n@click.pass_context\ndef my_flask_app(ctx):\n    pass\n```\n\nAfter running my `setup.py` pointing my entry point to `'my_big_cli = path.to:my_big_cli_group'`, I should expect the app to start once I do:\n```bash\n$ my_big_cli my_flask_app run\n```\n\n### Actual Behavior\nInstead, I get a `flask.cli.NoAppException`. It seems that `create_app` does not get passed on to `Group.group` instances on `click`.\n\n```pytb\nTraceback (most recent call last):\n File \"/Users/the_user/Desktop/venv/lib/python3.7/site-packages/flask/cli.py\", line 540, in list_commands\n   rv.update(info.load_app().cli.list_commands(ctx))\n File \"/Users/the_user/Desktop/venv/lib/python3.7/site-packages/flask/cli.py\", line 393, in load_app\n   'Could not locate a Flask application. You did not provide '\nflask.cli.NoAppException: Could not locate a Flask application. You did not provide the \"FLASK_APP\" environment variable, and a \"wsgi.py\" or \"app.py\" module was not found in the current directory.\n```\n\n### Work around\nIf I don't nest the flask app into a group but rather make it a new `click.group`, then after changing my `setup.py` to point to this new entry point as well, everything works as expected.\n\n```python\n# flask app group\n@click.group(cls=FlaskGroup, create_app=create_app)\n@click.pass_context\ndef my_flask_app(ctx):\n    pass\n```\nThen\n```bash\n$ my_flask_app run\n```\nworks perfectly fine\n\n\n### Environment\n\n* Python version: 3.7.3\n* Flask version: 1.0.3\n* Werkzeug version: 0.15.4\n",
+      "fixture": "flask-4642-prefix",
+      "acceptance": {
+        "command": [
+          "python",
+          "{{LAB_ROOT}}/phase22/checks/run_flask_4642.py",
+          "{{WORKSPACE}}",
+          "{{TRIAL_ID}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 180,
+        "required_changed_paths": []
+      },
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "read",
+            "args": {
+              "path": "src/flask/cli.py"
+            }
+          },
+          {
+            "text": "Offline scripted mock placeholder: this multi-file historical task requires real model investigation; no scripted solution is embedded in the suite."
+          }
+        ]
+      }
+    }
+  ]
+}

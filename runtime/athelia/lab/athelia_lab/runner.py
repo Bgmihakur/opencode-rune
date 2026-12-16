@@ -338,6 +338,13 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
     processing_values = [float(e.get("processingMs")) for e in dict_events if isinstance(e.get("processingMs"), (int, float))]
     evidence_refs = sorted({str(e.get("evidenceRef")) for e in tr_events if e.get("evidenceRef")})
     retrieval_events = [e for e in dict_events if e.get("event") == "evidence.retrieved"]
+    source_preserved_events = [e for e in dict_events if e.get("event") == "source_code.preserved"]
+    source_partial_events = [e for e in tr_events if isinstance(e.get("sourceRangePreservation"), dict) and e["sourceRangePreservation"].get("status") == "preserved_partial_with_continuation"]
+    source_recovery_armed = [e for e in dict_events if e.get("event") == "source_recovery.armed"]
+    source_recovery_applied = [e for e in dict_events if e.get("event") == "source_recovery.applied"]
+    source_recovery_invalidated = [e for e in dict_events if e.get("event") == "source_recovery.invalidated"]
+    tm_transmitted_events = [e for e in tm_events if e.get("transmitted") is True or e.get("injected") is True]
+    tm_local_only_events = [e for e in tm_events if e.get("transmitted") is False or e.get("injected") is False]
     last_acct = acct_events[-1] if acct_events else None
     last_prefix = prefix_events[-1] if prefix_events else None
     last_tm = tm_events[-1] if tm_events else None
@@ -350,15 +357,28 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
     controller_tool = [e for e in dict_events if e.get("event") == "adaptive_controller.decision" and e.get("scope") == "tool"]
     last_controller = (controller_context[-1] if controller_context else (controller_tool[-1] if controller_tool else None))
     prefix_pairs = [e for e in prefix_events if e.get("first_request") is False]
+    complete_prefix_pairs = [e for e in prefix_pairs if "complete_prefix_byte_identical_prefix_to_previous" in e]
     prefix_rates = {
         "pairs": len(prefix_pairs),
         "stable_system_identical": sum(1 for e in prefix_pairs if e.get("stable_system_byte_identical_to_previous") is True),
+        "system_full_identical": sum(1 for e in prefix_pairs if e.get("system_full_byte_identical_to_previous") is True),
         "tools_identical": sum(1 for e in prefix_pairs if e.get("tools_byte_identical_to_previous") is True),
         "messages_prefix_exact": sum(1 for e in prefix_pairs if e.get("messages_prefix_byte_identical_to_previous") is True),
+        "complete_prefix_byte_identical_pairs": sum(1 for e in complete_prefix_pairs if e.get("complete_prefix_byte_identical_prefix_to_previous") is True),
+        "complete_scope_events": sum(1 for e in prefix_events if isinstance(e.get("prefix_measurement_scope"), dict) and e["prefix_measurement_scope"].get("complete_serialized_request_prefix") is True),
+        "complete_prefix_exact_retention_ratio_mean": (
+            sum(float(e.get("complete_prefix_exact_retention_ratio")) for e in complete_prefix_pairs if isinstance(e.get("complete_prefix_exact_retention_ratio"), (int, float))) / len(complete_prefix_pairs)
+            if complete_prefix_pairs else None
+        ),
+        "estimated_token_prefix_retention_ratio_mean": (
+            sum(float((e.get("estimated_token_prefix_retention") or {}).get("estimated_token_prefix_retention_ratio")) for e in complete_prefix_pairs if isinstance((e.get("estimated_token_prefix_retention") or {}).get("estimated_token_prefix_retention_ratio"), (int, float))) / len(complete_prefix_pairs)
+            if complete_prefix_pairs else None
+        ),
         "mean_message_prefix_retention_ratio": (
             sum(float(e.get("message_prefix_retention_ratio") or 0.0) for e in prefix_pairs) / len(prefix_pairs) if prefix_pairs else None
         ),
         "provider_cache_hit_status": "unavailable_no_provider_evidence",
+        "provider_reported_cache_utilization_status": "unavailable_in_plugin_use_engine_provider_telemetry",
     }
     return {
         "components": [c["id"] for c in components],
@@ -375,6 +395,12 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
             "by_strategy": tr_by_strategy, "evidence_refs": evidence_refs,
             "evidence_missing": sum(1 for e in tr_events if not e.get("evidenceAvailable")),
             "retrieval_tool_calls": len(retrieval_events), "retrieved_chars": sum(int(e.get("chars") or 0) for e in retrieval_events),
+            "source_code_preserved_events": len(source_preserved_events),
+            "source_code_preserved_chars": sum(int(e.get("originalChars") or 0) for e in source_preserved_events),
+            "source_range_partial_events": len(source_partial_events),
+            "source_recovery_armed_events": len(source_recovery_armed),
+            "source_recovery_applied_events": len(source_recovery_applied),
+            "source_recovery_invalidated_events": len(source_recovery_invalidated),
         },
         "context_dedup": {
             "applications": len(dedup_events),
@@ -395,6 +421,8 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
             "stale_invalidations": sum(1 for e in fc_invalidations if e.get("reason") in ("revision_changed", "external_modification", "file_missing_or_unreadable")),
             "rehydrated": sum(1 for e in dict_events if e.get("event") == "file_cache.rehydrated"),
             "reference_unavailable": sum(1 for e in dict_events if e.get("event") == "file_cache.reference_unavailable"),
+            "shell_read_only_preserved_events": sum(1 for e in dict_events if e.get("event") == "file_cache.shell_read_only_preserved"),
+            "revalidation_events": sum(1 for e in dict_events if e.get("event") == "file_cache.revalidation"),
             "last_stats": (last_fc or {}).get("cacheStats"),
         },
         "context_accounting": (
@@ -417,10 +445,14 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
             "events": len(prefix_events), "summary": prefix_rates,
             "last": (
                 {k: last_prefix.get(k) for k in (
-                    "requestIndex", "stable_prefix_sha256", "system_base_sha256", "tools_sha256", "messages_sha256",
-                    "stable_system_byte_identical_to_previous", "tools_byte_identical_to_previous",
-                    "messages_prefix_byte_identical_to_previous", "message_prefix_identical_chars",
-                    "previous_messages_chars", "message_prefix_retention_ratio", "provider_cache_hit",
+                    "requestIndex", "stable_prefix_sha256", "system_base_sha256", "system_full_sha256",
+                    "complete_prefix_sha256", "tools_sha256", "messages_sha256",
+                    "stable_system_byte_identical_to_previous", "system_full_byte_identical_to_previous",
+                    "complete_prefix_byte_identical_prefix_to_previous", "complete_prefix_exact_retention_ratio",
+                    "estimated_token_prefix_retention", "provider_reported_cache_utilization",
+                    "tools_byte_identical_to_previous", "messages_prefix_byte_identical_to_previous",
+                    "message_prefix_identical_chars", "previous_messages_chars", "message_prefix_retention_ratio",
+                    "provider_cache_hit",
                 )}
                 if last_prefix else None
             ),
@@ -430,6 +462,13 @@ def summarize_ief(components: list[dict[str, Any]], events: list[dict[str, Any]]
                 "snapshots": len(tm_events), "compaction_preserved_events": len(comp_events),
                 "compaction_count": (last_tm or {}).get("compactionCount", 0),
                 "last_memory_chars": (last_tm or {}).get("memoryChars"),
+                "local_only_events": len(tm_local_only_events),
+                "transmitted_events": len(tm_transmitted_events),
+                "system_prompt_injected_events": sum(1 for e in tm_events if e.get("injected") is True and not e.get("transmission_channel")),
+                "transmission_channels": sorted({str(e.get("transmission_channel")) for e in tm_transmitted_events if e.get("transmission_channel")}),
+                "last_transmitted": (last_tm or {}).get("transmitted"),
+                "last_reconstruction": (last_tm or {}).get("reconstruction"),
+                "last_transmission_reason": (last_tm or {}).get("transmission_reason"),
                 "observed_vs_inferred_separated": True,
                 "last_observed_counts": (last_tm or {}).get("observedCounts"),
                 "last_verification_status": (last_tm or {}).get("verification_status"),

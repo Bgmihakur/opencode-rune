@@ -1,0 +1,60 @@
+{
+  "schema_version": "athelia.ief.regression_fixture.v1",
+  "fixture_id": "flask-4992-config-four-observed-reads",
+  "source": "Phase 2.1 live trial phase21-C-1 tool calls on pallets__flask-4992 pre-fix fixture; exact read/shell inputs and observed outputs reproduced for IEF-01.1 source preservation regression tests.",
+  "source_file": "src/flask/config.py",
+  "critical_target": {
+    "symbols": [
+      "def from_file",
+      "with open(filename) as f:",
+      "silent: bool = False"
+    ],
+    "line_range": [
+      232,
+      274
+    ],
+    "new_code_marker": "with open(filename, \"r\" if text else \"rb\") as f:"
+  },
+  "cases": [
+    {
+      "id": "attempt_1_read_lines_210_309",
+      "tool": "read",
+      "input": {
+        "path": "src/flask/config.py",
+        "offset": 210,
+        "limit": 100
+      },
+      "observed_original_chars": 4415,
+      "output": "Read file src/flask/config.py, lines 210-309\n210:             app.config.from_object(default_config)\n211: \n212:         Nothing is done to the object before loading. If the object is a\n213:         class and has ``@property`` attributes, it needs to be\n214:         instantiated before being passed to this method.\n215: \n216:         You should not use this function to load the actual configuration but\n217:         rather configuration defaults.  The actual config should be loaded\n218:         with :meth:`from_pyfile` and ideally from a location not within the\n219:         package because the package might be installed system wide.\n220: \n221:         See :ref:`config-dev-prod` for an example of class-based configuration\n222:         using :meth:`from_object`.\n223: \n224:         :param obj: an import name or object\n225:         \"\"\"\n226:         if isinstance(obj, str):\n227:             obj = import_string(obj)\n228:         for key in dir(obj):\n229:             if key.isupper():\n230:                 self[key] = getattr(obj, key)\n231: \n232:     def from_file(\n233:         self,\n234:         filename: str,\n235:         load: t.Callable[[t.IO[t.Any]], t.Mapping],\n236:         silent: bool = False,\n237:     ) -> bool:\n238:         \"\"\"Update the values in the config from a file that is loaded\n239:         using the ``load`` parameter. The loaded data is passed to the\n240:         :meth:`from_mapping` method.\n241: \n242:         .. code-block:: python\n243: \n244:             import json\n245:             app.config.from_file(\"config.json\", load=json.load)\n246: \n247:             import toml\n248:             app.config.from_file(\"config.toml\", load=toml.load)\n249: \n250:         :param filename: The path to the data file. This can be an\n251:             absolute path or relative to the config root path.\n252:         :param load: A callable that takes a file handle and returns a\n253:             mapping of loaded data from the file.\n254:         :type load: ``Callable[[Reader], Mapping]`` where ``Reader``\n255:             implements a ``read`` method.\n256:         :param silent: Ignore the file if it doesn't exist.\n257:         :return: ``True`` if the file was loaded successfully.\n258: \n259:         .. versionadded:: 2.0\n260:         \"\"\"\n261:         filename = os.path.join(self.root_path, filename)\n262: \n263:         try:\n264:             with open(filename) as f:\n265:                 obj = load(f)\n266:         except OSError as e:\n267:             if silent and e.errno in (errno.ENOENT, errno.EISDIR):\n268:                 return False\n269: \n270:             e.strerror = f\"Unable to load configuration file ({e.strerror})\"\n271:             raise\n272: \n273:         return self.from_mapping(obj)\n274: \n275:     def from_mapping(\n276:         self, mapping: t.Optional[t.Mapping[str, t.Any]] = None, **kwargs: t.Any\n277:     ) -> bool:\n278:         \"\"\"Updates the config like :meth:`update` ignoring items with\n279:         non-upper keys.\n280: \n281:         :return: Always returns ``True``.\n282: \n283:         .. versionadded:: 0.11\n284:         \"\"\"\n285:         mappings: t.Dict[str, t.Any] = {}\n286:         if mapping is not None:\n287:             mappings.update(mapping)\n288:         mappings.update(kwargs)\n289:         for key, value in mappings.items():\n290:             if key.isupper():\n291:                 self[key] = value\n292:         return True\n293: \n294:     def get_namespace(\n295:         self, namespace: str, lowercase: bool = True, trim_namespace: bool = True\n296:     ) -> t.Dict[str, t.Any]:\n297:         \"\"\"Returns a dictionary containing a subset of configuration options\n298:         that match the specified namespace/prefix. Example usage::\n299: \n300:             app.config['IMAGE_STORE_TYPE'] = 'fs'\n301:             app.config['IMAGE_STORE_PATH'] = '/var/app/images'\n302:             app.config['IMAGE_STORE_BASE_URL'] = 'http://img.website.com'\n303:             image_store_config = app.config.get_namespace('IMAGE_STORE_')\n304: \n305:         The resulting dictionary `image_store_config` would look like::\n306: \n307:             {\n308:                 'type': 'fs',\n309:                 'path': '/var/app/images',\n[Output truncated. Continue reading with offset: 310]"
+    },
+    {
+      "id": "attempt_2_shell_get_content_skip224_first65",
+      "tool": "shell",
+      "input": {
+        "command": "Get-Content src/flask/config.py | Select-Object -Skip 224 -First 65"
+      },
+      "observed_original_chars": 2210,
+      "output": "        \"\"\"\n        if isinstance(obj, str):\n            obj = import_string(obj)\n        for key in dir(obj):\n            if key.isupper():\n                self[key] = getattr(obj, key)\n\n    def from_file(\n        self,\n        filename: str,\n        load: t.Callable[[t.IO[t.Any]], t.Mapping],\n        silent: bool = False,\n    ) -> bool:\n        \"\"\"Update the values in the config from a file that is loaded\n        using the ``load`` parameter. The loaded data is passed to the\n        :meth:`from_mapping` method.\n\n        .. code-block:: python\n\n            import json\n            app.config.from_file(\"config.json\", load=json.load)\n\n            import toml\n            app.config.from_file(\"config.toml\", load=toml.load)\n\n        :param filename: The path to the data file. This can be an\n            absolute path or relative to the config root path.\n        :param load: A callable that takes a file handle and returns a\n            mapping of loaded data from the file.\n        :type load: ``Callable[[Reader], Mapping]`` where ``Reader``\n            implements a ``read`` method.\n        :param silent: Ignore the file if it doesn't exist.\n        :return: ``True`` if the file was loaded successfully.\n\n        .. versionadded:: 2.0\n        \"\"\"\n        filename = os.path.join(self.root_path, filename)\n\n        try:\n            with open(filename) as f:\n                obj = load(f)\n        except OSError as e:\n            if silent and e.errno in (errno.ENOENT, errno.EISDIR):\n                return False\n\n            e.strerror = f\"Unable to load configuration file ({e.strerror})\"\n            raise\n\n        return self.from_mapping(obj)\n\n    def from_mapping(\n        self, mapping: t.Optional[t.Mapping[str, t.Any]] = None, **kwargs: t.Any\n    ) -> bool:\n        \"\"\"Updates the config like :meth:`update` ignoring items with\n        non-upper keys.\n\n        :return: Always returns ``True``.\n\n        .. versionadded:: 0.11\n        \"\"\"\n        mappings: t.Dict[str, t.Any] = {}\n        if mapping is not None:\n            mappings.update(mapping)\n        mappings.update(kwargs)\n        for key, value in mappings.items():"
+    },
+    {
+      "id": "attempt_3_read_lines_232_279",
+      "tool": "read",
+      "input": {
+        "path": "src/flask/config.py",
+        "offset": 232,
+        "limit": 48
+      },
+      "observed_original_chars": 2203,
+      "output": "Read file src/flask/config.py, lines 232-279\n232:     def from_file(\n233:         self,\n234:         filename: str,\n235:         load: t.Callable[[t.IO[t.Any]], t.Mapping],\n236:         silent: bool = False,\n237:     ) -> bool:\n238:         \"\"\"Update the values in the config from a file that is loaded\n239:         using the ``load`` parameter. The loaded data is passed to the\n240:         :meth:`from_mapping` method.\n241: \n242:         .. code-block:: python\n243: \n244:             import json\n245:             app.config.from_file(\"config.json\", load=json.load)\n246: \n247:             import toml\n248:             app.config.from_file(\"config.toml\", load=toml.load)\n249: \n250:         :param filename: The path to the data file. This can be an\n251:             absolute path or relative to the config root path.\n252:         :param load: A callable that takes a file handle and returns a\n253:             mapping of loaded data from the file.\n254:         :type load: ``Callable[[Reader], Mapping]`` where ``Reader``\n255:             implements a ``read`` method.\n256:         :param silent: Ignore the file if it doesn't exist.\n257:         :return: ``True`` if the file was loaded successfully.\n258: \n259:         .. versionadded:: 2.0\n260:         \"\"\"\n261:         filename = os.path.join(self.root_path, filename)\n262: \n263:         try:\n264:             with open(filename) as f:\n265:                 obj = load(f)\n266:         except OSError as e:\n267:             if silent and e.errno in (errno.ENOENT, errno.EISDIR):\n268:                 return False\n269: \n270:             e.strerror = f\"Unable to load configuration file ({e.strerror})\"\n271:             raise\n272: \n273:         return self.from_mapping(obj)\n274: \n275:     def from_mapping(\n276:         self, mapping: t.Optional[t.Mapping[str, t.Any]] = None, **kwargs: t.Any\n277:     ) -> bool:\n278:         \"\"\"Updates the config like :meth:`update` ignoring items with\n279:         non-upper keys.\n[Output truncated. Continue reading with offset: 280]"
+    },
+    {
+      "id": "attempt_4_shell_line_numbered_242_274",
+      "tool": "shell",
+      "input": {
+        "command": "$lines = Get-Content src/flask/config.py; for ($i=241; $i -lt 274; $i++) { \"{0}: {1}\" -f ($i+1), $lines[$i] }"
+      },
+      "observed_original_chars": 1337,
+      "output": "242:         .. code-block:: python\n243: \n244:             import json\n245:             app.config.from_file(\"config.json\", load=json.load)\n246: \n247:             import toml\n248:             app.config.from_file(\"config.toml\", load=toml.load)\n249: \n250:         :param filename: The path to the data file. This can be an\n251:             absolute path or relative to the config root path.\n252:         :param load: A callable that takes a file handle and returns a\n253:             mapping of loaded data from the file.\n254:         :type load: ``Callable[[Reader], Mapping]`` where ``Reader``\n255:             implements a ``read`` method.\n256:         :param silent: Ignore the file if it doesn't exist.\n257:         :return: ``True`` if the file was loaded successfully.\n258: \n259:         .. versionadded:: 2.0\n260:         \"\"\"\n261:         filename = os.path.join(self.root_path, filename)\n262: \n263:         try:\n264:             with open(filename) as f:\n265:                 obj = load(f)\n266:         except OSError as e:\n267:             if silent and e.errno in (errno.ENOENT, errno.EISDIR):\n268:                 return False\n269: \n270:             e.strerror = f\"Unable to load configuration file ({e.strerror})\"\n271:             raise\n272: \n273:         return self.from_mapping(obj)\n274: "
+    }
+  ]
+}

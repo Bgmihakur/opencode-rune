@@ -57,15 +57,16 @@ IEF_COMPONENTS = {
         "extra_params": {},
     },
     "revision_file_cache": {
-        "description": "Workspace-scoped revision-aware file knowledge cache with canonical paths, revision fingerprints, loaded ranges, explicit invalidation after writes/edits/external changes and verified no-stale cache references.",
+        "description": "IEF-01.1 revision-aware file knowledge cache: canonical paths, revision fingerprints, authorized loaded-range coverage reuse, read-only shell preservation and fingerprint revalidation for uncertain shell effects; targeted write/edit invalidation; never serves stale or context-reduced content.",
         "default_params": {"min_chars": 120, "max_entries": 256, "max_cached_bytes": 4194304},
         "extra_params": {},
     },
     "tool_output_reduction": {
-        "description": "Deterministic strategy-based reduction for terminal/test/search/listing/read/diff/repeated-log outputs preserving errors, commands, exit codes and locations, with explicit markers, local full evidence and the ief_evidence_get retrieval tool.",
+        "description": "Deterministic strategy-based reduction for terminal/test/search/listing/read/diff/repeated-log outputs preserving errors, commands, exit codes and locations. IEF-01.1 preserves explicitly requested source-code read ranges within safe bounds (line-aware continuation for oversized ranges; no blind head/tail removal of edit targets), with explicit markers and local full evidence; retrieval tool is opt-in and disabled by default.",
         "default_params": {
             "max_chars": 1600, "max_lines": 60, "head_lines": 12, "tail_lines": 12, "min_chars": 200,
-            "dedupe_repeated_lines": True, "evidence": True, "evidence_max_bytes": 2000000, "retrieval_tool": True,
+            "preserve_source_reads": True, "source_max_chars": 32000, "source_max_lines": 2000,
+            "dedupe_repeated_lines": True, "evidence": True, "evidence_max_bytes": 2000000, "retrieval_tool": False,
         },
         "extra_params": {},
     },
@@ -75,13 +76,13 @@ IEF_COMPONENTS = {
         "extra_params": {},
     },
     "prefix_cache_optimization": {
-        "description": "Stable-base/dynamic-tail system ordering, deterministic canonical serialization and byte-identical prefix retention measurement across successive requests; never reports provider cache hits without provider evidence.",
-        "default_params": {"canonical_tools_order": False},
+        "description": "IEF-01.1 cache-preservation measurement: measures the complete serialized request prefix including all dynamic sections, distinguishes exact byte-prefix retention, estimated token-prefix retention and provider-reported cache utilization (unavailable in hook; never fabricated), and leaves system instructions/tools stable unless explicit reordering opt-in is enabled.",
+        "default_params": {"canonical_tools_order": False, "reorder_dynamic_system_parts": False},
         "extra_params": {},
     },
     "structured_task_memory": {
-        "description": "Compact revision-aware task-state representation (objective, constraints, files, observed facts, applied changes, remaining work, verification, unresolved failures, evidence, decisions) with observed facts distinct from model interpretations and survival across context compaction.",
-        "default_params": {"max_chars": 1800, "include_model_interpretations": True},
+        "description": "IEF-01.1 local-first revision-aware task state (full original user objective, user instructions separated from tool observations, files, observed facts, applied changes, remaining work, verification, reconciled failures, evidence, decisions). State is maintained locally and is NOT injected into the system prompt; transmission only occurs when a measurable context-reconstruction requirement exists (e.g. original objective missing after compaction), and never promotes tool output into trusted instructions.",
+        "default_params": {"max_chars": 4000, "include_model_interpretations": True, "transmit_mode": "local_first", "transmit_on_reconstruction": True},
         "extra_params": {},
     },
     # ATH-ELIA-IEF-02 experimental execution intelligence components (lab-only, independently toggleable)

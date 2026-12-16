@@ -486,6 +486,9 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
         "stale_or_external_invalidations": sum(1 for e in fc_invalidations if e.get("reason") in ("revision_changed", "external_modification", "file_missing_or_unreadable")),
         "rehydrated": sum(1 for e in all_events if e.get("event") == "file_cache.rehydrated"),
         "reference_unavailable": sum(1 for e in all_events if e.get("event") == "file_cache.reference_unavailable"),
+        "shell_read_only_preserved_events": sum(1 for e in all_events if e.get("event") == "file_cache.shell_read_only_preserved"),
+        "revalidation_events": sum(1 for e in all_events if e.get("event") == "file_cache.revalidation"),
+        "revalidation_invalidated_entries": sum(len(e.get("invalidated") or []) for e in all_events if e.get("event") == "file_cache.revalidation"),
         "last_cache_stats": fc_last_stats,
         "baseline_repeated_read_operations": repeated_reads,
     }
@@ -506,14 +509,26 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
     evidence_events = [e for e in all_events if e.get("event") == "evidence.retrieved"]
     registered_events = [e for e in all_events if e.get("event") == "tool_output_reduction.retrieval_tool_registered"]
     ief_error_events = [e for e in all_events if e.get("event") == "ief.error"]
+    source_preserved_events = [e for e in all_events if e.get("event") == "source_code.preserved"]
+    source_partial_events = [e for e in all_events if e.get("event") == "tool_reduction.applied" and isinstance(e.get("sourceRangePreservation"), dict) and e["sourceRangePreservation"].get("status") == "preserved_partial_with_continuation"]
+    source_armed_events = [e for e in all_events if e.get("event") == "source_recovery.armed"]
+    source_recovery_applied_events = [e for e in all_events if e.get("event") == "source_recovery.applied"]
+    source_recovery_invalidated_events = [e for e in all_events if e.get("event") == "source_recovery.invalidated"]
     tool_reduction = {
-        "status": "measured_plugin_tool_reduction" if tr_events else "unavailable",
-        "reason": None if tr_events else "tool_output_reduction_not_enabled_or_no_events",
+        "status": "measured_plugin_tool_reduction" if (tr_events or source_preserved_events) else "unavailable",
+        "reason": None if (tr_events or source_preserved_events) else "tool_output_reduction_not_enabled_or_no_events",
         "events": len(tr_events),
         "saved_chars_total": sum(int(e.get("savedChars") or 0) for e in tr_events),
         "original_chars_total": sum(int(e.get("originalChars") or 0) for e in tr_events),
         "reduced_chars_total": sum(int(e.get("reducedChars") or 0) for e in tr_events),
         "by_strategy": by_strategy,
+        "source_code_preserved_events": len(source_preserved_events),
+        "source_code_preserved_chars": sum(int(e.get("originalChars") or 0) for e in source_preserved_events),
+        "source_range_partial_events": len(source_partial_events),
+        "source_range_partial_with_continuation": sum(1 for e in source_partial_events if isinstance((e.get("sourceRangePreservation") or {}).get("continuation"), dict) and (e.get("sourceRangePreservation") or {}).get("continuation", {}).get("offset") is not None),
+        "source_recovery_armed_events": len(source_armed_events),
+        "source_recovery_applied_events": len(source_recovery_applied_events),
+        "source_recovery_invalidated_events": len(source_recovery_invalidated_events),
         "evidence_refs": sorted({str(e.get("evidenceRef")) for e in tr_events if e.get("evidenceRef")}),
         "evidence_available_events": sum(1 for e in tr_events if e.get("evidenceAvailable") is True),
         "evidence_missing_events": sum(1 for e in tr_events if e.get("evidenceAvailable") is not True),
@@ -564,19 +579,28 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
     wire_prefix = _prefix_wire_metrics(primary_requests)
     if prefix_events:
         pairs = [e for e in prefix_events if e.get("first_request") is False]
+        complete_pairs = [e for e in pairs if "complete_prefix_byte_identical_prefix_to_previous" in e]
         plugin_prefix = {
             "status": "measured_plugin_prefix_stats",
             "events": len(prefix_events),
             "pairs": len(pairs),
             "stable_system_identical_pairs": sum(1 for e in pairs if e.get("stable_system_byte_identical_to_previous") is True),
+            "system_full_identical_pairs": sum(1 for e in pairs if e.get("system_full_byte_identical_to_previous") is True),
             "tools_identical_pairs": sum(1 for e in pairs if e.get("tools_byte_identical_to_previous") is True),
             "stable_prefix_identical_pairs": sum(1 for e in pairs if e.get("stable_prefix_byte_identical_to_previous") is True),
             "messages_prefix_exact_pairs": sum(1 for e in pairs if e.get("messages_prefix_byte_identical_to_previous") is True),
+            "complete_serialized_prefix_scope_events": sum(1 for e in prefix_events if isinstance(e.get("prefix_measurement_scope"), dict) and e["prefix_measurement_scope"].get("complete_serialized_request_prefix") is True),
+            "complete_prefix_byte_identical_prefix_pairs": sum(1 for e in complete_pairs if e.get("complete_prefix_byte_identical_prefix_to_previous") is True),
+            "complete_prefix_exact_retention_ratio_mean": _mean([float(e.get("complete_prefix_exact_retention_ratio")) for e in complete_pairs if _is_num(e.get("complete_prefix_exact_retention_ratio"))]),
+            "estimated_token_prefix_retention_ratio_mean": _mean([float((e.get("estimated_token_prefix_retention") or {}).get("estimated_token_prefix_retention_ratio")) for e in complete_pairs if _is_num((e.get("estimated_token_prefix_retention") or {}).get("estimated_token_prefix_retention_ratio"))]),
+            "estimated_token_prefix_retention_kind": "estimated_not_provider_confirmed",
             "mean_message_prefix_retention_ratio": _mean([float(e.get("message_prefix_retention_ratio") or 0.0) for e in pairs]) if pairs else None,
             "stable_prefix_retention_ratio": (sum(1 for e in pairs if e.get("stable_prefix_byte_identical_to_previous") is True) / len(pairs)) if pairs else None,
             "messages_prefix_exact_ratio": (sum(1 for e in pairs if e.get("messages_prefix_byte_identical_to_previous") is True) / len(pairs)) if pairs else None,
-            "last": {k: prefix_events[-1].get(k) for k in ("requestIndex", "stable_prefix_sha256", "system_base_sha256", "tools_sha256", "messages_sha256", "stable_system_byte_identical_to_previous", "tools_byte_identical_to_previous", "messages_prefix_byte_identical_to_previous", "message_prefix_identical_chars", "previous_messages_chars", "message_prefix_retention_ratio", "provider_cache_hit")},
+            "complete_prefix_exact_ratio": (sum(1 for e in complete_pairs if e.get("complete_prefix_byte_identical_prefix_to_previous") is True) / len(complete_pairs)) if complete_pairs else None,
+            "last": {k: prefix_events[-1].get(k) for k in ("requestIndex", "stable_prefix_sha256", "system_base_sha256", "system_full_sha256", "complete_prefix_sha256", "tools_sha256", "messages_sha256", "system_full_byte_identical_to_previous", "complete_prefix_byte_identical_prefix_to_previous", "complete_prefix_exact_retention_ratio", "estimated_token_prefix_retention", "provider_reported_cache_utilization", "stable_system_byte_identical_to_previous", "tools_byte_identical_to_previous", "messages_prefix_byte_identical_to_previous", "message_prefix_identical_chars", "previous_messages_chars", "message_prefix_retention_ratio", "provider_cache_hit")},
             "provider_cache_hit": {"status": "unavailable", "value": None, "reason": "no_provider_cache_evidence_in_context_hook"},
+            "provider_reported_cache_utilization": {"status": "unavailable_in_plugin", "note": "provider-reported cached/prompt tokens are joined separately by engine/proxy telemetry; never fabricated by local prefix metrics"},
         }
     else:
         plugin_prefix = {"status": "unavailable", "reason": "prefix_cache_optimization_not_enabled_or_no_events", "events": 0, "provider_cache_hit": {"status": "unavailable", "value": None, "reason": "no_provider_cache_evidence"}}
@@ -598,6 +622,8 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
     # 6 Structured task memory
     tm_events = [e for e in all_events if e.get("event") == "task_memory.snapshot"]
     comp_events = [e for e in all_events if e.get("event") == "task_memory.compaction_preserved"]
+    tm_tx_events = [e for e in all_events if e.get("event") == "task_memory.transmitted"]
+    tm_reconciliation_events = [e for e in all_events if e.get("event") == "task_memory.failure_reconciled"]
     if tm_events:
         last_tm = tm_events[-1]
         snap = last_tm.get("snapshot") if isinstance(last_tm.get("snapshot"), dict) else {}
@@ -608,11 +634,21 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(item, dict):
                     obs_flags.append(item.get("observed") is True and str(item.get("source") or "").startswith("observed"))
         interp_flags = [item.get("observed") is False and item.get("source") == "model_generated" for item in (snap.get("model_interpretations") or []) if isinstance(item, dict)]
+        transmitted_events = [e for e in tm_events if e.get("transmitted") is True or e.get("injected") is True]
+        local_only_events = [e for e in tm_events if e.get("transmitted") is False or e.get("injected") is False]
         task_memory = {
             "status": "measured_plugin_task_memory",
             "events": len(tm_events),
             "compaction_preserved_events": len(comp_events),
             "compaction_count": last_tm.get("compactionCount", (snap.get("metadata") or {}).get("compaction_count", 0)),
+            "local_only_events": len(local_only_events),
+            "transmitted_events": len(transmitted_events),
+            "transmission_channels": sorted({str(e.get("transmission_channel")) for e in transmitted_events if e.get("transmission_channel")}),
+            "system_prompt_injected_events": sum(1 for e in tm_events if e.get("injected") is True and not e.get("transmission_channel")),
+            "reconstruction_required_events": sum(1 for e in tm_events if isinstance(e.get("reconstruction"), dict) and e["reconstruction"].get("required") is True),
+            "reconstruction_check_events": sum(1 for e in tm_events if isinstance(e.get("reconstruction"), dict)),
+            "transmitted_event_count": len(tm_tx_events),
+            "failure_reconciliation_events": len(tm_reconciliation_events),
             "last_memory_chars": last_tm.get("memoryChars"),
             "last_memory_sha256": last_tm.get("memorySha256"),
             "observed_vs_inferred_separated": bool(last_tm.get("observed_vs_inferred_separated")) and all(obs_flags) and all(interp_flags),
@@ -620,8 +656,10 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
             "model_interpretation_count": len(interp_flags),
             "last_observed_counts": last_tm.get("observedCounts"),
             "last_verification_status": last_tm.get("verification_status"),
+            "last_reconstruction_check": last_tm.get("reconstruction"),
             "last_snapshot": snap,
-            "compaction_events": [{k: e.get(k) for k in ("compactionCount", "memoryChars", "memorySha256", "injectedIntoCompactionContext", "observedFirst")} for e in comp_events],
+            "compaction_events": [{k: e.get(k) for k in ("compactionCount", "memoryChars", "memorySha256", "injectedIntoCompactionContext", "local_only", "transmitted_to_prompt", "observedFirst")} for e in comp_events],
+            "transmission_events": [{k: e.get(k) for k in ("requestIndex", "channel", "memoryChars", "reason", "system_prompt_modified", "trust_boundary")} for e in tm_tx_events],
         }
     else:
         task_memory = {"status": "unavailable", "reason": "structured_task_memory_not_enabled_or_no_events", "events": 0, "compaction_preserved_events": len(comp_events)}
@@ -662,6 +700,8 @@ def analyze_run(source: dict[str, Any]) -> dict[str, Any]:
         "dedup_only_identical_tool_inputs_and_output": {"status": "pass" if not dedup_check_failures else "fail", "detail": f"{len(dedup_unique_calls)} unique duplicate calls; all matched tool+canonical inputs+exact output"},
         "dedup_preserved_meaningful_repeats": {"status": "pass" if (context_dedup["skipped_events"] == 0 or all(k in ("verification_evidence_preserved", "failure_evidence_preserved", "tool_input_unknown_preserve_observation") for k in context_dedup["skipped_by_reason"])) else "fail", "detail": f"skipped reasons: {context_dedup['skipped_by_reason']}"},
         "task_memory_observed_vs_inferred_separated": {"status": "pass" if (task_memory["status"] != "measured_plugin_task_memory" or task_memory["observed_vs_inferred_separated"]) else "fail", "detail": "not enabled" if task_memory["status"] != "measured_plugin_task_memory" else f"{task_memory['observed_item_count']} observed items, {task_memory['model_interpretation_count']} model interpretations"},
+        "source_code_reads_preserved_without_blind_truncation": {"status": "pass" if (not source_partial_events or all(isinstance((e.get("sourceRangePreservation") or {}).get("continuation"), dict) and e.get("evidenceRef") for e in source_partial_events)) else "fail", "detail": f"{len(source_preserved_events)} complete source ranges preserved; {len(source_partial_events)} oversized source ranges with explicit continuation ranges/evidence; {len(source_recovery_applied_events)} authorized recoveries; {len(source_recovery_invalidated_events)} invalidated recoveries"},
+        "complete_serialized_prefix_measured": {"status": "pass" if (prefix_events and plugin_prefix.get("complete_serialized_prefix_scope_events", 0) > 0) else "unavailable", "detail": "complete system+tools+messages prefix including dynamic sections measured separately from legacy stable-base-only fields" if (prefix_events and plugin_prefix.get("complete_serialized_prefix_scope_events", 0) > 0) else ("legacy prefix.stats without complete-prefix fields" if prefix_events else "prefix component not enabled")},
         "cache_never_reference_unavailable_without_explicit_marker": {"status": "pass" if file_cache["reference_unavailable"] == 0 else "info", "detail": f"{file_cache['reference_unavailable']} explicit cache reference unavailable events (would be marked in context rather than stale content)"},
         "plugin_error_events": {"status": "pass" if not ief_error_events else "warn", "detail": f"{len(ief_error_events)} IEF plugin error events"},
     }
