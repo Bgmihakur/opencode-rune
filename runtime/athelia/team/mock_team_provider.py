@@ -120,7 +120,7 @@ def next_step(body):
     idx, user_text = last_user_index(messages, None)
     role = marker(user_text, "ROLE")
     tid = marker(user_text, "TURN_ID")
-    if role not in ("DEVELOPER", "REVIEWER") or not tid:
+    if role not in ("DEVELOPER", "REVIEWER", "ORCHESTRATOR") or not tid:
         return {"role": None, "turn_id": tid, "step": None, "decision": {"text": "OK"}}
     # Count assistant messages after the user message that started this turn.
     step_idx = 0
@@ -131,17 +131,24 @@ def next_step(body):
     turn_obj = None
     with lock:
         if role == "DEVELOPER":
-            rnd = marker(user_text, "ROUND")
-            try:
-                rnd = int(rnd) if rnd else 1
-            except Exception:
-                rnd = 1
+            # Developer turns are consumed in dispatch order (each new TURN_ID takes the next scripted turn).
             key = "dev:" + str(tid)
-            state["rounds"].setdefault(key, rnd)
-            rnd = state["rounds"][key]
+            if key not in state["rounds"]:
+                state["dev_seq"] = state.get("dev_seq", 0) + 1
+                state["rounds"][key] = state["dev_seq"]
+            dseq = state["rounds"][key]
             turns = sc.get("developer_turns") or []
             if turns:
-                turn_obj = turns[min(max(rnd - 1, 0), len(turns) - 1)]
+                turn_obj = turns[min(max(dseq - 1, 0), len(turns) - 1)]
+        elif role == "ORCHESTRATOR":
+            key = "orch:" + str(tid)
+            if key not in state["rounds"]:
+                state["orch_seq"] = state.get("orch_seq", 0) + 1
+                state["rounds"][key] = state["orch_seq"]
+            oseq = state["rounds"][key]
+            turns = sc.get("orchestrator_turns") or []
+            if turns:
+                turn_obj = turns[min(max(oseq - 1, 0), len(turns) - 1)]
         else:
             key = "rev:" + str(tid)
             if key not in state["rounds"]:

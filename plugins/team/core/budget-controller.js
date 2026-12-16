@@ -174,4 +174,42 @@ function midTurnBreach(run, ledger, agentId) {
     return null;
 }
 
-module.exports = { normalizeLimits, committed, active, unresolved, reserve, settle, reconcile, midTurnBreach, enforcementInfo };
+// Explicit exposure summary (C4): separates logical agent turns from physical model requests
+// (assistant messages with usage), reports settled, reserved and unresolved/cancelled exposure per
+// team and per agent, and computes remaining headroom. Team limits remain turn-boundary limits
+// with best-effort mid-turn enforcement (see enforcementInfo) until runtime physical pre-dispatch
+// budget policy is configured; they never claim to be a hard provider-level request cap.
+function exposure(run, ledger) {
+    const team = run.config.team;
+    const limits = normalizeLimits(team.policy.teamBudget, null);
+    const c = committed(run, ledger, null);
+    const perAgent = {};
+    for (const a of team.agents || []) {
+        const ca = committed(run, ledger, a.id);
+        const la = normalizeLimits(team.policy.teamBudget, a.budget || null);
+        perAgent[a.id] = {
+            logicalTurns: (run.events || []).filter((e) => e.type === "turn.sent" && e.agentId === a.id).length,
+            physicalRequests: ca.settledRequests,
+            settledRequests: ca.settledRequests, reservedRequests: ca.activeReservedRequests, unresolvedRequests: ca.unresolvedRequests,
+            settledCostUsd: ca.settledCostUsd, reservedCostUsd: ca.activeReservedCostUsd, unresolvedCostUsd: ca.unresolvedCostUsd,
+            remainingRequests: la.agent.maxRequests > 0 ? Math.max(0, la.agent.maxRequests - ca.requests) : null,
+            remainingCostUsd: la.agent.maxCostUsd > 0 ? Math.max(0, la.agent.maxCostUsd - ca.costUsd) : null
+        };
+    }
+    const turnsSent = (run.events || []).filter((e) => e.type === "turn.sent").length;
+    return {
+        logicalTurns: turnsSent,
+        physicalRequests: c.settledRequests,
+        settledRequests: c.settledRequests, settledCostUsd: c.settledCostUsd, settledTokens: c.settledTokens,
+        reservedRequests: c.activeReservedRequests, reservedCostUsd: c.activeReservedCostUsd,
+        unresolvedRequests: c.unresolvedRequests, unresolvedCostUsd: c.unresolvedCostUsd,
+        totalExposureRequests: c.requests, totalExposureCostUsd: c.costUsd,
+        teamLimits: limits.team,
+        remainingRequests: limits.team.maxRequests > 0 ? Math.max(0, limits.team.maxRequests - c.requests) : null,
+        remainingCostUsd: limits.team.maxCostUsd > 0 ? Math.max(0, limits.team.maxCostUsd - c.costUsd) : null,
+        perAgent,
+        enforcement: enforcementInfo(run, limits)
+    };
+}
+
+module.exports = { normalizeLimits, committed, active, unresolved, reserve, settle, reconcile, midTurnBreach, enforcementInfo, exposure };

@@ -56,11 +56,12 @@ jobs:
           if (-not (Test-Path $exe)) { throw "opencode.exe not found under npm prefix $prefix" }
           Write-Host "OPENCODE_BIN=$exe"
           "OPENCODE_BIN=$exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Team multi-agent core + engine integration tests (ATH-ELIA-ARCH-03 M2)
+      - name: Team multi-agent core + engine integration tests (ATH-ELIA-ARCH-03 M2/M3)
         shell: pwsh
         run: |
           node runtime/athelia/team/test_team_core.mjs
           node runtime/athelia/team/test_team_m2_integration.mjs
+          node runtime/athelia/team/test_team_m3_integration.mjs
       - name: Rust toolchain 1.99.1
         shell: pwsh
         run: |

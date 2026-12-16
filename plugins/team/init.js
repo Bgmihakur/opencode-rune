@@ -94,14 +94,14 @@ module.exports = plugin.defineWindow((ctx) => {
         const fin = run.final || {};
         try {
             if (run.status === "completed") {
-                if (fin.verified === true) Toast.Success("Developer + Reviewer: completed and verified", "Reviewer approved the exact revision and trusted verification passed.");
-                else Toast.Info("Developer + Reviewer: completed", "Review finished; deterministic verification did not run. Open the Team panel for the exact statuses.");
+                if (fin.verified === true) Toast.Success("Team run: completed and verified", "Trusted verification passed and, where required, the independent reviewer approved the exact revision.");
+                else Toast.Info("Team run: completed (not independently verified)", (fin.verifiedNote || "The run was accepted under policy without qualifying verification evidence.") + " Open the Team panel for the exact statuses.");
             } else if (run.status === "cancelled") {
-                Toast.Info("Developer + Reviewer: cancelled", "Active sessions were interrupted. Edits already written to the workspace remain.");
+                Toast.Info("Team run: cancelled", "Active sessions were interrupted. Edits already written to the workspace remain.");
             } else if (run.status === "failed") {
-                Toast.Error("Developer + Reviewer: failed", run.stopReason || "The run failed.");
+                Toast.Error("Team run: failed", run.stopReason || "The run failed.");
             } else {
-                Toast.Error("Developer + Reviewer: needs attention", run.stopReason || run.error || "Open the Team panel to review what is unresolved.");
+                Toast.Error("Team run: needs attention", run.stopReason || run.error || "Open the Team panel to review what is unresolved.");
             }
         } catch { /* ignore */ }
     }
@@ -166,8 +166,8 @@ module.exports = plugin.defineWindow((ctx) => {
         focusRun: () => focusRun()
     });
 
-    function openSetup(prefill) {
-        setup.open(prefill);
+    function openSetup(prefill, setupMode) {
+        setup.open(prefill, setupMode);
     }
 
     async function ensureModels(force) {
@@ -218,20 +218,26 @@ module.exports = plugin.defineWindow((ctx) => {
         if (driving) { Toast.Info("A team run is already active"); return; }
         const existing = getRun();
         if (existing && isActive(existing)) { Toast.Error("A team run is already active", "Stop it before starting another."); return; }
-        const preset = core.teamConfig.presetById("dev-reviewer");
+        const setupMode = input.mode === "orchestrator" || input.mode === "orch-reviewer" ? input.mode : "reviewer";
+        const runMode = setupMode === "reviewer" ? "reviewer" : "orchestrator";
+        const presetId = setupMode === "reviewer" ? "dev-reviewer" : setupMode === "orch-reviewer" ? "orch-dev-reviewer" : "orch-dev";
+        const preset = core.teamConfig.presetById(presetId);
         const team = core.teamConfig.normalizeTeam(preset);
         const dev = team.agents.find((a) => a.role === "developer");
         const rev = team.agents.find((a) => a.role === "reviewer");
-        dev.model = input.devModel;
-        rev.model = input.revModel;
+        const orc = team.agents.find((a) => a.role === "orchestrator");
+        if (dev) dev.model = input.devModel;
+        if (rev) rev.model = input.revModel;
+        if (orc) orc.model = input.orchModel;
         team.verifyCommand = input.verifyCommand;
-        team.policy.reviewPolicy = input.reviewPolicy;
+        team.policy.reviewPolicy = runMode === "reviewer" ? input.reviewPolicy : "at_completion";
         team.policy.requireVerification = input.requireVerification !== false;
         team.policy.maxReviewRounds = 2;
+        if (runMode === "orchestrator") team.policy.maxOrchestratorIterations = setupMode === "orch-reviewer" ? 8 : 6;
         const c = makeCoordinator({});
         try {
             await c.start({
-                mode: "reviewer",
+                mode: runMode,
                 team,
                 objective: input.objective,
                 workspace: input.workspace,
@@ -246,9 +252,10 @@ module.exports = plugin.defineWindow((ctx) => {
         coord = c;
         const cur = uiStore.Get() || {};
         uiStore.Set({
-            ...cur, mode: "reviewer", teamId: "dev-reviewer", reviewPolicy: input.reviewPolicy,
+            ...cur, mode: runMode, setupMode, teamId: presetId, reviewPolicy: input.reviewPolicy,
             requireVerify: input.requireVerification !== false, verifyDefault: input.verifyCommand,
-            devModel: modelKey(input.devModel), revModel: modelKey(input.revModel)
+            devModel: modelKey(input.devModel), revModel: input.revModel ? modelKey(input.revModel) : cur.revModel,
+            orchModel: input.orchModel ? modelKey(input.orchModel) : cur.orchModel
         });
         objectiveEditor.SetText("");
         minutesEditor.SetText(String(input.minutes));
@@ -389,7 +396,7 @@ module.exports = plugin.defineWindow((ctx) => {
         I18n, Theme, changed, docStore, modelName, modelLabel: modelName, openSession,
         getRun, isActive, isDriving,
         actions: {
-            openSetup: (prefill) => openSetup(prefill || ""),
+            openSetup: (prefill, mode) => openSetup(prefill || "", mode),
             selectSolo: () => selectSolo(false),
             stopRun: () => stopRun(),
             requestReview: () => requestReviewNow(),
@@ -398,10 +405,21 @@ module.exports = plugin.defineWindow((ctx) => {
     };
 
     // ------------------------------------------------------------------ contribution: Team panel
+    function runModeTitle() {
+        const r = getRun();
+        if (!r) return "Team run";
+        if (r.mode === "orchestrator") {
+            const hasReviewer = Boolean(r.config && r.config.team && r.config.team.agents && r.config.team.agents.some((a) => a.role === "reviewer"));
+            return hasReviewer ? "Orchestrator + Team" : "Orchestrator + Developer";
+        }
+        return "Developer + Reviewer";
+    }
+
     ctx.AddPanel({
         id: "dashboard",
-        title: "Developer + Reviewer",
-        description: "Independent review runs, findings, verification evidence and usage",
+        title: "Team run",
+        tabTitle: () => runModeTitle(),
+        description: "Team runs: plans, scope findings, review findings, verification evidence and usage",
         icon: "review",
         order: 40,
         width: 500,
@@ -418,7 +436,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // ------------------------------------------------------------------ contribution: setup dialog
     ctx.AddDialog({
         id: "setup",
-        title: "Developer + Reviewer — New run",
+        title: "Team run — New run",
         size: "large",
         layer: "standard",
         render: (view, props) => setup.render(view, props)
@@ -457,6 +475,22 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     });
 
+    ctx.AddCommand({
+        id: "orchestrator",
+        title: "Orchestrator + Developer: Start a supervised run…",
+        description: "A read-only orchestrator plans, guards scope against over-engineering and evaluates evidence while a developer implements",
+        keywords: "orchestrate orchestrator supervisor plan scope developer team",
+        order: 42,
+        section: "session",
+        slash: { name: "orchestrator", arguments: true },
+        requiresSession: false,
+        run: (input) => {
+            try { Popover.Close(); } catch { /* ignore */ }
+            openSetup(input || "", "orchestrator");
+            return null;
+        }
+    });
+
     // ------------------------------------------------------------------ contribution: execution-mode pill
     function matchingRun(directory) {
         const run = getRun();
@@ -473,14 +507,17 @@ module.exports = plugin.defineWindow((ctx) => {
             const uiState = uiStore.Get() || {};
             if (run) {
                 const status = run.status;
-                if (status === "awaiting_review") return { label: "Review pending", icon: "review", tone: "warning", title: "Developer + Reviewer awaiting manual review" };
-                if (status === "needs_intervention" || status === "needs_attention") return { label: "Review · needs attention", icon: "review", tone: "danger", title: "Developer + Reviewer needs attention" };
-                if (status === "completed") return { label: run.final && run.final.verified === true ? "Review · verified" : "Review · completed", icon: "review", tone: run.final && run.final.verified === true ? "success" : "warning", title: "Developer + Reviewer completed" };
-                if (status === "cancelled") return { label: "Review · cancelled", icon: "review", tone: "warning", title: "Developer + Reviewer cancelled" };
-                if (status === "failed") return { label: "Review · failed", icon: "review", tone: "danger", title: "Developer + Reviewer failed" };
-                if (status === "paused") return { label: "Review paused", icon: "review", tone: "warning", title: "Developer + Reviewer paused" };
-                return { label: "Review · running", icon: "review", tone: "accent", title: "Developer + Reviewer run in progress" };
+                const pre = run.mode === "orchestrator" ? "Orch" : "Review";
+                const what = run.mode === "orchestrator" ? "Orchestrator run" : "Developer + Reviewer run";
+                if (status === "awaiting_review") return { label: pre + " · review pending", icon: "review", tone: "warning", title: what + " awaiting manual review" };
+                if (status === "needs_intervention" || status === "needs_attention") return { label: pre + " · needs attention", icon: "review", tone: "danger", title: what + " needs attention" };
+                if (status === "completed") return { label: run.final && run.final.verified === true ? pre + " · verified" : pre + " · completed", icon: "review", tone: run.final && run.final.verified === true ? "success" : "warning", title: what + " completed" + (run.final && run.final.verified === true ? " and verified" : " (not independently verified)") };
+                if (status === "cancelled") return { label: pre + " · cancelled", icon: "review", tone: "warning", title: what + " cancelled" };
+                if (status === "failed") return { label: pre + " · failed", icon: "review", tone: "danger", title: what + " failed" };
+                if (status === "paused") return { label: pre + " paused", icon: "review", tone: "warning", title: what + " paused" };
+                return { label: pre + " · running", icon: "review", tone: "accent", title: what + " in progress" };
             }
+            if (uiState.mode === "orchestrator") return { label: "Orchestrator + Developer", icon: "review", tone: "accent", title: "Execution mode: Orchestrator + Developer (no active run in this workspace)" };
             if (uiState.mode === "reviewer") return { label: "Developer + Reviewer", icon: "review", tone: "accent", title: "Execution mode: Developer + Reviewer (no active run in this workspace)" };
             return { label: "Solo", icon: "review", title: "Execution mode: Solo" };
         },
@@ -489,7 +526,7 @@ module.exports = plugin.defineWindow((ctx) => {
             return view.Memo("arch03-team-pill-menu", version, () => {
                 const run = matchingRun(props && props.directory);
                 const uiState = uiStore.Get() || {};
-                const selectedMode = run && isActive(run) ? "run" : uiState.mode === "reviewer" ? "reviewer" : "solo";
+                const selectedMode = run && isActive(run) ? "run" : uiState.mode === "orchestrator" ? "orchestrator" : uiState.mode === "reviewer" ? "reviewer" : "solo";
                 const kids = [];
                 kids.push(ui.text("Execution mode", { key: "pm-title", size: 13, weight: "semibold", lineHeight: 18, color: "text-strong" }));
                 kids.push(ui.text("Solo is the default. Team modes add real model calls and are never started by accident.", { key: "pm-desc", size: 11.5, weight: "regular", lineHeight: 16, color: "text-weak", wrap: true }));
@@ -499,17 +536,21 @@ module.exports = plugin.defineWindow((ctx) => {
                 }));
                 kids.push(ui.button({
                     key: "pm-review", text: (selectedMode === "reviewer" ? "✓ " : "") + "Developer + Reviewer…", variant: selectedMode === "reviewer" ? "primary" : "ghost", size: "small", w: "full",
-                    onPress: view.Handler(() => { Popover.Close(); openSetup(""); })
+                    onPress: view.Handler(() => { Popover.Close(); openSetup("", "reviewer"); })
                 }));
                 kids.push(ui.button({
-                    key: "pm-orch", text: "Orchestrator + Developer — next milestone", variant: "ghost", size: "small", w: "full", disabled: true,
-                    onPress: view.Handler(() => {})
+                    key: "pm-orch", text: (selectedMode === "orchestrator" ? "✓ " : "") + "Orchestrator + Developer…", variant: selectedMode === "orchestrator" ? "primary" : "ghost", size: "small", w: "full",
+                    onPress: view.Handler(() => { Popover.Close(); openSetup("", "orchestrator"); })
+                }));
+                kids.push(ui.button({
+                    key: "pm-orch-rev", text: "Orchestrator + Developer + Reviewer…", variant: "ghost", size: "small", w: "full",
+                    onPress: view.Handler(() => { Popover.Close(); openSetup("", "orch-reviewer"); })
                 }));
                 kids.push(ui.button({
                     key: "pm-team", text: "Multi-Agent Team — next milestone", variant: "ghost", size: "small", w: "full", disabled: true,
                     onPress: view.Handler(() => {})
                 }));
-                kids.push(ui.text("Orchestrator + Developer and Multi-Agent Team are not available yet; they unlock after this milestone is reviewed.", { key: "pm-next", size: 11, weight: "regular", lineHeight: 15, color: "text-weak", wrap: true }));
+                kids.push(ui.text("Multi-Agent Team (parallel isolated work + explicit Apply) is not available yet; it unlocks after the next milestone is reviewed.", { key: "pm-next", size: 11, weight: "regular", lineHeight: 15, color: "text-weak", wrap: true }));
                 if (run) {
                     const label = run.status === "completed" ? (run.final && run.final.verified === true ? "Completed · verified" : "Completed · not verified") : run.status.replace(/_/g, " ");
                     kids.push(ui.text("Current run: " + label + (run.stopReason ? " (" + run.stopReason + ")" : ""), { key: "pm-run", size: 11.5, weight: "medium", lineHeight: 16, color: "text-base", wrap: true }));

@@ -61,8 +61,8 @@ function Walk([string]$dir, [string]$relDir) {
       Walk $e.FullName $rel
       continue
     }
-    if (Test-Secret $rel $e.Name) { [void]$excluded.Add(@{ path = $rel; reason = 'secret_or_local_environment_file' }); continue }
-    if ($e.Length -gt $maxBytes) { [void]$excluded.Add(@{ path = $rel; reason = "too_large:$($e.Length)" }); continue }
+    if (Test-Secret $rel $e.Name) { [void]$excluded.Add(@{ path = $rel; reason = 'secret_or_local_environment_file'; size = $e.Length; mtimeMs = [long]([DateTimeOffset]$e.LastWriteTimeUtc).ToUnixTimeMilliseconds() }); continue }
+    if ($e.Length -gt $maxBytes) { [void]$excluded.Add(@{ path = $rel; reason = "too_large:$($e.Length)"; size = $e.Length; mtimeMs = [long]([DateTimeOffset]$e.LastWriteTimeUtc).ToUnixTimeMilliseconds() }); continue }
     try {
       $hash = (Get-FileHash -LiteralPath $e.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
       $files[$rel] = $hash
@@ -84,10 +84,27 @@ $ErrorActionPreference = 'Stop'
 $rt = $env:ATHELIA_RUNTIME_DIR
 if (-not $rt -or $rt.Trim() -eq '') { $rt = Join-Path $env:USERPROFILE '.athelia/runtime' }
 New-Item -ItemType Directory -Force -Path $rt | Out-Null
-$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ATHELIA_TEAM_REGISTRY_B64))
+$payload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ATHELIA_TEAM_REGISTRY_B64)) | ConvertFrom-Json
 $target = Join-Path $rt 'team-sessions.json'
+$merged = [ordered]@{}
+if (Test-Path -LiteralPath $target) {
+  try {
+    $existing = Get-Content -LiteralPath $target -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($existing -and $existing.sessions) {
+      foreach ($p in $existing.sessions.PSObject.Properties) {
+        $entry = $p.Value
+        # Keep entries owned by other concurrent runs; only this run's entries are replaced/removed.
+        if ($entry -and $entry.runId -and $entry.runId -ne $payload.runId) { $merged[$p.Name] = $entry }
+      }
+    }
+  } catch { }
+}
+if ($payload.entries) {
+  foreach ($p in $payload.entries.PSObject.Properties) { $merged[$p.Name] = $p.Value }
+}
+$doc = @{ sessions = $merged } | ConvertTo-Json -Depth 8 -Compress
 $tmp = $target + '.' + $PID + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
-[IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText($tmp, $doc, (New-Object Text.UTF8Encoding($false)))
 Move-Item -LiteralPath $tmp -Destination $target -Force
 Write-Output 'ok'
 `;
@@ -172,7 +189,13 @@ class RuneWorkspaceAdapter {
         if (!parsed || typeof parsed !== "object" || typeof parsed.files !== "object") throw new Error("workspace scan returned unreadable output");
         const files = {};
         for (const k of Object.keys(parsed.files || {}).sort()) files[k.replace(/\\/g, "/")] = String(parsed.files[k]).toLowerCase();
-        return { digest: String(parsed.digest || ""), files, excluded: Array.isArray(parsed.excluded) ? parsed.excluded : [] };
+        const excluded = Array.isArray(parsed.excluded) ? parsed.excluded : [];
+        const tracked = excluded
+            .filter((e) => e && e.mtimeMs != null && (String(e.reason || "").startsWith("too_large:") || e.reason === "secret_or_local_environment_file"))
+            .map((e) => e.path + "|" + String(e.reason).split(":")[0] + "|" + e.size + "|" + e.mtimeMs)
+            .sort();
+        const excludedDigest = require("./core/util").sha256Hex(JSON.stringify(tracked));
+        return { digest: String(parsed.digest || ""), files, excluded, excludedDigest };
     }
 
     async capture(workspace) {
@@ -208,35 +231,42 @@ function createRuneServices(ctx) {
     };
     const platform = new RuneProcessPlatform(Process, App, logger);
     const workspace = new RuneWorkspaceAdapter(platform, logger);
-    let lastRegistrySig = "";
+    let queuedRegistrySig = "";
     let registryChain = Promise.resolve();
     const syncTeamSessions = (run) => {
         if (!run) return;
-        const sessions = {};
+        const entries = {};
         const terminal = ["completed", "cancelled", "failed", "needs_intervention", "needs_attention", "discarded"].includes(run.status);
         if (!terminal) {
-            const expiresAt = Date.now() + 6 * 3600 * 1000;
+            // Quantize the expiry to a 15-minute window so repeated state persists with identical
+            // entries do not spawn a PowerShell write each time (only real changes hit the disk).
+            const windowMs = 15 * 60 * 1000;
+            const expiresAt = Math.floor((Date.now() + 6 * 3600 * 1000) / windowMs) * windowMs + windowMs;
             for (const key of Object.keys(run.sessions || {})) {
                 const s = run.sessions[key];
                 if (!s || !s.sessionId) continue;
-                if (s.readOnly || s.role === "reviewer") {
-                    sessions[s.sessionId] = { runId: run.runId, role: s.role || "reviewer", readOnly: true, allowNetworkTools: false, allowedTools: ["read", "glob", "grep", "list"], expiresAt };
+                if (s.readOnly || s.role === "reviewer" || s.role === "orchestrator") {
+                    entries[s.sessionId] = { runId: run.runId, role: s.role || "reviewer", readOnly: true, allowNetworkTools: false, allowedTools: ["read", "glob", "grep", "list"], expiresAt };
                 }
             }
         }
-        const json = JSON.stringify({ sessions });
-        const sig = json;
-        if (sig === lastRegistrySig) return;
-        lastRegistrySig = sig;
+        // Merge semantics: other concurrent runs' entries are preserved; only entries owned by this
+        // run are replaced (while active) or removed (on terminal states). Each payload is the
+        // complete state for this run, so superseded queued writes are skipped and only the latest
+        // state is written (keeps terminal cleanup prompt even after many state changes).
+        const json = JSON.stringify({ runId: run.runId, entries });
+        if (json === queuedRegistrySig) return;
+        queuedRegistrySig = json;
         registryChain = registryChain.then(async () => {
+            if (json !== queuedRegistrySig) return;
             try {
                 if (platform.isWin) {
                     const b64 = base64Utf8(json);
                     const res = await platform.runPowerShell(PS_WRITE_REGISTRY, { env: { ATHELIA_TEAM_REGISTRY_B64: b64 }, timeoutSec: 20 });
-                    if (!res.ok) { lastRegistrySig = ""; logger("failed to write team-sessions registry", truncateOut(res.stderr || res.error || "", 300)); }
+                    if (!res.ok) { queuedRegistrySig = ""; logger("failed to write team-sessions registry", truncateOut(res.stderr || res.error || "", 300)); }
                 }
             } catch (err) {
-                lastRegistrySig = "";
+                queuedRegistrySig = "";
                 logger("failed to write team-sessions registry", String(err));
             }
         });

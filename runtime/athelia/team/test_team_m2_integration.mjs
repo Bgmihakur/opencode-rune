@@ -33,6 +33,16 @@ await suite.test("1. developer implements correct solution -> independent review
         await sc.setScenario(sc.scenario);
         const team = baseTeam({});
         const { coord, run } = await startRun(sc, team);
+        // Capture the runtime registry while the reviewer session is active (terminal states clean up this run's entries).
+        let activeReviewerRegistry = null;
+        const regPath = path.join(sc.eng.runtimeDir, "team-sessions.json");
+        sc.stateSink.listener = (r) => {
+            if (activeReviewerRegistry || !r.sessions || !r.sessions.reviewer || !r.sessions.reviewer.sessionId) return;
+            try {
+                const reg = JSON.parse(fs.readFileSync(regPath, "utf8"));
+                if (reg.sessions && reg.sessions[r.sessions.reviewer.sessionId]) activeReviewerRegistry = { sessionId: r.sessions.reviewer.sessionId, entry: reg.sessions[r.sessions.reviewer.sessionId] };
+            } catch { /* ignore */ }
+        };
         const res = await coord.execute();
         assertEqual(res.ok, true);
         assertEqual(coord.run.status, "completed");
@@ -60,10 +70,11 @@ await suite.test("1. developer implements correct solution -> independent review
         assertEqual(led.outcomes.failedAttempts, 0);
         const log = await sc.eng.mock.getLog();
         assertEqual(log.map((e) => e.role + ":" + e.kind).join(","), "DEVELOPER:tool,DEVELOPER:text,REVIEWER:text");
-        // Runtime team-session registry contains the reviewer session as read-only
-        const reg = JSON.parse(fs.readFileSync(path.join(sc.eng.runtimeDir, "team-sessions.json"), "utf8"));
+        // Runtime team-session registry registered the reviewer session read-only while active; terminal cleanup removed it (C2).
         const revSid = coord.run.sessions.reviewer.sessionId;
-        assert(reg.sessions[revSid] && reg.sessions[revSid].readOnly === true, "reviewer registered read-only with runtime");
+        assert(activeReviewerRegistry && activeReviewerRegistry.sessionId === revSid && activeReviewerRegistry.entry.readOnly === true && activeReviewerRegistry.entry.allowNetworkTools === false && activeReviewerRegistry.entry.allowedTools.join(",") === "read,glob,grep,list", "reviewer registered read-only with runtime while active");
+        const regFinal = JSON.parse(fs.readFileSync(regPath, "utf8"));
+        assert(!regFinal.sessions[revSid], "reviewer entry removed from active registry at terminal state");
         assert(coord.run.verifications.length === 2 && coord.run.verifications.every((v) => v.ok === true), "verify after dev + acceptance recheck");
         assertEqual(coord.run.final.reviewedRevision, coord.run.final.currentRevision);
     } finally { sc.stop(); }
@@ -281,9 +292,12 @@ await suite.test("7. reviewer attempts unauthorized mutation -> prevented; works
         const msgs = await sc.eng.api("GET", "/api/session/" + coord.run.sessions.reviewer.sessionId + "/message?order=desc");
         const raw = JSON.stringify(msgs.json);
         assert(/denied|deny|not allowed|permission|read-only/i.test(raw), "tool rejection must be visible in the reviewer session transcript");
-        // Runtime registry entry for the reviewer session is read-only.
+        // Runtime remembered the reviewer session as a read-only team session (retired marker) and the active
+        // registry entry was cleaned up on the terminal state.
+        const retired = JSON.parse(fs.readFileSync(path.join(sc.eng.runtimeDir, "team-retired-sessions.json"), "utf8"));
+        assert(retired.sessions && retired.sessions[coord.run.sessions.reviewer.sessionId] && retired.sessions[coord.run.sessions.reviewer.sessionId].role === "reviewer", "runtime retired marker records the reviewer session");
         const reg = JSON.parse(fs.readFileSync(path.join(sc.eng.runtimeDir, "team-sessions.json"), "utf8"));
-        assertEqual(reg.sessions[coord.run.sessions.reviewer.sessionId].readOnly, true);
+        assert(!reg.sessions[coord.run.sessions.reviewer.sessionId], "active registry entry cleaned up at terminal state");
     } finally { sc.stop(); }
 });
 

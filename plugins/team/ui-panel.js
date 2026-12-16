@@ -15,6 +15,12 @@ const OUTCOME_TONE = {
     APPROVED: "success", APPROVED_WITH_NON_BLOCKING_FINDINGS: "success", CHANGES_REQUIRED: "warning", INSUFFICIENT_EVIDENCE: "warning",
     BLOCKED: "danger", NEEDS_HUMAN_DECISION: "danger", MALFORMED: "danger"
 };
+const VLABEL = {
+    not_configured: "Not configured", not_required: "Not required", pending: "Pending", running: "Running",
+    passed: "Passed", failed: "Failed", interrupted: "Interrupted", unavailable: "Unavailable"
+};
+const DECISION_TONE = { PROCEED: "success", COMPLETE: "success", REQUEST_CORRECTION: "warning", REQUEST_EVIDENCE: "warning", REPLAN: "warning", SKIP_UNNECESSARY_WORK: undefined, REQUEST_USER_DECISION: "danger", BLOCKED: "danger" };
+const LABEL11 = Object.freeze({ size: 11.5, weight: "semibold", lineHeight: 16, color: "text-muted" });
 const SEV_TONE = { critical: "danger", high: "danger", medium: "warning", low: undefined, suggestion: undefined };
 const FINDING_TONE = { open: "warning", disputed: "warning", upheld: "danger", unresolved: "danger", verified: "success", withdrawn: undefined, corrected: "accent" };
 
@@ -60,7 +66,7 @@ function agentCard(env, view, run, agent) {
     const session = (Object.values(run.sessions || {})).find((s) => s && s.agentId === agent.id);
     const working = session && (session.status === "running" || (run.flow && run.flow.turn && run.flow.turn.sessionKey === session.sessionKey && ["dispatching", "running"].includes(run.flow.turn.status)));
     const stateLabel = !session ? "Not started" : working ? "Working" : session.status === "failed" ? "Failed" : session.status === "interrupted" ? "Interrupted" : session.turn && session.turn.status === "completed" ? "Last turn completed" : "Idle";
-    const roleLine = agent.role === "reviewer" ? "Read-only · independent review" : "Edit access · direct workspace";
+    const roleLine = agent.role === "reviewer" ? "Read-only · independent review" : agent.role === "orchestrator" ? "Read-only · planner & scope supervisor" : "Edit access · direct workspace";
     const model = agent.model ? (env.modelLabel(agent.model.providerID, agent.model.id, agent.model.variant)) : "No model";
     const kids = [
         ui.row({ key: "agent-top-" + agent.id, w: "full", align: "center", gap: 6 }, [
@@ -92,6 +98,67 @@ function renderEmpty(env, view) {
         ]),
         ui.text("Tip: type /reviewer <task> in the composer, or use the execution pill above it.", SMALL)
     ]);
+}
+
+function renderOrchestration(run) {
+    const o = run.flow && run.flow.orch;
+    if (!o || run.mode !== "orchestrator") return null;
+    const flowStage = run.flow.stage;
+    const kids = [sectionTitle("Orchestration")];
+    if (!o.plan) {
+        kids.push(ui.text(flowStage === "orch_plan" ? "Orchestrator is analysing the existing code and producing a validated plan…" : "No plan yet.", SMALL));
+    } else {
+        const plan = o.plan;
+        kids.push(ui.text(clip(plan.approach || "", 420), MUTED));
+        kids.push(ui.text(
+            "Complexity: " + plan.estimatedComplexity + " · tasks: " + plan.tasks.length + " · replans: " + (o.replanCount || 0) +
+            " · orchestrator turns: " + (o.orchestratorTurns || 0) + "/" + ((run.config.team.policy && run.config.team.policy.maxOrchestratorIterations) || "?") +
+            (o.handoffCount ? " · handoffs " + o.handoffCount + " (~" + o.handoffTokens + " tok)" : ""), SMALL));
+        if (plan.requirements && plan.requirements.length) kids.push(ui.text("Requirements: " + plan.requirements.map((r) => "• " + clip(r, 150)).join("  "), SMALL));
+        if (plan.existingCapabilities && plan.existingCapabilities.length) kids.push(ui.text("Reused: " + plan.existingCapabilities.map((r) => clip(r, 140)).join("; "), SMALL));
+        if (plan.nonGoals && plan.nonGoals.length) kids.push(ui.text("Non-goals: " + plan.nonGoals.map((r) => clip(r, 140)).join("; "), SMALL));
+        const st = o.tasksState || {};
+        for (const t of plan.tasks) {
+            const s = st[t.id] || {};
+            const tone = s.status === "completed" ? "success" : s.status === "in_progress" ? "accent" : undefined;
+            const tKids = [
+                ui.row({ key: "orch-task-head-" + t.id, w: "full", gap: 6, align: "center", wrap: true }, [
+                    ui.text(t.id, { size: 11.5, weight: "semibold", lineHeight: 16, color: "text-strong", mono: true }),
+                    ui.pill({ key: "orch-task-status-" + t.id, text: s.status || "pending", tone }),
+                    t.dependencies && t.dependencies.length ? ui.text("after " + t.dependencies.join(", "), SMALL) : null
+                ]),
+                ui.text(t.title, { size: 12, weight: "medium", lineHeight: 17, color: "text-base", wrap: true })
+            ];
+            if (t.expectedFiles && t.expectedFiles.length) tKids.push(ui.text("Files: " + t.expectedFiles.join(", "), SMALL));
+            if (s.attempts) tKids.push(ui.text("Attempts: " + s.attempts + " · corrections: " + (s.corrections || 0), SMALL));
+            if (s.skipReason) tKids.push(ui.text("Skipped: " + clip(s.skipReason, 220), SMALL));
+            kids.push(ui.col({ key: "orch-task-" + t.id, w: "full", gap: 2, pad: 8, radius: 8, fill: "surface-2" }, tKids));
+        }
+    }
+    const decisions = (o.decisions || []).slice(-10);
+    if (decisions.length) {
+        const rows = decisions.map((d) => ui.col({ key: "orch-dec-" + d.seq, w: "full", gap: 2 }, [
+            ui.row({ key: "orch-dec-head-" + d.seq, w: "full", gap: 6, align: "center", wrap: true }, [
+                ui.pill({ key: "orch-dec-pill-" + d.seq, text: d.decision, tone: DECISION_TONE[d.decision] }),
+                ui.text(d.checkpoint + (d.turnId ? " · " + d.turnId : ""), SMALL)
+            ]),
+            d.summary ? ui.text(clip(d.summary, 360), MUTED) : null,
+            d.reason && d.reason !== d.summary ? ui.text("Reason: " + clip(d.reason, 360), SMALL) : null,
+            d.evidence && d.evidence.length ? ui.text("Evidence: " + clip(d.evidence.join(" · "), 500), MONO) : null,
+            d.correction && d.correction.instructions ? ui.text("Correction: " + clip(d.correction.instructions, 400), SMALL) : null,
+            d.scopeFindings && d.scopeFindings.length ? ui.text("Scope: " + d.scopeFindings.map((f) => f.type + " (" + f.severity + ")" + (f.proposedAlternative ? " → " + clip(f.proposedAlternative, 140) : "")).join(" | "), H(11.5, "regular", "status-warning")) : null
+        ]));
+        kids.push(ui.col({ key: "orch-decisions", w: "full", gap: 6 }, [ui.text("Checkpoint decisions", LABEL11), ...rows]));
+    }
+    if (o.pendingScopeFindings && o.pendingScopeFindings.length) {
+        const scopeKids = [ui.text("Scope findings requiring correction", LABEL11)];
+        o.pendingScopeFindings.forEach((f, i) => {
+            scopeKids.push(ui.text("• " + f.type + " [" + f.severity + "]: " + clip((f.evidence || []).join(" "), 260) + (f.proposedAlternative ? " → " + clip(f.proposedAlternative, 200) : ""), { ...H(11.5, "regular", "status-warning"), key: "scope-" + i }));
+        });
+        kids.push(ui.col({ key: "orch-scope", w: "full", gap: 2 }, scopeKids));
+    }
+    if (o.userDecision) kids.push(ui.text("User decision requested: " + clip(o.userDecision.question || "", 400) + (o.userDecision.options && o.userDecision.options.length ? " Options: " + o.userDecision.options.join(" / ") : ""), H(12, "medium", "status-warning")));
+    return ui.col({ key: "run-orchestration", w: "full", gap: 6, pad: 10, radius: 8, fill: "surface-1" }, kids);
 }
 
 function renderRun(env, view, run) {
@@ -133,18 +200,19 @@ function renderRun(env, view, run) {
 
     // Final outcomes (separate fields; never collapsed into one "success")
     if (final) {
+        const vStatus = final.verificationStatus || (final.testsPassed === true ? "passed" : final.testsPassed === false ? "failed" : "not_configured");
         const fields = [
             ["Implementation", final.implementationCompleted ? "Completed" : (final.implementationStatus || "Incomplete")],
             ["Review", final.reviewRequired ? (final.reviewApproved === true ? "Approved" : final.reviewCompleted ? "Not approved" : "Pending") : "Not required"],
-            ["Verification", final.testsPassed === true ? "Passed" : final.testsPassed === false ? "Failed" : "Not run"],
+            ["Verification", VLABEL[vStatus] || vStatus],
             ["Acceptance", final.acceptanceSatisfied ? "Satisfied" : (final.cancelled ? "Cancelled" : "Not satisfied")],
-            ["Verified", final.verified === true ? "Yes" : final.verified === false ? "No" : "Not run"]
+            ["Verified", final.verified === true ? "Yes" : "No"]
         ];
+        const pillTone = (v) => /^Passed|^Approved|^Satisfied|^Completed|^Yes$/.test(v) ? "success" : /^Failed|^No$|^Not satisfied|^Not approved|^Unavailable/.test(v) ? "danger" : /^Pending|^Interrupted|^Running|^Not approved/.test(v) ? "warning" : undefined;
         root.push(ui.col({ key: "run-final", w: "full", gap: 4, pad: 10, radius: 8, fill: "surface-1" }, [
             sectionTitle("Outcome"),
             ui.row({ key: "final-pills", w: "full", gap: 6, wrap: true }, fields.map(([k, v]) => ui.pill({
-                key: "pill-" + k, text: k + ": " + v,
-                tone: /^Passed|^Approved|^Satisfied|^Completed|^Yes$/.test(v) ? "success" : /^Failed|^No$|^Not satisfied|^Not approved/.test(v) ? "danger" : undefined
+                key: "pill-" + k, text: k + ": " + v, tone: pillTone(v)
             }))),
             ui.text(final.verifiedNote || "", SMALL),
             final.unresolvedFindings && final.unresolvedFindings.length ? ui.text("Open blocking findings: " + final.unresolvedFindings.join(", "), H(12, "regular", "status-danger")) : null,
@@ -168,6 +236,10 @@ function renderRun(env, view, run) {
         sectionTitle("Agents (" + team.agents.length + ")"),
         ...team.agents.map((a) => agentCard(env, view, run, a))
     ]));
+
+    // Orchestration (Mode 3): plan, task graph progress, scope findings and checkpoint decisions
+    const orchCard = renderOrchestration(run);
+    if (orchCard) root.push(orchCard);
 
     // Findings
     if (findings.length) {

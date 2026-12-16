@@ -87,16 +87,19 @@ export function scanWorkspace(workspace, opts = {}) {
                 excluded.push({ path: relSlash, reason: "not_regular_file" });
                 continue;
             }
+            const maxFileBytes = opts.maxFileBytes || MAX_FILE_BYTES;
             if (isSecretFile(relSlash)) {
-                excluded.push({ path: relSlash, reason: "secret_or_local_environment_file" });
+                // State of excluded files is fingerprinted (size + mtime, never content for secrets) so
+                // that editing an excluded oversized/secret file cannot silently escape review.
+                excluded.push({ path: relSlash, reason: "secret_or_local_environment_file", size: st.size, mtimeMs: Math.round(st.mtimeMs) });
                 continue;
             }
-            if (st.size > MAX_FILE_BYTES) {
-                excluded.push({ path: relSlash, reason: "too_large:" + st.size });
+            if (st.size > maxFileBytes) {
+                excluded.push({ path: relSlash, reason: "too_large:" + st.size, size: st.size, mtimeMs: Math.round(st.mtimeMs) });
                 continue;
             }
             if (fileCount >= maxFiles || totalBytes + st.size > maxTotalBytes) {
-                excluded.push({ path: relSlash, reason: "snapshot_limit_exceeded" });
+                excluded.push({ path: relSlash, reason: "snapshot_limit_exceeded", size: st.size, mtimeMs: Math.round(st.mtimeMs) });
                 continue;
             }
             const lower = relSlash.toLowerCase();
@@ -121,7 +124,14 @@ export function scanWorkspace(workspace, opts = {}) {
     const sorted = {};
     for (const k of Object.keys(files).sort()) sorted[k] = files[k];
     const digest = sha256(JSON.stringify(sorted));
-    return { digest, files: sorted, excluded, fileCount, totalBytes };
+    // Excluded oversized/secret files are represented by size + mtime (never content for secrets)
+    // so that changing them changes the revision and invalidates stale approvals.
+    const tracked = excluded
+        .filter((e) => e && (String(e.reason || "").startsWith("too_large:") || e.reason === "secret_or_local_environment_file" || e.reason === "snapshot_limit_exceeded"))
+        .map((e) => e.path + "|" + e.reason.split(":")[0] + "|" + (e.size == null ? "" : e.size) + "|" + (e.mtimeMs == null ? "" : e.mtimeMs))
+        .sort();
+    const excludedDigest = sha256(JSON.stringify(tracked));
+    return { digest, files: sorted, excluded, excludedDigest, fileCount, totalBytes };
 }
 
 function readTextMaybe(abs) {
@@ -189,10 +199,11 @@ export class NodeWorkspaceAdapter {
     constructor(opts = {}) {
         this.excludes = opts.excludes || DEFAULT_EXCLUDES;
         this.baselineRoot = opts.baselineRoot || path.join(os.tmpdir(), "athelia-team-tests", "baselines");
+        this.maxFileBytes = opts.maxFileBytes || MAX_FILE_BYTES;
     }
 
     async manifest(workspace) {
-        return scanWorkspace(workspace, { excludes: this.excludes });
+        return scanWorkspace(workspace, { excludes: this.excludes, maxFileBytes: this.maxFileBytes });
     }
 
     async capture(workspace, info = {}) {

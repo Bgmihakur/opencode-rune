@@ -45,6 +45,7 @@ const CANCEL_VERIFY = path ? path.join(RT_DIR, "cancel-verification") : "cancel-
 const POLICY = path ? path.join(RT_DIR, "policy.json") : "policy.json";
 const TRUST = path ? path.join(RT_DIR, "trust.json") : "trust.json";
 const TEAM_SESSIONS = path ? path.join(RT_DIR, "team-sessions.json") : "team-sessions.json";
+const TEAM_RETIRED = path ? path.join(RT_DIR, "team-retired-sessions.json") : "team-retired-sessions.json";
 const RUNTIME_GRANTS = path ? path.join(RT_DIR, "runtime-grants.json") : "runtime-grants.json";
 
 const FILE_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "notebook_edit"]);
@@ -316,26 +317,74 @@ function loadTrustList() {
 // this file: it lives in the runtime directory outside the workspace.
 const TEAM_READ_ONLY_TOOLS = new Set(["read", "glob", "grep", "list"]);
 const TEAM_NETWORK_TOOLS = new Set(["webfetch", "websearch", "browser"]);
+const teamRetiredSeen = new Set();
+function loadRetiredTeamSessions() {
+  if (!TEAM_RETIRED || !fs.existsSync(TEAM_RETIRED)) return {};
+  try {
+    const doc = JSON.parse(fs.readFileSync(TEAM_RETIRED, "utf8"));
+    return doc && typeof doc === "object" && doc.sessions && typeof doc.sessions === "object" && !Array.isArray(doc.sessions) ? doc.sessions : {};
+  } catch { return {}; }
+}
+// Remembers every session that was ever governed by a read-only team policy so that removing or
+// expiring its registry entry (or losing the registry file) can never silently restore ordinary
+// privileges. The marker only ever tightens: retired sessions default-deny every tool.
+function rememberRetiredTeamSession(sessionID, info) {
+  if (!sessionID || !TEAM_RETIRED) return;
+  if (teamRetiredSeen.has(sessionID)) return;
+  try {
+    const sessions = loadRetiredTeamSessions();
+    if (sessions[sessionID]) { teamRetiredSeen.add(sessionID); return; }
+    sessions[sessionID] = { runId: info && info.runId ? String(info.runId) : null, role: info && info.role ? String(info.role) : "reviewer", retiredAt: new Date().toISOString() };
+    const doc = { sessions };
+    const tmp = TEAM_RETIRED + "." + process.pid + "." + Math.random().toString(36).slice(2) + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2), "utf8");
+    try { fs.renameSync(tmp, TEAM_RETIRED); } catch { try { fs.unlinkSync(TEAM_RETIRED); } catch { /* ignore */ } fs.renameSync(tmp, TEAM_RETIRED); }
+    teamRetiredSeen.add(sessionID);
+  } catch { /* best-effort persistence; in-memory set still applies for this process */ }
+}
+function deniedTeamPolicy(role, extra) {
+  return { invalid: true, readOnly: true, allowNetworkTools: false, allowedTools: [], role: role || "invalid", ...(extra || {}) };
+}
 function loadTeamSessionPolicy(sessionID) {
-  if (!sessionID || !TEAM_SESSIONS || !fs.existsSync(TEAM_SESSIONS)) return null;
-  let doc;
-  try { doc = JSON.parse(fs.readFileSync(TEAM_SESSIONS, "utf8")); } catch { return { invalid: true, readOnly: true, role: "invalid", allowNetworkTools: false, allowedTools: [] }; }
-  if (!doc || typeof doc !== "object" || !doc.sessions || typeof doc.sessions !== "object" || Array.isArray(doc.sessions)) {
-    return { invalid: true, readOnly: true, role: "invalid", allowNetworkTools: false, allowedTools: [] };
+  if (!sessionID) return null;
+  let doc = null;
+  let registryMalformed = false;
+  if (TEAM_SESSIONS && fs.existsSync(TEAM_SESSIONS)) {
+    try { doc = JSON.parse(fs.readFileSync(TEAM_SESSIONS, "utf8")); } catch { registryMalformed = true; }
+    if (!registryMalformed) {
+      if (!doc || typeof doc !== "object" || !doc.sessions || typeof doc.sessions !== "object" || Array.isArray(doc.sessions)) registryMalformed = true;
+    }
+    if (registryMalformed) return deniedTeamPolicy("invalid", { registryInvalid: true });
   }
-  if (!Object.prototype.hasOwnProperty.call(doc.sessions, sessionID)) return null;
-  const e = doc.sessions[sessionID];
-  if (!e || typeof e !== "object" || Array.isArray(e)) return { invalid: true, readOnly: true, role: "invalid", allowNetworkTools: false, allowedTools: [] };
-  const exp = Number(e.expiresAt || 0);
-  if (Number.isFinite(exp) && exp > 0 && exp < nowMs()) return null;
-  const allowed = Array.isArray(e.allowedTools) && e.allowedTools.every((x) => typeof x === "string") ? e.allowedTools.slice(0, 64) : null;
-  return {
-    runId: typeof e.runId === "string" ? e.runId : null,
-    role: typeof e.role === "string" ? e.role : "custom",
-    readOnly: e.readOnly === true,
-    allowNetworkTools: e.allowNetworkTools === true,
-    allowedTools: allowed,
-  };
+  const sessions = doc ? doc.sessions : {};
+  if (Object.prototype.hasOwnProperty.call(sessions, sessionID)) {
+    const e = sessions[sessionID];
+    if (!e || typeof e !== "object" || Array.isArray(e)) return deniedTeamPolicy("invalid", { entryInvalid: true });
+    const exp = Number(e.expiresAt || 0);
+    const expired = Number.isFinite(exp) && exp > 0 && exp < nowMs();
+    if (e.readOnly === true || e.role === "reviewer" || e.role === "orchestrator") rememberRetiredTeamSession(sessionID, { runId: e.runId, role: e.role });
+    if (expired) {
+      // Expired privileged delegation fails closed: the identity stays recognizable and every tool is denied.
+      return deniedTeamPolicy(typeof e.role === "string" ? e.role : "custom", { expired: true, runId: typeof e.runId === "string" ? e.runId : null });
+    }
+    const allowed = Array.isArray(e.allowedTools) && e.allowedTools.every((x) => typeof x === "string") ? e.allowedTools.slice(0, 64) : null;
+    return {
+      runId: typeof e.runId === "string" ? e.runId : null,
+      role: typeof e.role === "string" ? e.role : "custom",
+      readOnly: e.readOnly === true,
+      allowNetworkTools: e.allowNetworkTools === true,
+      allowedTools: allowed,
+    };
+  }
+  // Not in the active registry: if this session was ever read-only, it stays denied (fail closed) —
+  // registry loss or cleanup must never turn a restricted reviewer/orchestrator into an ordinary session.
+  if (!registryMalformed) {
+    const retired = loadRetiredTeamSessions();
+    if (Object.prototype.hasOwnProperty.call(retired, sessionID)) {
+      return deniedTeamPolicy(retired[sessionID] && retired[sessionID].role ? retired[sessionID].role : "reviewer", { retired: true });
+    }
+  }
+  return null;
 }
 function teamToolAllowed(teamPolicy, tool) {
   if (!teamPolicy || !teamPolicy.readOnly) return true;

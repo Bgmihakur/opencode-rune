@@ -11,5 +11,6 @@ module.exports = {
     journal: require("./recovery-journal"),
     review: require("./review-controller"),
     prompts: require("./prompts"),
+    orchestrator: require("./orchestrator"),
     coordinator: require("./coordinator")
 };

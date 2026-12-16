@@ -144,24 +144,37 @@ function writePolicy(runtimeDir, workspace) {
 }
 
 export function syncRuntimeTeamSessions(runtimeDir, run, ttlMs = 3600000) {
-    if (!runtimeDir) return;
+    if (!runtimeDir || !run) return;
     fs.mkdirSync(runtimeDir, { recursive: true });
+    const target = path.join(runtimeDir, "team-sessions.json");
     const sessions = {};
+    // Merge semantics (C2): preserve entries owned by other concurrent runs; replace/remove only
+    // the entries belonging to this run. A missing or malformed registry starts clean.
+    try {
+        const prev = JSON.parse(fs.readFileSync(target, "utf8"));
+        if (prev && prev.sessions && typeof prev.sessions === "object" && !Array.isArray(prev.sessions)) {
+            for (const [sid, e] of Object.entries(prev.sessions)) {
+                if (e && typeof e === "object" && e.runId !== run.runId) sessions[sid] = e;
+            }
+        }
+    } catch { /* no existing registry yet */ }
+    const terminal = ["completed", "cancelled", "failed", "needs_intervention", "needs_attention", "discarded"].includes(run.status);
     const expiresAt = Date.now() + ttlMs;
-    for (const key of Object.keys((run && run.sessions) || {})) {
-        const s = run.sessions[key];
-        if (!s || !s.sessionId) continue;
-        if (s.readOnly || s.role === "reviewer") {
-            sessions[s.sessionId] = {
-                runId: run.runId, role: s.role || "reviewer", readOnly: true, allowNetworkTools: false,
-                allowedTools: ["read", "glob", "grep", "list"], expiresAt
-            };
+    if (!terminal) {
+        for (const key of Object.keys(run.sessions || {})) {
+            const s = run.sessions[key];
+            if (!s || !s.sessionId) continue;
+            if (s.readOnly || s.role === "reviewer" || s.role === "orchestrator") {
+                sessions[s.sessionId] = {
+                    runId: run.runId, role: s.role || "reviewer", readOnly: true, allowNetworkTools: false,
+                    allowedTools: ["read", "glob", "grep", "list"], expiresAt
+                };
+            }
         }
     }
-    const target = path.join(runtimeDir, "team-sessions.json");
     const tmp = target + "." + process.pid + "." + Math.random().toString(36).slice(2) + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify({ sessions }, null, 2), "utf8");
-    fs.renameSync(tmp, target);
+    try { fs.renameSync(tmp, target); } catch (err) { try { fs.unlinkSync(target); } catch { /* ignore */ } fs.renameSync(tmp, target); }
 }
 
 export async function startEngine(opts) {

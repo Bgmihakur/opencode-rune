@@ -1,9 +1,9 @@
 // Execution Coordinator: deterministic state machine for ATH-ELIA-ARCH-03.
-// Milestone 2 implements the shared execution core and Mode 2 (Developer + Reviewer) with the
-// Mandatory Review Gate. Modes 3/4 attach in later milestones through the same turn/ledger/journal
-// primitives. Pure relative to injected adapters: no Rune or Node built-ins.
+// Milestone 2: shared execution core + Mode 2 (Developer + Reviewer) with the Mandatory Review Gate.
+// Milestone 3: Mode 3 (Orchestrator + Developer, optionally composed with the independent reviewer).
+// Pure relative to injected adapters: no Rune or Node built-ins.
 
-const { clone, clip, makeId, isoTime, jsonHash } = require("./util");
+const { clone, clip, makeId, isoTime, jsonHash, sha256Hex } = require("./util");
 const { resolveRunTeam, isBlockingSeverity } = require("./team-config");
 const { OpenCodeClient, AgentSessionAdapter, rolePermissionRules, SessionError } = require("./session-adapter");
 const { VerificationAdapter } = require("./verification-adapter");
@@ -13,8 +13,9 @@ const { StaleLeaseError, TERMINAL } = require("./recovery-journal");
 const reviewCtl = require("./review-controller");
 const protocol = require("./protocol");
 const prompts = require("./prompts");
+const orch = require("./orchestrator");
 
-const MODES_IMPLEMENTED = new Set(["reviewer"]);
+const MODES_IMPLEMENTED = new Set(["reviewer", "orchestrator"]);
 
 function errorInfo(err) {
     if (!err) return { message: "unknown error" };
@@ -97,11 +98,37 @@ class TeamCoordinator {
         return run.ledger;
     }
 
+    // Digest of the acceptance configuration bound into the verification fingerprint:
+    // objective/acceptance-criteria revision, configured command and verification requirement.
+    // Changing the requirements (objective, criteria, command) changes this digest, which changes
+    // the verification fingerprint and invalidates approvals that were granted for old requirements.
+    acceptanceConfigDigest(run) {
+        const team = run.config.team;
+        return sha256Hex(JSON.stringify({
+            requirementsRevision: run.requirementsRevision || sha256Hex(run.objective || ""),
+            verifyCommand: String(team.verifyCommand || ""),
+            requireVerification: team.policy.requireVerification !== false,
+            reviewPolicy: team.policy.reviewPolicy
+        }));
+    }
+
+    // Workspace revision input: content manifest digest plus the state of excluded files that
+    // could materially affect execution (oversized files, local secret/env files). Excluded files
+    // can therefore not silently escape the reviewed revision when changed.
+    manifestDigestOf(manifest) {
+        const m = manifest || {};
+        return String(m.digest || "") + (m.excludedDigest ? "|excluded:" + m.excludedDigest : "");
+    }
+
+    fpOf(run, verification) {
+        return this.verification.fingerprint(verification, { acceptanceConfigDigest: this.acceptanceConfigDigest(run) });
+    }
+
     // ------------------------------------------------------------------ start / stop / pause
     async start(opts) {
         const mode = opts.mode || "reviewer";
         if (!MODES_IMPLEMENTED.has(mode)) {
-            throw new Error("Execution mode \"" + mode + "\" is not available in this build milestone. Implemented modes: Solo (existing Athelia) and Developer + Reviewer.");
+            throw new Error("Execution mode \"" + mode + "\" is not available in this build milestone. Implemented modes: Solo (existing Athelia), Developer + Reviewer, and Orchestrator + Developer.");
         }
         const objective = String(opts.objective || "").trim();
         if (!objective) throw new Error("Objective is required.");
@@ -127,20 +154,27 @@ class TeamCoordinator {
         }
         const sec = Number(opts.deadlineSec);
         const deadlineAt = Number.isFinite(sec) && sec > 0 ? this.now() + Math.round(sec * 1000) : 0;
+        const criteriaText = team.acceptanceCriteria || prompts.acceptanceCriteria({ team });
+        const requirementsRevision = sha256Hex(objective + "|" + criteriaText);
         const run = this.journal.createRun({
             mode,
             workspace,
             workspaceMode: "direct",
             objective,
-            config: { mode, team, composerModel: opts.composerModel || null, verifyCommand: team.verifyCommand, acceptanceCriteria: prompts.acceptanceCriteria({ team }) },
-            disclosure: "Developer + Reviewer edits files directly in your workspace. The reviewer is read-only. Changes are not sandboxed.",
+            requirementsRevision,
+            config: { mode, team, composerModel: opts.composerModel || null, verifyCommand: team.verifyCommand, acceptanceCriteria: criteriaText, requiredRequirements: Array.isArray(opts.requiredRequirements) ? opts.requiredRequirements.map((x) => String(x)) : [] },
+            disclosure: mode === "orchestrator"
+                ? "Orchestrator + Developer edits files directly in your workspace. The orchestrator is read-only; the developer edits files. Changes are not sandboxed."
+                : "Developer + Reviewer edits files directly in your workspace. The reviewer is read-only. Changes are not sandboxed.",
             deadlineAt,
             owner: this.owner
         });
         run.verifications = [];
+        run.verification_status = team.verifyCommand ? "pending" : (team.policy.requireVerification ? "not_configured" : "not_required");
         run.flow = {
             stage: "init",
             round: 1,
+            devRound: 0,
             reviewRound: 0,
             turn: null,
             pendingIssues: [],
@@ -151,6 +185,16 @@ class TeamCoordinator {
             implementation: { completed: false, round: null, status: null },
             baseline: null
         };
+        if (mode === "orchestrator") {
+            run.flow.orch = {
+                plan: null, planRaw: null, planRound: 0, planAttempts: 0, replanCount: 0,
+                decisions: [], tasksState: {}, order: [], currentTaskId: null,
+                checkpointKind: null, formatRepairTried: false, formatRepairKind: null,
+                pendingPlanErrors: [], pendingScopeFindings: [], correctionInstructions: null,
+                evidenceRequests: 0, userDecision: null, lastHandoff: null, handoffTokens: 0, handoffCount: 0,
+                orchestratorTurns: 0, finalCheckpointStarted: false, planRejected: []
+            };
+        }
         this.run = run;
         this.cancelRequested = false;
         this.pauseRequested = false;
@@ -272,7 +316,8 @@ class TeamCoordinator {
         if (!MODES_IMPLEMENTED.has(this.run.mode)) throw new Error("Mode not implemented in this milestone: " + this.run.mode);
         this.running = true;
         try {
-            await this.runReviewerFlow(this.run);
+            if (this.run.mode === "orchestrator") await this.runOrchestratorFlow(this.run);
+            else await this.runReviewerFlow(this.run);
         } catch (err) {
             if (err instanceof StaleLeaseError) {
                 this.abandoned = true;
@@ -386,6 +431,658 @@ class TeamCoordinator {
         flow.stage = "developer";
         flow.round = 1;
         this.persist(run);
+    }
+
+    // ------------------------------------------------------------------ Mode 3: Orchestrator + Developer
+    async initOrchestratorRun(run) {
+        const flow = run.flow;
+        const team = run.config.team;
+        run.status = "running";
+        run.workflowStage = "planned";
+        this.event(run, "run.init", { disclosure: run.disclosure, mode: "orchestrator" });
+        try {
+            const baseline = await this.workspace.capture(run.workspace, { runId: run.runId, runDir: this.journal.runDir ? this.journal.runDir(run.runId) : null });
+            run.baseline = { digest: baseline.digest, files: baseline.files, dir: baseline.dir || null, capturedAt: this.now(), excluded: baseline.excluded || [], excludedDigest: baseline.excludedDigest || null };
+            flow.baseline = run.baseline;
+            run.revisions.workspace = this.manifestDigestOf(run.baseline);
+        } catch (err) {
+            run.error = "Could not read workspace baseline: " + errorInfo(err).message;
+            this.event(run, "workspace.baseline_failed", { error: run.error });
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "baseline_failed" });
+            return;
+        }
+        this.event(run, "workspace.baseline", { digest: run.baseline.digest, fileCount: Object.keys(run.baseline.files || {}).length });
+        const oAgent = this.agentByRole(run, "orchestrator");
+        try {
+            await this.ensureSession(run, { key: "orchestrator", agentId: oAgent.id, purpose: "orchestrator", category: "orchestration" });
+        } catch (err) {
+            run.error = "Could not create orchestrator session: " + errorInfo(err).message;
+            this.event(run, "orchestrator.unavailable", { error: run.error });
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "orchestrator_unavailable" });
+            return;
+        }
+        try {
+            await this.ensureSession(run, { key: "developer", agentId: this.agentByRole(run, "developer").id, purpose: "developer", category: "implementation" });
+        } catch (err) {
+            run.error = "Could not create developer session: " + errorInfo(err).message;
+            this.event(run, "developer.unavailable", { error: run.error });
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "developer_unavailable" });
+            return;
+        }
+        const revAgent = reviewCtl.reviewerAgent(run);
+        if (revAgent) {
+            try {
+                await this.ensureSession(run, { key: "reviewer", agentId: revAgent.id, purpose: "reviewer", category: "review" });
+            } catch (err) {
+                run.error = "Could not create reviewer session: " + errorInfo(err).message;
+                this.event(run, "reviewer.unavailable", { error: run.error });
+                this.finalizeTerminal(run, "needs_intervention", { stopReason: "reviewer_unavailable" });
+                return;
+            }
+        }
+        run.gate = { policy: team.policy.reviewPolicy, barrier: team.policy.reviewBarrier, cleared: false, awaitingReview: false, lastReviewId: null, reason: "implementation_not_reviewed", clearedAt: null, clearedRevision: null };
+        flow.stage = "orch_plan";
+        flow.round = 1;
+        this.persist(run);
+    }
+
+    async runOrchestratorFlow(run) {
+        const flow = run.flow;
+        if (!flow.orch) {
+            flow.orch = { plan: null, planRaw: null, planRound: 0, planAttempts: 0, replanCount: 0, decisions: [], tasksState: {}, order: [], currentTaskId: null, checkpointKind: null, formatRepairTried: false, formatRepairKind: null, pendingPlanErrors: [], pendingScopeFindings: [], correctionInstructions: null, evidenceRequests: 0, userDecision: null, lastHandoff: null, handoffTokens: 0, handoffCount: 0, orchestratorTurns: 0, finalCheckpointStarted: false, planRejected: [] };
+        }
+        if (flow.stage === "init") { await this.initOrchestratorRun(run); if (TERMINAL.has(run.status)) return; }
+        // A turn persisted as dispatching/running before a restart is reconciled, never resent.
+        if (flow.turn && (flow.turn.status === "dispatching" || flow.turn.status === "running")) {
+            const result = await this.waitForTurn(run, flow.turn, { resumed: true });
+            if (result.code === "abandoned") return;
+            const handled = await this.handleTurnResult(run, flow.turn, result);
+            if (handled && handled.stop) return;
+        }
+        while (!TERMINAL.has(run.status)) {
+            if (this.abandoned) return;
+            if (this.cancelRequested) { this.finalizeCancelled(run, run.stopReason || "cancelled_by_user"); return; }
+            if (this.pauseRequested) { this.finalizePaused(run); return; }
+            let r;
+            if (flow.stage === "orch_plan") r = await this.dispatchOrchestratorPlan(run);
+            else if (flow.stage === "orch_task") r = await this.dispatchOrchestratorDeveloper(run);
+            else if (flow.stage === "orch_checkpoint") r = await this.dispatchOrchestratorCheckpoint(run);
+            else if (flow.stage === "developer") r = await this.dispatchDeveloperTurn(run);
+            else if (flow.stage === "review_gate") r = await this.reviewGate(run);
+            else if (flow.stage === "review_turn") r = await this.dispatchReviewTurn(run);
+            else if (flow.stage === "after_review") r = await this.afterReview(run);
+            else if (flow.stage === "finalize") { this.finalizeAccepted(run); return; }
+            else throw new Error("Unknown orchestrator flow stage: " + flow.stage);
+            if (r && r.stop) return;
+        }
+    }
+
+    async dispatchOrchestratorPlan(run) {
+        const flow = run.flow;
+        const o = flow.orch;
+        const team = run.config.team;
+        const agent = this.agentByRole(run, "orchestrator");
+        const sess = await this.ensureSession(run, { key: "orchestrator", agentId: agent.id, purpose: "orchestrator", category: "orchestration" });
+        if (o.orchestratorTurns >= Number(team.policy.maxOrchestratorIterations)) {
+            run.stopReason = "orchestrator_iteration_limit";
+            run.error = "Orchestrator turn limit reached (" + team.policy.maxOrchestratorIterations + ").";
+            this.event(run, "orchestrator.limit_reached", { limit: team.policy.maxOrchestratorIterations });
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "orchestrator_iteration_limit" });
+            return { stop: true };
+        }
+        const repairing = Boolean(o.formatRepairTried && o.formatRepairKind === "plan");
+        const purpose = repairing ? "orchestrator_plan_repair" : (o.replanCount > 0 || (o.planRejected && o.planRejected.length) ? "orchestrator_replan" : "orchestrator_plan");
+        const replan = !repairing && (o.replanCount > 0 || (o.pendingPlanErrors && o.pendingPlanErrors.length) || (o.pendingScopeFindings && o.pendingScopeFindings.length));
+        const round = flow.round;
+        const pendingUser = this.takeUserMessages(run, "orchestrator");
+        const criteria = run.config.acceptanceCriteria || prompts.acceptanceCriteria({ team });
+        const build = (tid) => repairing
+            ? prompts.orchestratorRepairPrompt({ runId: run.runId, turnId: tid, round, kind: "plan", errors: o.repairErrors || [], previousExcerpt: o.lastPlanText || "" })
+            : prompts.orchestratorPlanPrompt({ runId: run.runId, turnId: tid, round, objective: run.objective, criteria, agent, workspace: run.workspace, maxTasks: team.policy.maxTasks, replan, priorErrors: o.pendingPlanErrors, priorScopeFindings: o.pendingScopeFindings, requiredRequirements: run.config.requiredRequirements || [], userMessages: pendingUser });
+        o.orchestratorTurns += 1;
+        const turn = await this.beginTurn(run, { sessionKey: "orchestrator", session: sess, purpose, round, stage: "orch_plan", promptBuilder: build });
+        if (!turn.ok) { o.orchestratorTurns -= 1; return this.handleTurnNotDispatched(run, turn); }
+        flow.turn = turn.turn;
+        flow.stage = "orch_plan";
+        this.event(run, "orchestrator.turn_dispatched", { checkpoint: repairing ? "format_repair" : (replan ? "replan" : "initial_plan"), turnId: turn.turn.turnId, round });
+        this.persist(run);
+        const result = await this.waitForTurn(run, turn.turn, { resumed: false });
+        if (result.code === "abandoned") return { stop: true };
+        return this.handleTurnResult(run, turn.turn, result);
+    }
+
+    async afterOrchestratorTurn(run, turn, text) {
+        const purpose = String(turn.purpose || "");
+        if (purpose === "orchestrator_plan" || purpose === "orchestrator_plan_repair" || purpose === "orchestrator_replan") {
+            return this.afterOrchestratorPlanTurn(run, turn, text);
+        }
+        return this.afterOrchestratorCheckpointTurn(run, turn, text);
+    }
+
+    recordDecision(run, d) {
+        const o = run.flow.orch;
+        const rec = {
+            seq: o.decisions.length + 1,
+            round: run.flow.round,
+            checkpoint: d.checkpoint,
+            decision: d.decision,
+            summary: clip(d.summary || "", 600),
+            reason: clip(d.reason || "", 900),
+            evidence: (d.evidence || []).slice(0, 10).map((x) => clip(String(x), 500)),
+            scopeFindings: d.scopeFindings || [],
+            correction: d.correction && d.correction.instructions ? { instructions: clip(d.correction.instructions, 1600), requirements: d.correction.requirements || [] } : null,
+            turnId: d.turnId || null,
+            ts: this.now()
+        };
+        o.decisions.push(rec);
+        this.event(run, "orchestrator.decision", { seq: rec.seq, checkpoint: rec.checkpoint, decision: rec.decision, summary: clip(rec.summary, 400), reason: clip(rec.reason, 400), evidence: rec.evidence.slice(0, 5), scopeFindings: rec.scopeFindings, turnId: rec.turnId || null });
+        return rec;
+    }
+
+    async afterOrchestratorPlanTurn(run, turn, text) {
+        const flow = run.flow;
+        const o = flow.orch;
+        const team = run.config.team;
+        const criteria = run.config.acceptanceCriteria || prompts.acceptanceCriteria({ team });
+        const alreadyRepaired = String(turn.purpose) === "orchestrator_plan_repair";
+        o.lastPlanText = clip(text, 4000);
+        const parsed = orch.parsePlanReply(text);
+        if (!parsed.parsed) {
+            if (!alreadyRepaired) {
+                o.formatRepairTried = true;
+                o.formatRepairKind = "plan";
+                o.repairErrors = [parsed.error || "no structured plan block"];
+                flow.stage = "orch_plan";
+                this.event(run, "orchestrator.format_repair", { kind: "plan", turnId: turn.turnId, errors: o.repairErrors });
+                this.persist(run);
+                return {};
+            }
+            o.formatRepairTried = false;
+            o.formatRepairKind = null;
+            this.recordDecision(run, { checkpoint: "plan", decision: "BLOCKED", summary: "Orchestrator plan was malformed after one format-repair retry.", reason: "malformed_plan", evidence: [parsed.error || "unparseable output"], turnId: turn.turnId });
+            run.stopReason = "orchestrator_plan_malformed";
+            run.error = "The orchestrator did not return a parseable structured plan after one format-repair retry.";
+            this.event(run, "orchestrator.plan_malformed", { turnId: turn.turnId });
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "orchestrator_plan_malformed" });
+            return { stop: true };
+        }
+        o.formatRepairTried = false;
+        o.formatRepairKind = null;
+        const plan = parsed.plan;
+        const customCriteria = Boolean(team.acceptanceCriteria && String(team.acceptanceCriteria).trim());
+        const ctx = {
+            objective: run.objective,
+            acceptanceCriteria: criteria,
+            criteriaThreshold: customCriteria ? 0.45 : 0.22,
+            requiredRequirements: run.config.requiredRequirements || [],
+            maxTasks: team.policy.maxTasks,
+            blockingSeverities: team.policy.blockingSeverities,
+            developerIds: (team.agents || []).filter((a) => a.role === "developer").map((a) => a.id)
+        };
+        const validation = orch.validatePlan(plan, ctx);
+        o.pendingPlanErrors = validation.errors;
+        o.pendingScopeFindings = validation.scopeFindings;
+        const checkpointName = o.replanCount > 0 ? "replan" : "initial_plan";
+        if (validation.errors.length) {
+            const unauthorized = validation.errors.filter((e) => e.code === "unauthorized_operation" || e.code === "unauthorized_path");
+            this.event(run, "orchestrator.plan_rejected", { turnId: turn.turnId, replan: o.replanCount, checkpoint: checkpointName, errors: validation.errors.map((e) => ({ code: e.code, message: clip(e.message, 300), taskId: e.taskId || null })), scopeFindings: validation.scopeFindings });
+            o.planRejected.push({ turnId: turn.turnId, replan: o.replanCount, errors: validation.errors.map((e) => e.code) });
+            if (unauthorized.length) {
+                this.recordDecision(run, { checkpoint: checkpointName, decision: "BLOCKED", summary: "Plan refused: it proposes an unauthorized or unsafe operation.", reason: unauthorized.map((e) => e.code + ": " + e.message).join(" "), evidence: unauthorized.slice(0, 6).map((e) => e.code + ": " + clip(e.message, 240)), turnId: turn.turnId });
+                run.stopReason = "plan_unauthorized_operation";
+                run.error = "The orchestrator plan was refused: " + unauthorized.map((e) => e.message).join(" ");
+                this.finalizeTerminal(run, "needs_intervention", { stopReason: "plan_unauthorized_operation" });
+                return { stop: true };
+            }
+            return this.rejectPlanForReplan(run, validation.errors, validation.scopeFindings.filter((f) => f.requiresReplanning), checkpointName, turn.turnId);
+        }
+        if (validation.blockingScope.length) {
+            this.event(run, "orchestrator.scope_correction", { turnId: turn.turnId, checkpoint: checkpointName, findings: validation.blockingScope });
+            const errs = validation.blockingScope.map((f) => ({ code: "scope_" + f.type, message: (f.evidence || []).join(" ") || f.proposedAlternative || f.type }));
+            return this.rejectPlanForReplan(run, errs, validation.blockingScope, checkpointName, turn.turnId);
+        }
+        // Plan accepted: store it and initialize task state.
+        o.plan = plan;
+        o.planRaw = parsed.rawText;
+        o.planRound = (o.planRound || 0) + 1;
+        o.tasksState = orch.initTasksState(plan);
+        o.order = validation.order;
+        o.currentTaskId = null;
+        o.correctionInstructions = null;
+        o.pendingPlanErrors = [];
+        o.evidenceRequests = 0;
+        o.finalCorrections = 0;
+        this.event(run, "orchestrator.plan_accepted", { turnId: turn.turnId, replan: o.replanCount, tasks: plan.tasks.map((t) => t.id), order: validation.order, estimatedComplexity: plan.estimatedComplexity, scopeFindings: validation.scopeFindings.filter((f) => !f.requiresReplanning) });
+        if (plan.requiresUserDecision) {
+            const question = plan.userQuestion || "The orchestrator needs a decision from you before implementation can proceed.";
+            o.userDecision = { checkpoint: "initial_plan", question, options: plan.decisionOptions || [], ts: this.now() };
+            this.recordDecision(run, { checkpoint: checkpointName, decision: "REQUEST_USER_DECISION", summary: question, reason: "plan_requires_user_decision", evidence: (plan.requirements || []).slice(0, 5), turnId: turn.turnId });
+            this.event(run, "orchestrator.user_decision_requested", { checkpoint: "initial_plan", question: clip(question, 500), options: plan.decisionOptions || [] });
+            run.stopReason = "user_decision_required";
+            run.error = question;
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "user_decision_required" });
+            return { stop: true };
+        }
+        this.recordDecision(run, { checkpoint: checkpointName, decision: "PROCEED", summary: "Plan accepted (" + plan.tasks.length + " task" + (plan.tasks.length === 1 ? "" : "s") + ", complexity " + plan.estimatedComplexity + ").", reason: "plan_validated", evidence: [plan.approach ? clip(plan.approach, 240) : "approach recorded", "tasks: " + plan.tasks.map((t) => t.id).join(", ")], turnId: turn.turnId });
+        flow.stage = "orch_task";
+        this.persist(run);
+        return {};
+    }
+
+    rejectPlanForReplan(run, errors, scopeFindings, checkpoint, turnId) {
+        const o = run.flow.orch;
+        const team = run.config.team;
+        const maxReplans = Number(team.policy.maxReplans != null ? team.policy.maxReplans : 2);
+        if (o.replanCount >= maxReplans) {
+            this.recordDecision(run, { checkpoint: checkpoint === "initial_plan" ? "replan" : checkpoint, decision: "BLOCKED", summary: "Plan could not be corrected within the replanning limit.", reason: errors.map((e) => e.code).join(","), evidence: errors.map((e) => e.code + ": " + clip(e.message, 220)).slice(0, 8), turnId });
+            run.stopReason = "replan_limit_reached";
+            run.error = "The orchestrator plan remained invalid or over-engineered after " + maxReplans + " replan(s): " + errors.map((e) => e.code).join(", ");
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "replan_limit_reached" });
+            return { stop: true };
+        }
+        o.replanCount += 1;
+        this.recordDecision(run, { checkpoint, decision: "REPLAN", summary: "Plan rejected and sent back for replanning (" + (scopeFindings && scopeFindings.length ? "scope correction" : "validation errors") + ").", reason: errors.map((e) => e.code).join(","), evidence: errors.map((e) => clip(e.message, 240)).slice(0, 8), scopeFindings: scopeFindings || [], turnId });
+        this.event(run, "orchestrator.replan_requested", { replan: o.replanCount, maxReplans, checkpoint, errors: errors.map((e) => ({ code: e.code, message: clip(e.message, 240) })), scopeFindings: (scopeFindings || []).slice(0, 6) });
+        run.flow.stage = "orch_plan";
+        this.persist(run);
+        return {};
+    }
+
+    async dispatchOrchestratorDeveloper(run) {
+        const flow = run.flow;
+        const o = flow.orch;
+        const team = run.config.team;
+        const agent = this.agentByRole(run, "developer");
+        const sess = await this.ensureSession(run, { key: "developer", agentId: agent.id, purpose: "developer", category: "implementation" });
+        const task = orch.nextReadyTask(o.plan, o.tasksState, o.order);
+        if (!task) {
+            if (orch.allTasksDone(o.plan, o.tasksState)) return this.dispatchOrchestratorCheckpoint(run, "final_acceptance");
+            run.stopReason = "task_graph_deadlock";
+            run.error = "No task is ready but not all tasks are complete.";
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "task_graph_deadlock" });
+            return { stop: true };
+        }
+        const state = o.tasksState[task.id];
+        if (state.status === "pending") {
+            state.status = "in_progress";
+            state.startedAt = this.now();
+            state.attempts = (state.attempts || 0) + 1;
+            o.currentTaskId = task.id;
+            o.correctionInstructions = null;
+        } else if (state.status === "in_progress") {
+            state.attempts = (state.attempts || 0) + 1;
+            o.currentTaskId = task.id;
+        }
+        const care = state.corrections || 0;
+        const purpose = care > 0 || o.correctionInstructions ? "orch_task_correction" : "orch_task";
+        flow.devRound = (flow.devRound || 0) + 1;
+        const round = flow.devRound;
+        const plan = o.plan;
+        const criteria = run.config.acceptanceCriteria || prompts.acceptanceCriteria({ team });
+        const lastVer = run.verifications && run.verifications.length ? run.verifications[run.verifications.length - 1] : null;
+        const handoff = orch.buildHandoff({
+            objective: run.objective, task, attempt: state.attempts,
+            constraints: plan.constraints, nonGoals: plan.nonGoals, architectureDecisions: plan.architectureDecisions, approach: plan.approach,
+            changes: flow.currentChanges ? { revision: flow.currentChanges.revision, files: flow.currentChanges.files, diffText: flow.currentChanges.diffText } : null,
+            verification: lastVer ? { id: lastVer.id, status: run.verification_status, ok: lastVer.ok, exitCode: lastVer.exitCode, outputTail: lastVer.outputTail } : null,
+            openFindings: [], evidenceRefs: [lastVer ? "verification:" + lastVer.id : null].filter(Boolean),
+            unresolvedQuestions: [], correctionInstructions: o.correctionInstructions
+        });
+        o.lastHandoff = { taskId: task.id, attempt: state.attempts, bytes: handoff.bytes, tokens: handoff.tokens, digest: handoff.digest, round };
+        o.handoffTokens += handoff.tokens;
+        o.handoffCount += 1;
+        this.event(run, "handoff.sent", { from: "orchestrator", to: "developer", taskId: task.id, attempt: state.attempts, bytes: handoff.bytes, estimatedTokens: handoff.tokens, digest: handoff.digest.slice(0, 16), round });
+        const pendingUser = this.takeUserMessages(run, "developer");
+        const verificationSummary = lastVer ? ("status: " + run.verification_status + " | " + (lastVer.outputTail || lastVer.error || "")) : "";
+        const build = (tid) => prompts.developerTaskPrompt({
+            runId: run.runId, turnId: tid, round, objective: run.objective, criteria, agent, workspace: run.workspace, workspaceMode: run.workspaceMode,
+            task, taskState: state, plan, handoff, openFindings: [], reviewSummary: "", reviewNotes: "", issues: [], userMessages: pendingUser,
+            correctionInstructions: o.correctionInstructions, verificationSummary
+        });
+        const turn = await this.beginTurn(run, { sessionKey: "developer", session: sess, purpose, round, stage: "orch_task", promptBuilder: build });
+        if (!turn.ok) return this.handleTurnNotDispatched(run, turn);
+        flow.turn = turn.turn;
+        flow.stage = "orch_task";
+        this.persist(run);
+        const result = await this.waitForTurn(run, turn.turn, { resumed: false });
+        if (result.code === "abandoned") return { stop: true };
+        return this.handleTurnResult(run, turn.turn, result);
+    }
+
+    async afterOrchestratorDeveloperTurn(run, turn, text) {
+        const flow = run.flow;
+        const o = flow.orch;
+        const task = (o.plan.tasks || []).find((t) => t.id === o.currentTaskId) || null;
+        const state = task ? o.tasksState[task.id] : null;
+        const report = protocol.normalizeTaskReport(text);
+        flow.developerReport = report;
+        run.implementation = { completed: report.status === "done", status: report.status, round: turn.round, summary: clip(report.summary || "", 4000), taskId: task ? task.id : null };
+        if (state) state.lastReport = { status: report.status, structured: report.structured, summary: clip(report.summary || "", 900), files: report.files, testsRun: report.testsRun, round: turn.round };
+        this.event(run, "developer.report", { turnId: turn.turnId, round: turn.round, taskId: task ? task.id : null, structured: report.structured, status: report.status, summary: clip(report.summary || "", 500) });
+        let changes;
+        try {
+            changes = await this.collectChanges(run, "developer");
+        } catch (err) {
+            run.error = "Could not collect workspace changes: " + errorInfo(err).message;
+            this.event(run, "changes.failed", { error: run.error });
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "changes_failed" });
+            return;
+        }
+        let verification;
+        try {
+            verification = await this.runVerification(run, { scope: "workspace", round: turn.round, reason: "after_developer_task" });
+        } catch (err) {
+            run.verification_status = "unavailable";
+            run.error = "Verification adapter error: " + errorInfo(err).message;
+            this.event(run, "verification.error", { error: run.error });
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "verification_error" });
+            return;
+        }
+        const vfp = this.fpOf(run, verification);
+        const revision = reviewCtl.computeRevision(changes.manifestDigest, vfp);
+        run.revisions.workspace = changes.manifestDigest;
+        flow.currentChanges = { revision, manifestDigest: changes.manifestDigest, files: changes.files, diffText: changes.diffText, verificationId: verification.id, verificationFingerprint: vfp, collectedAt: this.now() };
+        if (state) { state.revision = revision; state.verificationId = verification.id; state.verificationOk = verification.skipped ? null : verification.ok === true; }
+        this.event(run, "revision.computed", { revision, round: turn.round, taskId: task ? task.id : null, changedFiles: changes.files.map((f) => f.path), verificationId: verification.id, verificationOk: verification.skipped ? null : verification.ok });
+        this.setGate(run, { cleared: false, awaitingReview: false, reason: "implementation_changed", lastReviewId: null, clearedAt: null, clearedRevision: null });
+        let kind = "task_completion";
+        if (!verification.skipped && verification.ok !== true) kind = "verification_failure";
+        else if (report.status === "blocked") kind = "implementation_blocked";
+        o.checkpointKind = kind;
+        o.formatRepairTried = false;
+        o.formatRepairKind = null;
+        flow.stage = "orch_checkpoint";
+        this.persist(run);
+    }
+
+    async dispatchOrchestratorCheckpoint(run, checkpointOverride) {
+        const flow = run.flow;
+        const o = flow.orch;
+        const team = run.config.team;
+        const agent = this.agentByRole(run, "orchestrator");
+        const sess = await this.ensureSession(run, { key: "orchestrator", agentId: agent.id, purpose: "orchestrator", category: "orchestration" });
+        if (checkpointOverride) o.checkpointKind = checkpointOverride;
+        const checkpoint = o.checkpointKind || "task_completion";
+        if (o.orchestratorTurns >= Number(team.policy.maxOrchestratorIterations)) {
+            run.stopReason = "orchestrator_iteration_limit";
+            run.error = "Orchestrator turn limit reached (" + team.policy.maxOrchestratorIterations + ").";
+            this.event(run, "orchestrator.limit_reached", { limit: team.policy.maxOrchestratorIterations });
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "orchestrator_iteration_limit" });
+            return { stop: true };
+        }
+        const repairing = Boolean(o.formatRepairTried && o.formatRepairKind === "decision");
+        const purpose = repairing ? "orchestrator_checkpoint_repair" : "orchestrator_checkpoint";
+        const round = flow.round;
+        const cur = flow.currentChanges;
+        const verification = cur ? (run.verifications.find((v) => v.id === cur.verificationId) || run.verifications[run.verifications.length - 1]) : (run.verifications[run.verifications.length - 1] || null);
+        const task = (o.plan.tasks || []).find((t) => t.id === o.currentTaskId) || null;
+        const state = task ? o.tasksState[task.id] : null;
+        const criteria = run.config.acceptanceCriteria || prompts.acceptanceCriteria({ team });
+        const issues = [];
+        if (checkpoint === "verification_failure" && verification) issues.push("Trusted verification failed (exit " + verification.exitCode + "): " + clip(verification.outputTail || verification.error || "", 1200));
+        const maxReplans = Number(team.policy.maxReplans != null ? team.policy.maxReplans : 2);
+        const build = (tid) => repairing
+            ? prompts.orchestratorRepairPrompt({ runId: run.runId, turnId: tid, round, kind: "decision", errors: o.repairErrors || [], previousExcerpt: o.lastDecisionText || "" })
+            : prompts.orchestratorCheckpointPrompt({ runId: run.runId, turnId: tid, round, checkpoint, objective: run.objective, criteria, plan: o.plan, tasksState: o.tasksState, currentTask: task, developerReport: flow.developerReport, changes: cur ? { revision: cur.revision, files: cur.files, diffText: cur.diffText } : null, verification, issues, priorDecisions: o.decisions, correctionRound: state ? state.corrections : (o.finalCorrections || 0), correctionLimit: team.policy.maxTaskCorrections, replanCount: o.replanCount, maxReplans, agent, requiredRequirements: run.config.requiredRequirements || [] });
+        o.orchestratorTurns += 1;
+        const turn = await this.beginTurn(run, { sessionKey: "orchestrator", session: sess, purpose, round, stage: "orch_checkpoint", promptBuilder: build });
+        if (!turn.ok) { o.orchestratorTurns -= 1; return this.handleTurnNotDispatched(run, turn); }
+        flow.turn = turn.turn;
+        flow.stage = "orch_checkpoint";
+        if (checkpoint === "final_acceptance") flow.workflowStage = "awaiting_review";
+        this.event(run, "orchestrator.turn_dispatched", { checkpoint: repairing ? "format_repair" : checkpoint, turnId: turn.turn.turnId, round, taskId: task ? task.id : null });
+        this.persist(run);
+        const result = await this.waitForTurn(run, turn.turn, { resumed: false });
+        if (result.code === "abandoned") return { stop: true };
+        return this.handleTurnResult(run, turn.turn, result);
+    }
+
+    async afterOrchestratorCheckpointTurn(run, turn, text) {
+        const flow = run.flow;
+        const o = flow.orch;
+        const team = run.config.team;
+        const checkpoint = o.checkpointKind || "task_completion";
+        const alreadyRepaired = String(turn.purpose) === "orchestrator_checkpoint_repair";
+        o.lastDecisionText = clip(text, 4000);
+        const parsed = orch.parseDecisionReply(text);
+        const maxReplans = Number(team.policy.maxReplans != null ? team.policy.maxReplans : 2);
+        let errors = [];
+        if (!parsed.parsed) errors = [{ code: "decision_invalid", message: parsed.error || "unparseable decision" }];
+        else {
+            const v = orch.validateDecision(parsed, { replanCount: o.replanCount, maxReplans, allowComplete: checkpoint === "final_acceptance" });
+            if (!v.ok) errors = v.errors;
+        }
+        if (errors.length) {
+            this.event(run, "orchestrator.decision_rejected", { turnId: turn.turnId, checkpoint, errors, decision: parsed.decision || null });
+            if (!alreadyRepaired) {
+                o.formatRepairTried = true;
+                o.formatRepairKind = "decision";
+                o.repairErrors = errors.map((e) => e.code + ": " + e.message);
+                flow.stage = "orch_checkpoint";
+                this.event(run, "orchestrator.format_repair", { kind: "decision", turnId: turn.turnId, checkpoint, errors: o.repairErrors });
+                this.persist(run);
+                return {};
+            }
+            o.formatRepairTried = false;
+            o.formatRepairKind = null;
+            this.recordDecision(run, { checkpoint, decision: "BLOCKED", summary: "Orchestrator decision was invalid after one format-repair retry.", reason: errors.map((e) => e.code).join(","), evidence: errors.map((e) => clip(e.message, 240)), turnId: turn.turnId });
+            run.stopReason = parsed.parsed ? "orchestrator_decision_invalid" : "orchestrator_decision_malformed";
+            run.error = "The orchestrator did not return a valid decision for " + checkpoint + ": " + errors.map((e) => e.message).join(" ");
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: run.stopReason });
+            return { stop: true };
+        }
+        o.formatRepairTried = false;
+        o.formatRepairKind = null;
+        return this.applyOrchestratorDecision(run, parsed, checkpoint, turn);
+    }
+
+    handleOrchestratorReplan(run, errors, scopeFindings, checkpoint, turn) {
+        const o = run.flow.orch;
+        const team = run.config.team;
+        const maxReplans = Number(team.policy.maxReplans != null ? team.policy.maxReplans : 2);
+        o.pendingPlanErrors = errors;
+        o.pendingScopeFindings = scopeFindings || [];
+        if (o.replanCount >= maxReplans) {
+            this.recordDecision(run, { checkpoint: "replan", decision: "BLOCKED", summary: "Replanning limit reached; the remaining scope or plan problems could not be resolved.", reason: errors.map((e) => e.code).join(","), evidence: errors.map((e) => clip(e.message, 240)).slice(0, 6), turnId: turn && turn.turnId });
+            run.stopReason = "replan_limit_reached";
+            run.error = "The orchestrator could not produce a compliant plan within the replanning limit (" + maxReplans + ").";
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "replan_limit_reached" });
+            return { stop: true };
+        }
+        o.replanCount += 1;
+        o.checkpointKind = null;
+        o.correctionInstructions = null;
+        run.flow.stage = "orch_plan";
+        this.event(run, "orchestrator.replan_requested", { replan: o.replanCount, maxReplans, checkpoint, errors: errors.map((e) => ({ code: e.code, message: clip(e.message, 240) })), scopeFindings: (scopeFindings || []).slice(0, 6) });
+        this.persist(run);
+        return {};
+    }
+
+    async handleOrchestratorEvidenceRequest(run, d, checkpoint, turn) {
+        const flow = run.flow;
+        const o = flow.orch;
+        if ((o.evidenceRequests || 0) >= 1) {
+            run.stopReason = "orchestrator_evidence_limit";
+            run.error = "The orchestrator requested additional evidence more than once without new work.";
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "orchestrator_evidence_limit" });
+            return { stop: true };
+        }
+        o.evidenceRequests = (o.evidenceRequests || 0) + 1;
+        let verification;
+        try {
+            verification = await this.runVerification(run, { scope: "workspace", round: flow.round, reason: "orchestrator_requested_evidence" });
+        } catch (err) {
+            run.verification_status = "unavailable";
+            run.error = "Verification adapter error: " + errorInfo(err).message;
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "verification_error" });
+            return { stop: true };
+        }
+        let changes;
+        try { changes = await this.collectChanges(run, "developer"); } catch { changes = null; }
+        if (changes) {
+            const vfp = this.fpOf(run, verification);
+            const revision = reviewCtl.computeRevision(changes.manifestDigest, vfp);
+            run.revisions.workspace = changes.manifestDigest;
+            flow.currentChanges = { revision, manifestDigest: changes.manifestDigest, files: changes.files, diffText: changes.diffText, verificationId: verification.id, verificationFingerprint: vfp, collectedAt: this.now() };
+            const state = o.currentTaskId && o.tasksState[o.currentTaskId] ? o.tasksState[o.currentTaskId] : null;
+            if (state) { state.revision = revision; state.verificationId = verification.id; state.verificationOk = verification.skipped ? null : verification.ok === true; }
+        }
+        // If verification now fails, checkpoint kind becomes verification_failure; otherwise keep the checkpoint.
+        if (!verification.skipped && verification.ok !== true) o.checkpointKind = "verification_failure";
+        else o.checkpointKind = checkpoint === "final_acceptance" ? "final_acceptance" : "task_completion";
+        flow.stage = "orch_checkpoint";
+        this.persist(run);
+        return {};
+    }
+
+    async applyOrchestratorDecision(run, d, checkpoint, turn) {
+        const flow = run.flow;
+        const o = flow.orch;
+        const team = run.config.team;
+        const task = (o.plan.tasks || []).find((t) => t.id === o.currentTaskId) || null;
+        const state = task ? o.tasksState[task.id] : null;
+        this.recordDecision(run, { checkpoint, decision: d.decision, summary: d.summary, reason: d.reason, evidence: d.evidence, scopeFindings: d.scopeFindings, correction: d.correction, turnId: turn && turn.turnId });
+        const decision = d.decision;
+        const blockingScope = orch.scopeFindingsBlocking(d.scopeFindings, team.policy.blockingSeverities);
+        if (blockingScope.length && ["PROCEED", "COMPLETE", "SKIP_UNNECESSARY_WORK"].includes(decision)) {
+            this.event(run, "orchestrator.scope_correction", { turnId: turn && turn.turnId, checkpoint, findings: blockingScope, overriddenDecision: decision });
+            const errs = blockingScope.map((f) => ({ code: "scope_" + f.type, message: (f.evidence || []).join(" ") || f.proposedAlternative || f.type }));
+            return this.handleOrchestratorReplan(run, errs, blockingScope, checkpoint, turn);
+        }
+        if (decision === "REQUEST_USER_DECISION" || d.requiresUserDecision) {
+            const question = d.question || d.summary || "The orchestrator needs a decision from you.";
+            o.userDecision = { checkpoint, question, options: d.options || [], ts: this.now() };
+            this.event(run, "orchestrator.user_decision_requested", { checkpoint, question: clip(question, 500), options: d.options || [] });
+            run.stopReason = "user_decision_required";
+            run.error = question;
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "user_decision_required" });
+            return { stop: true };
+        }
+        if (decision === "BLOCKED") {
+            run.stopReason = "orchestrator_blocked";
+            run.error = clip(d.reason || d.summary || "Orchestrator reported a blocker.", 1000);
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "orchestrator_blocked" });
+            return { stop: true };
+        }
+        if (decision === "REPLAN") {
+            return this.handleOrchestratorReplan(run, [{ code: "orchestrator_replan", message: clip(d.reason || d.summary || "Orchestrator requested replanning.", 300) }], d.scopeFindings || [], checkpoint, turn);
+        }
+        if (decision === "REQUEST_EVIDENCE") {
+            return this.handleOrchestratorEvidenceRequest(run, d, checkpoint, turn);
+        }
+        if (decision === "REQUEST_CORRECTION") {
+            const corrLimit = Number(team.policy.maxTaskCorrections != null ? team.policy.maxTaskCorrections : 2);
+            const isFinal = checkpoint === "final_acceptance";
+            const used = isFinal ? (o.finalCorrections || 0) : (state ? (state.corrections || 0) : (o.finalCorrections || 0));
+            if (used >= corrLimit) {
+                run.stopReason = "repeated_failure_escalated";
+                run.error = "Correction limit reached (" + used + "/" + corrLimit + ") without acceptable evidence: " + clip(d.correction.instructions || d.reason || "", 600);
+                this.event(run, "orchestrator.escalated", { reason: "correction_limit", used, limit: corrLimit, turnId: turn && turn.turnId });
+                this.finalizeTerminal(run, "needs_intervention", { stopReason: "repeated_failure_escalated" });
+                return { stop: true };
+            }
+            const instructions = d.correction.instructions + ((d.correction.requirements || []).length ? "\nRequirements:\n- " + d.correction.requirements.join("\n- ") : "");
+            if (isFinal) {
+                o.finalCorrections = (o.finalCorrections || 0) + 1;
+                o.correctionInstructions = instructions;
+                if (!task && (o.plan.tasks || []).length) {
+                    const last = o.plan.tasks[o.plan.tasks.length - 1];
+                    o.currentTaskId = last.id;
+                    if (o.tasksState[last.id]) o.tasksState[last.id].status = "in_progress";
+                }
+                flow.stage = "orch_task";
+                this.persist(run);
+                return {};
+            }
+            if (state) state.corrections = (state.corrections || 0) + 1;
+            o.correctionInstructions = instructions;
+            o.checkpointKind = null;
+            flow.stage = "orch_task";
+            this.persist(run);
+            return {};
+        }
+        if (decision === "PROCEED" || decision === "SKIP_UNNECESSARY_WORK" || decision === "COMPLETE") {
+            if (checkpoint === "final_acceptance" || decision === "COMPLETE") {
+                return this.handleOrchestratorFinalDecision(run, d, turn);
+            }
+            if (decision === "SKIP_UNNECESSARY_WORK") {
+                if (state) {
+                    state.status = "skipped";
+                    state.completedAt = this.now();
+                    state.skipReason = clip(d.reason || d.summary || "unnecessary", 500);
+                    this.event(run, "orchestrator.task_skipped", { taskId: task.id, reason: state.skipReason });
+                }
+                o.currentTaskId = null;
+                o.correctionInstructions = null;
+            } else {
+                if (state) { state.status = "completed"; state.completedAt = this.now(); }
+                o.currentTaskId = null;
+                o.correctionInstructions = null;
+                o.evidenceRequests = 0;
+                o.finalCorrections = 0;
+            }
+            flow.stage = "orch_task";
+            this.persist(run);
+            return {};
+        }
+        run.stopReason = "orchestrator_decision_unhandled";
+        run.error = "Unhandled orchestrator decision: " + decision;
+        this.finalizeTerminal(run, "needs_intervention", { stopReason: "orchestrator_decision_unhandled" });
+        return { stop: true };
+    }
+
+    async handleOrchestratorFinalDecision(run, d, turn) {
+        const flow = run.flow;
+        const o = flow.orch;
+        const team = run.config.team;
+        if (!orch.allTasksDone(o.plan, o.tasksState)) {
+            this.event(run, "orchestrator.completion_refused", { reason: "tasks_incomplete", turnId: turn && turn.turnId });
+            run.stopReason = "tasks_incomplete";
+            run.error = "Orchestrator attempted to complete before all planned tasks were finished.";
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "tasks_incomplete" });
+            return { stop: true };
+        }
+        if (!flow.currentChanges) {
+            try {
+                const changes = await this.collectChanges(run, "developer");
+                const verification = await this.runVerification(run, { scope: "workspace", round: flow.round, reason: "final_acceptance" });
+                const vfp = this.fpOf(run, verification);
+                const revision = reviewCtl.computeRevision(changes.manifestDigest, vfp);
+                run.revisions.workspace = changes.manifestDigest;
+                flow.currentChanges = { revision, manifestDigest: changes.manifestDigest, files: changes.files, diffText: changes.diffText, verificationId: verification.id, verificationFingerprint: vfp, collectedAt: this.now() };
+            } catch (err) {
+                run.error = "Could not collect final evidence: " + errorInfo(err).message;
+                this.finalizeTerminal(run, "needs_intervention", { stopReason: "changes_failed" });
+                return { stop: true };
+            }
+        }
+        const cur = flow.currentChanges;
+        const verification = cur ? (run.verifications.find((v) => v.id === cur.verificationId) || run.verifications[run.verifications.length - 1]) : null;
+        const verifyRequired = team.policy.requireVerification !== false && Boolean(team.verifyCommand);
+        if (verifyRequired && (!verification || verification.skipped || verification.ok !== true || verification.timedOut)) {
+            this.event(run, "orchestrator.completion_refused", { reason: "verification_failed", turnId: turn && turn.turnId, verificationId: verification ? verification.id : null });
+            this.recordDecision(run, { checkpoint: "final_acceptance", decision: "BLOCKED", summary: "Completion refused: trusted verification did not pass on the current revision.", reason: "verification_failed", evidence: verification ? ["exit " + verification.exitCode + ": " + clip(verification.outputTail || verification.error || "", 240)] : ["no verification evidence"], turnId: turn && turn.turnId });
+            run.stopReason = "verification_failed";
+            run.error = "The orchestrator attempted to complete, but the trusted verification did not pass on the current revision.";
+            this.finalizeTerminal(run, "needs_intervention", { stopReason: "verification_failed" });
+            return { stop: true };
+        }
+        run.implementation = { completed: true, status: "done", round: flow.round, summary: clip(d.summary || "Orchestrator accepted the completed work.", 4000), taskId: null };
+        flow.finalCheckpointDone = true;
+        const revAgent = reviewCtl.reviewerAgent(run);
+        if (!revAgent) {
+            const curRev = cur ? cur.revision : null;
+            this.setGate(run, { cleared: true, awaitingReview: false, reason: "review_not_required:no reviewer configured", clearedAt: this.now(), clearedRevision: curRev, lastReviewId: null });
+            this.event(run, "review.skipped", { reason: "no reviewer configured" });
+            run.reviewsSkippedReason = "no reviewer configured";
+            flow.stage = "finalize";
+            this.persist(run);
+            return { stop: false };
+        }
+        flow.stage = "review_gate";
+        this.event(run, "orchestrator.handoff_to_review", { revision: cur ? cur.revision : null });
+        this.persist(run);
+        return { stop: false };
     }
 
     // Mandatory Review Gate: dependent work may advance only when cleared is true.
@@ -585,7 +1282,7 @@ class TeamCoordinator {
         turn.promptAt = this.now();
         sess.turn = clone(turn);
         run.flow.turn = clone(turn);
-        this.event(run, "turn.sent", { turnId: tid, purpose: spec.purpose, promptAt: turn.promptAt });
+        this.event(run, "turn.sent", { turnId: tid, purpose: spec.purpose, agentId: agent.id, sessionKey: sess.sessionKey, promptAt: turn.promptAt });
         this.persist(run);
         return { ok: true, turn };
     }
@@ -815,6 +1512,9 @@ class TeamCoordinator {
             turn.error = { code: "paused", message: "paused by user" };
             if (turn.purpose === "developer") flow.stage = "developer";
             else if (turn.purpose === "developer_correction") flow.stage = "developer";
+            else if (turn.purpose === "orchestrator_plan" || turn.purpose === "orchestrator_plan_repair" || turn.purpose === "orchestrator_replan") flow.stage = "orch_plan";
+            else if (turn.purpose === "orchestrator_checkpoint" || turn.purpose === "orchestrator_checkpoint_repair") flow.stage = "orch_checkpoint";
+            else if (turn.purpose === "orch_task" || turn.purpose === "orch_task_correction") flow.stage = "orch_task";
             else flow.stage = "review_turn";
             flow.turn = null;
             this.finalizePaused(run);
@@ -850,6 +1550,10 @@ class TeamCoordinator {
                 this.event(run, "reviewer.unavailable", { turnId: turn.turnId, code, error: run.error });
                 run.stopReason = "reviewer_unavailable";
                 this.finalizeTerminal(run, "needs_intervention", { stopReason: "reviewer_unavailable" });
+            } else if (sess && sess.role === "orchestrator") {
+                this.event(run, "orchestrator.unavailable", { turnId: turn.turnId, code, error: run.error });
+                run.stopReason = "orchestrator_unavailable";
+                this.finalizeTerminal(run, "needs_intervention", { stopReason: "orchestrator_unavailable" });
             } else {
                 this.event(run, "developer.turn_failed", { turnId: turn.turnId, code, error: run.error });
                 run.stopReason = code === "prompt_failed" ? "developer_unavailable" : code;
@@ -859,8 +1563,17 @@ class TeamCoordinator {
         }
         // Successful turn: dispatch to the stage-specific handler.
         flow.turn = null;
-        if (turn.purpose === "developer" || turn.purpose === "developer_correction") {
+        const purpose = String(turn.purpose || "");
+        if (purpose === "developer" || purpose === "developer_correction") {
             await this.afterDeveloperTurn(run, turn, result.text || "");
+            return {};
+        }
+        if (purpose.startsWith("orchestrator_")) {
+            await this.afterOrchestratorTurn(run, turn, result.text || "");
+            return {};
+        }
+        if (purpose === "orch_task" || purpose === "orch_task_correction") {
+            await this.afterOrchestratorDeveloperTurn(run, turn, result.text || "");
             return {};
         }
         await this.afterReviewerTurn(run, turn, result.text || "");
@@ -902,7 +1615,7 @@ class TeamCoordinator {
             this.finalizeTerminal(run, "needs_intervention", { stopReason: "verification_error" });
             return;
         }
-        const vfp = this.verification.fingerprint(verification);
+        const vfp = this.fpOf(run, verification);
         const revision = reviewCtl.computeRevision(changes.manifestDigest, vfp);
         run.revisions.workspace = changes.manifestDigest;
         flow.currentChanges = { revision, manifestDigest: changes.manifestDigest, files: changes.files, diffText: changes.diffText, verificationId: verification.id, verificationFingerprint: vfp, collectedAt: this.now() };
@@ -1029,7 +1742,7 @@ class TeamCoordinator {
         const team = run.config.team;
         const cur = flow.currentChanges;
         const verification = run.verifications.find((v) => v.id === cur.verificationId) || run.verifications[run.verifications.length - 1];
-        const vfp = this.verification.fingerprint(verification);
+        const vfp = this.fpOf(run, verification);
         const normalized = reviewCtl.normalizeForContext(run, text, flow.round, null);
         if (normalized.outcome === protocol.REVIEW_OUTCOMES.MALFORMED) {
             if (!flow.formatRepairTried) {
@@ -1042,7 +1755,7 @@ class TeamCoordinator {
             }
             // Second malformed output -> explicit MALFORMED review, never approval.
             flow.formatRepair = false;
-            const applied = reviewCtl.applyReview(run, normalized, { round: flow.round, revision: cur.revision, verificationFingerprint: vfp, sessionKey: "reviewer", nowMs: this.now() });
+            const applied = reviewCtl.applyReview(run, normalized, { round: flow.round, revision: cur.revision, verificationFingerprint: vfp, requirementsRevision: run.requirementsRevision || null, sessionKey: "reviewer", nowMs: this.now() });
             this.event(run, "review.malformed", { round: flow.round, reviewId: applied.review.id, notes: applied.gateNotes });
             flow.stage = "after_review";
             flow.lastReviewId = applied.review.id;
@@ -1051,7 +1764,7 @@ class TeamCoordinator {
         }
         flow.formatRepair = false;
         flow.reviewFollowup = false;
-        const applied = reviewCtl.applyReview(run, normalized, { round: flow.round, revision: cur.revision, verificationFingerprint: vfp, sessionKey: "reviewer", nowMs: this.now() });
+        const applied = reviewCtl.applyReview(run, normalized, { round: flow.round, revision: cur.revision, verificationFingerprint: vfp, requirementsRevision: run.requirementsRevision || null, sessionKey: "reviewer", nowMs: this.now() });
         run.revisions.reviewed = cur.revision;
         if (protocol.isApproval(applied.outcome)) run.revisions.approvalValid = true;
         flow.followupRequests = [];
@@ -1097,8 +1810,8 @@ class TeamCoordinator {
                 this.finalizeTerminal(run, "needs_intervention", { stopReason: "verification_error" });
                 return { stop: true };
             }
-            const freshFp = this.verification.fingerprint(freshVerify);
-            const freshRevision = reviewCtl.computeRevision(manifest.digest, freshFp);
+            const freshFp = this.fpOf(run, freshVerify);
+            const freshRevision = reviewCtl.computeRevision(this.manifestDigestOf(manifest), freshFp);
             const validity = reviewCtl.validateApproval(run, freshRevision, freshVerify, { nowMs: this.now() });
             const approval = validity.lastApproval;
             const approvedRevision = approval ? approval.reviewedRevision : null;
@@ -1118,8 +1831,8 @@ class TeamCoordinator {
                     this.finalizeTerminal(run, "needs_intervention", { stopReason: "changes_failed" });
                     return { stop: true };
                 }
-                flow.currentChanges = { revision: freshRevision, manifestDigest: manifest.digest, files: changes.files, diffText: changes.diffText, verificationId: freshVerify.id, verificationFingerprint: freshFp, collectedAt: this.now() };
-                run.revisions.workspace = manifest.digest;
+                flow.currentChanges = { revision: freshRevision, manifestDigest: this.manifestDigestOf(manifest), files: changes.files, diffText: changes.diffText, verificationId: freshVerify.id, verificationFingerprint: freshFp, collectedAt: this.now() };
+                run.revisions.workspace = this.manifestDigestOf(manifest);
                 if (flow.round >= maxRounds) {
                     run.stopReason = "approval_invalidated";
                     run.error = "Reviewer approval could not be bound to the final workspace state (" + reasons.join("; ") + ").";
@@ -1170,9 +1883,9 @@ class TeamCoordinator {
                     return { stop: true };
                 }
                 const manifest = await this.workspace.manifest(run.workspace);
-                const fp = this.verification.fingerprint(fresh);
+                const fp = this.fpOf(run, fresh);
                 const changes = await this.collectChanges(run, "developer");
-                flow.currentChanges = { revision: reviewCtl.computeRevision(manifest.digest, fp), manifestDigest: manifest.digest, files: changes.files, diffText: changes.diffText, verificationId: fresh.id, verificationFingerprint: fp, collectedAt: this.now() };
+                flow.currentChanges = { revision: reviewCtl.computeRevision(this.manifestDigestOf(manifest), fp), manifestDigest: this.manifestDigestOf(manifest), files: changes.files, diffText: changes.diffText, verificationId: fresh.id, verificationFingerprint: fp, collectedAt: this.now() };
                 flow.stage = "review_turn";
                 this.persist(run);
                 return { stop: false };
@@ -1248,25 +1961,40 @@ class TeamCoordinator {
             files.push({ path, status, additions: patchInfo ? patchInfo.additions : null, deletions: patchInfo ? patchInfo.deletions : null, sha256: after || null });
         }
         // Prefer session patch list if manifest comparison found no differences but patches exist (e.g. excluded paths? include only manifest-visible).
-        return { manifestDigest: current.digest, files, diffText: clip(diffText, 40000), manifest: current };
+        return { manifestDigest: this.manifestDigestOf(current), files, diffText: clip(diffText, 40000), manifest: current };
     }
 
     async runVerification(run, opts) {
         const num = run.verifications.length + 1;
+        const team = run.config.team;
+        if (!String(team.verifyCommand || "").trim()) {
+            run.verification_status = team.policy.requireVerification === false ? "not_required" : "not_configured";
+        } else {
+            run.verification_status = "running";
+        }
         const res = await this.verification.run({
-            command: run.config.team.verifyCommand,
+            command: team.verifyCommand,
             cwd: run.workspace,
             scope: (opts && opts.scope) || "workspace",
-            timeoutMs: Number(run.config.team.policy.verifyTimeoutSec || 120) * 1000,
+            timeoutMs: Number(team.policy.verifyTimeoutSec || 120) * 1000,
             nowMs: this.now()
         });
         res.round = opts && opts.round != null ? opts.round : null;
         res.reason = opts && opts.reason ? opts.reason : null;
         res.seq = num;
+        res.facts = res.facts || {};
+        res.facts.acceptanceConfigDigest = this.acceptanceConfigDigest(run);
         run.verifications.push(res);
         if (run.verifications.length > 60) run.verifications = run.verifications.slice(run.verifications.length - 60);
-        run.revisions.verificationFingerprint = this.verification.fingerprint(res);
-        this.event(run, "verification.completed", { verificationId: res.id, scope: res.scope, ok: res.skipped ? null : res.ok, skipped: Boolean(res.skipped), exitCode: res.exitCode, timedOut: res.timedOut, durationMs: res.durationMs, reason: res.reason, round: res.round, outputTail: clip(res.outputTail || res.error || "", 500) });
+        run.revisions.verificationFingerprint = this.fpOf(run, res);
+        if (res.skipped) run.verification_status = team.policy.requireVerification === false ? "not_required" : "not_configured";
+        else if (res.ok === true && !res.timedOut) run.verification_status = "passed";
+        else if (res.error && (res.exitCode == null || res.exitCode === 124) && !res.timedOut) run.verification_status = "unavailable";
+        else run.verification_status = "failed";
+        this.event(run, "verification.completed", {
+            verificationId: res.id, scope: res.scope, ok: res.skipped ? null : res.ok, skipped: Boolean(res.skipped), exitCode: res.exitCode, timedOut: res.timedOut, durationMs: res.durationMs, reason: res.reason, round: res.round,
+            status: run.verification_status, testSummary: res.facts.testSummary || null, outputTail: clip(res.outputTail || res.error || "", 500)
+        });
         this.persist(run);
         return res;
     }
@@ -1288,6 +2016,11 @@ class TeamCoordinator {
             flow.turn.error = { code: "cancelled", message: reason || "cancelled_by_user" };
         }
         this.refreshLedger(run);
+        // C1: a verification that was pending or running when the run was cancelled is reported as interrupted.
+        if (["running", "pending"].includes(run.verification_status)) {
+            const lastV = run.verifications && run.verifications.length ? run.verifications[run.verifications.length - 1] : null;
+            if (!lastV || !(lastV.ok === true && !lastV.timedOut && !lastV.skipped)) run.verification_status = "interrupted";
+        }
         // Release coordinator reservations: any active reservations are marked settled if their turn's
         // usage was recorded, otherwise unresolved (conservative) and reconciled from messages later.
         for (const r of run.budget && Array.isArray(run.budget.reservations) ? run.budget.reservations : []) {
@@ -1344,8 +2077,27 @@ class TeamCoordinator {
         run.endedAt = this.now();
         run.final = this.buildFinal(run, { accepted: true, reviewedRevision: opts && opts.reviewedRevision });
         run.workflowStage = run.final.verified === true ? "verified" : "completed";
-        this.event(run, "run.completed", { verified: run.final.verified, reviewApproved: run.final.reviewApproved, testsPassed: run.final.testsPassed, acceptanceSatisfied: run.final.acceptanceSatisfied, reviewedRevision: run.final.reviewedRevision });
+        this.event(run, "run.completed", { verified: run.final.verified, reviewApproved: run.final.reviewApproved, testsPassed: run.final.testsPassed, verificationStatus: run.final.verificationStatus, acceptanceSatisfied: run.final.acceptanceSatisfied, reviewedRevision: run.final.reviewedRevision });
         this.persist(run);
+    }
+
+    // C1: explicit verification state machine. "passed" requires an actual passing trusted
+    // verification run; a run accepted under a policy without verification is never "verified".
+    verificationStatusFor(run, lastVerification, options) {
+        const team = run.config.team;
+        const verifyConfigured = Boolean(team.verifyCommand);
+        const requireVerification = team.policy.requireVerification !== false;
+        if (lastVerification) {
+            if (lastVerification.skipped) return requireVerification ? "not_configured" : "not_required";
+            if (lastVerification.ok === true && !lastVerification.timedOut) return "passed";
+            if (lastVerification.timedOut) return "failed";
+            if (lastVerification.error && lastVerification.exitCode == null) return "unavailable";
+            return "failed";
+        }
+        if (!verifyConfigured) return requireVerification ? "not_configured" : "not_required";
+        const cur = run.verification_status;
+        if (cur === "unavailable" || cur === "interrupted") return cur;
+        return requireVerification ? "pending" : "not_required";
     }
 
     buildFinal(run, opts) {
@@ -1353,7 +2105,9 @@ class TeamCoordinator {
         const team = run.config.team;
         const verifyConfigured = Boolean(team.verifyCommand);
         const lastVerification = run.verifications && run.verifications.length ? run.verifications[run.verifications.length - 1] : null;
-        const testsPassed = !verifyConfigured ? null : Boolean(lastVerification && !lastVerification.skipped && lastVerification.ok === true);
+        const verificationStatus = this.verificationStatusFor(run, lastVerification, options);
+        const verificationRequired = team.policy.requireVerification !== false && verifyConfigured;
+        const testsPassed = !verifyConfigured ? null : (lastVerification && !lastVerification.skipped ? Boolean(lastVerification.ok === true && !lastVerification.timedOut) : false);
         const implementationCompleted = Boolean(run.implementation && run.implementation.completed);
         const blocking = reviewCtl.blockingFindings(run);
         const disputes = reviewCtl.unresolvedDisputes(run);
@@ -1373,19 +2127,23 @@ class TeamCoordinator {
         const blockingOpen = blocking.map((f) => f.id);
         const unresolved = disputes.filter((f) => ["disputed", "upheld", "unresolved"].includes(f.status)).map((f) => f.id);
         const unresolvedDisagreement = unresolved.length > 0;
-        const verified = verifyConfigured ? Boolean(testsPassed === true && (reviewRequiredForAcceptance ? reviewApproved === true : true) && !unresolvedDisagreement) : null;
-        let acceptanceSatisfied = false;
-        if (options.accepted) {
-            acceptanceSatisfied = implementationCompleted && !unresolvedDisagreement && blockingOpen.length === 0 && (reviewRequiredForAcceptance ? reviewApproved === true : true) && (verifyConfigured ? testsPassed === true : true);
-        }
-        const verifiedNote = !verifyConfigured
-            ? "No deterministic verification command was configured; verification was not run."
-            : testsPassed === false
-                ? "The configured verification command did not pass on the last run."
-                : verified
-                    ? "The latest verification passed and, where required, the reviewer approved the exact reviewed revision."
-                    : "Verification cannot be treated as accepted without the required review clearance.";
-        return {
+        const accepted = options.accepted === true;
+        const reviewOk = reviewRequiredForAcceptance ? reviewApproved === true : true;
+        const verificationOkForAcceptance = verificationRequired ? (testsPassed === true && verificationStatus === "passed") : verificationStatus !== "failed";
+        const acceptanceSatisfied = Boolean(accepted && implementationCompleted && !unresolvedDisagreement && blockingOpen.length === 0 && reviewOk && verificationOkForAcceptance);
+        // Verified requires qualifying, current, passing verification evidence on an accepted run.
+        const verified = Boolean(acceptanceSatisfied && verificationStatus === "passed" && testsPassed === true && implementationCompleted);
+        let verifiedNote;
+        if (verified) verifiedNote = "The latest trusted verification passed and, where required, the independent reviewer approved the exact reviewed revision.";
+        else if (verificationStatus === "passed") verifiedNote = accepted ? "Trusted verification passed, but another acceptance condition was not satisfied; the run is not accepted." : "Trusted verification passed, but the run was not accepted (review pending, not cleared, or the run stopped before acceptance).";
+        else if (verificationStatus === "failed") verifiedNote = "The configured verification command did not pass on the last run; the run cannot be accepted or verified.";
+        else if (verificationStatus === "not_configured") verifiedNote = "No deterministic verification command was configured; the run is not independently verified.";
+        else if (verificationStatus === "not_required") verifiedNote = accepted ? "Accepted under policy without deterministic verification; the run is not independently verified." : "Verification was not required by policy; the run is not independently verified.";
+        else if (verificationStatus === "unavailable") verifiedNote = "Trusted verification could not be executed (verification adapter unavailable); the run is not independently verified.";
+        else if (verificationStatus === "interrupted") verifiedNote = "Verification was interrupted before completing; the run is not independently verified.";
+        else verifiedNote = "Verification is pending; the run is not independently verified.";
+        if (accepted && reviewRequiredForAcceptance && reviewApproved !== true && verificationStatus === "passed") verifiedNote = "Trusted verification passed, but the required mandatory review has not cleared this revision; the run is not accepted.";
+        const final = {
             implementationCompleted,
             implementationStatus: run.implementation ? run.implementation.status : null,
             reviewCompleted,
@@ -1394,9 +2152,13 @@ class TeamCoordinator {
             reviewPolicy,
             reviewedRevision: lastApproval ? lastApproval.reviewedRevision : (options.reviewedRevision || null),
             currentRevision: run.flow && run.flow.currentChanges ? run.flow.currentChanges.revision : null,
+            requirementsRevision: run.requirementsRevision || null,
             testsPassed,
-            verificationSkipped: !verifyConfigured,
+            verificationStatus,
+            verificationRequired,
+            verificationSkipped: !verifyConfigured || !lastVerification || Boolean(lastVerification.skipped),
             verificationId: lastVerification ? lastVerification.id : null,
+            verificationFacts: lastVerification && lastVerification.facts ? lastVerification.facts : null,
             acceptanceSatisfied,
             verified,
             verifiedNote,
@@ -1404,11 +2166,29 @@ class TeamCoordinator {
             unresolvedDisagreement,
             unresolvedDisputeIds: unresolved,
             blockingFindings: blockingOpen,
-            approvedReviews: (run.reviews || []).filter((r) => protocol.isApproval(r.outcome)).map((r) => ({ id: r.id, round: r.round, reviewedRevision: r.reviewedRevision, invalidated: Boolean(r.invalidated), outcome: r.outcome })),
+            approvedReviews: (run.reviews || []).filter((r) => protocol.isApproval(r.outcome)).map((r) => ({ id: r.id, round: r.round, reviewedRevision: r.reviewedRevision, invalidated: Boolean(r.invalidated), outcome: r.outcome, requirementsRevision: r.requirementsRevision || null })),
             cancelled: Boolean(options.cancelled),
             directWorkspaceEdits: run.workspaceMode === "direct",
             appliedToWorkspace: run.workspaceMode === "direct" ? true : false
         };
+        final.budgetExposure = budget.exposure(run, run.ledger || ledgerLib.buildLedger(run));
+        if (run.mode === "orchestrator" && run.flow && run.flow.orch) {
+            const o = run.flow.orch;
+            final.orchestration = {
+                plan: orch.summarizePlan(o.plan),
+                tasksState: o.tasksState,
+                decisions: o.decisions.slice(-20),
+                scopeFindings: o.pendingScopeFindings || [],
+                replans: o.replanCount,
+                orchestratorTurns: o.orchestratorTurns,
+                handoffTokens: o.handoffTokens,
+                handoffCount: o.handoffCount,
+                userDecision: o.userDecision || null,
+                planRejected: (o.planRejected || []).slice(-10),
+                iterationsLimit: team.policy.maxOrchestratorIterations
+            };
+        }
+        return final;
     }
 
     // ------------------------------------------------------------------ user actions

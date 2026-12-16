@@ -214,6 +214,7 @@ function applyReview(run, normalized, meta) {
         gateNotes,
         reviewedRevision: meta.revision || null,
         verificationFingerprint: meta.verificationFingerprint || null,
+        requirementsRevision: meta.requirementsRevision || null,
         findingIds: (normalized.findings || []).map((f) => f.id),
         resolutionIds: resolutions.map((r) => r.findingId),
         verificationRequests: normalized.verificationRequests || [],
@@ -253,6 +254,8 @@ function validateApproval(run, currentRevision, latestVerification, opts) {
     const last = approvals.length ? approvals[approvals.length - 1] : null;
     if (!last) reasons.push("no_review_approval");
     else if (last.reviewedRevision !== currentRevision) reasons.push("revision_changed_after_review");
+    const reqRev = run.requirementsRevision || null;
+    if (last && reqRev && last.requirementsRevision && last.requirementsRevision !== reqRev) reasons.push("requirements_changed_after_review");
     const blocking = blockingFindings(run);
     if (blocking.length) reasons.push("blocking_findings_open:" + blocking.map((f) => f.id).join(","));
     const disputes = unresolvedDisputes(run);

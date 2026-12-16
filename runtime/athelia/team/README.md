@@ -14,7 +14,8 @@ or the real Athelia window (desktop E2E scripts).
 
 ```powershell
 node runtime/athelia/team/test_team_core.mjs             # 11 pure-core unit tests
-node runtime/athelia/team/test_team_m2_integration.mjs   # 16 real-engine integration scenarios
+node runtime/athelia/team/test_team_m2_integration.mjs   # 16 real-engine Developer+Reviewer scenarios
+node runtime/athelia/team/test_team_m3_integration.mjs   # 23 real-engine Orchestrator+Developer scenarios + C1/C2/C3
 ```
 
 The integration suite starts, for each scenario, a loopback scripted mock provider
@@ -35,14 +36,20 @@ fallback). It reads `OPENCODE_API_KEY` from the environment, passes it only to t
 and never prints or stores it. Verification commands run through the sanitized shell
 (`PYTHONDONTWRITEBYTECODE=1`, isolated `PYTHONPYCACHEPREFIX`, secret-looking env vars removed).
 
+Related free-model scripts:
+- `free_orch_run.mjs` — genuine free Orchestrator + Developer run, Orchestrator + Developer + Reviewer run, or Solo single-session baseline (`FREE_MODE=solo|orch|orch-reviewer`, `FREE_TAG`, `FREE_OUT`). Used for the M3 economic comparison; cost 0 only.
+- `free_negative.mjs` — C5 controlled reviewer experiment (genuine free reviewer on correct / subtly incorrect / missing-requirement implementations, plus a genuine developer correction + independent re-review run).
+
 ## Desktop E2E (real Athelia window, offline mock provider)
 
 Set `ATHELIA_EXE` to a built `athelia.exe` (CI artifact), and optionally
 `TEAM_DESKTOP_EVIDENCE` to the folder for screenshots and JSON results.
 
 ```powershell
-python runtime/athelia/team/test_team_desktop_e2e.py   # /reviewer -> Run Setup -> run -> Team panel + pill
-python runtime/athelia/team/test_team_desktop_solo.py   # Solo default creates no team artifacts
+python runtime/athelia/team/test_team_desktop_e2e.py       # /reviewer -> Run Setup -> run -> Team panel + pill
+python runtime/athelia/team/test_team_desktop_solo.py     # Solo default creates no team artifacts
+python runtime/athelia/team/test_team_desktop_orch_e2e.py # /orchestrator -> Orchestrator + Developer panel (ORCH_VERIFY_Y / ORCH_START_Y coords)
+python runtime/athelia/team/test_team_desktop_recovery.py # kill Rune mid-review -> reopen -> recovered run, no duplicate dispatch
 ```
 
 These scripts drive the actual UI with `desktop_driver.ps1` (foreground focus, click, wheel,

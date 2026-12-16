@@ -303,37 +303,7 @@ function normalizeDeveloperResponses(report, openFindingIds) {
     return out;
 }
 
-// M3 helpers kept here so all structured contracts live in one module.
-function normalizePlan(text) {
-    const obj = extractTeamBlock(String(text || ""));
-    if (!obj) return { parsed: false, tasks: [], interfaces: [], decisions: [], rawText: clip(String(text || ""), 8000) };
-    const tasks = Array.isArray(obj.tasks) ? obj.tasks.filter((t) => t && typeof t === "object") : [];
-    const interfaces = Array.isArray(obj.interfaces) ? obj.interfaces.filter((i) => i && typeof i === "object") : [];
-    const decisions = Array.isArray(obj.decisions) ? obj.decisions.filter((d) => d && typeof d === "object") : [];
-    return {
-        parsed: tasks.length > 0,
-        goal: String(obj.goal || "").trim(),
-        approach: String(obj.approach || "").trim(),
-        architectureImpact: Boolean(obj.architecture_impact || obj.architectureImpact),
-        scopeGuard: String(obj.scope_guard || obj.scopeGuard || "").trim(),
-        tasks, interfaces, decisions, rawText: clip(String(text || ""), 8000)
-    };
-}
-
-function normalizeOrchestratorDecision(text) {
-    const obj = extractTeamBlock(String(text || ""));
-    if (!obj) return { parsed: false, decision: "malformed", reason: "", instructions: "", rawText: clip(String(text || ""), 8000) };
-    const raw = String(obj.decision || obj.verdict || "").toLowerCase();
-    const decision = ["continue", "revise", "complete", "escalate"].includes(raw) ? raw : "malformed";
-    return {
-        parsed: decision !== "malformed",
-        decision,
-        reason: String(obj.reason || obj.summary || "").trim(),
-        instructions: String(obj.instructions || obj.next_step || obj.next || "").trim(),
-        acceptanceCheck: String(obj.acceptance_check || obj.acceptanceCheck || "").trim(),
-        rawText: clip(String(text || ""), 8000)
-    };
-}
+// Orchestrator plan and decision contracts live in orchestrator.js (validated deterministically).
 
 module.exports = {
     TAG,
@@ -345,7 +315,5 @@ module.exports = {
     isApproval,
     normalizeTaskReport,
     normalizeDeveloperResponses,
-    normalizePlan,
-    normalizeOrchestratorDecision,
     normalizeSeverity
 };

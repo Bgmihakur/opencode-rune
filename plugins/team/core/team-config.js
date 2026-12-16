@@ -54,6 +54,8 @@ function policy(over) {
         maxTasks: 8,
         maxReviewRounds: 2,
         maxOrchestratorIterations: 4,
+        maxReplans: 2,
+        maxTaskCorrections: 2,
         maxCommunicationTurns: 8,
         reviewPolicy: "at_completion",
         reviewBarrier: "task",
@@ -85,7 +87,17 @@ const PRESETS = [
             agent({ id: "orchestrator", role: "orchestrator", name: "Orchestrator", responsibility: "Understands the objective, chooses the smallest sound approach, directs the developer and evaluates evidence at checkpoints.", maxSteps: 12 }),
             agent({ id: "developer", role: "developer", name: "Developer", responsibility: "Implements the orchestrator's instructions in the workspace and reports evidence.", maxSteps: 20 })
         ],
-        policy: policy({ reviewPolicy: "at_completion", maxReviewRounds: 1, maxOrchestratorIterations: 4 }),
+        policy: policy({ reviewPolicy: "at_completion", maxReviewRounds: 1, maxOrchestratorIterations: 6 }),
+        verifyCommand: ""
+    },
+    {
+        id: "orch-dev-reviewer", name: "Orchestrator + Developer + Reviewer", description: "A read-only orchestrator plans and supervises scope, a developer implements, and an independent read-only reviewer must clear the final revision.", preset: "orch-dev-reviewer",
+        agents: [
+            agent({ id: "orchestrator", role: "orchestrator", name: "Orchestrator", responsibility: "Understands the objective, chooses the smallest sound approach, directs the developer and evaluates evidence at checkpoints.", maxSteps: 12 }),
+            agent({ id: "developer", role: "developer", name: "Developer", responsibility: "Implements the orchestrator's instructions in the workspace and reports evidence.", maxSteps: 20 }),
+            agent({ id: "reviewer", role: "reviewer", name: "Reviewer", responsibility: "Independently reviews requirements, diffs, source and verification evidence; never edits." })
+        ],
+        policy: policy({ reviewPolicy: "at_completion", maxReviewRounds: 2, maxOrchestratorIterations: 8 }),
         verifyCommand: ""
     },
     {
@@ -226,6 +238,8 @@ function normalizeTeam(raw) {
         maxTasks: toInt(incomingPolicy.maxTasks, 8, 1, 24),
         maxReviewRounds: toInt(incomingPolicy.maxReviewRounds, 2, 0, 5),
         maxOrchestratorIterations: toInt(incomingPolicy.maxOrchestratorIterations, 4, 1, 12),
+        maxReplans: toInt(incomingPolicy.maxReplans, 2, 0, 5),
+        maxTaskCorrections: toInt(incomingPolicy.maxTaskCorrections, 2, 0, 5),
         maxCommunicationTurns: toInt(incomingPolicy.maxCommunicationTurns, 8, 0, 40),
         reviewPolicy: REVIEW_POLICIES.includes(incomingPolicy.reviewPolicy) ? incomingPolicy.reviewPolicy : "at_completion",
         reviewBarrier: incomingPolicy.reviewBarrier === "global" ? "global" : "task",
@@ -302,7 +316,19 @@ function validateTeam(team, opts) {
         }
     } else if (mode === "orchestrator") {
         if (!byRole.orchestrator || byRole.orchestrator.length === 0) err("mode_orchestrator_missing", "Orchestrator + Developer needs an orchestrator agent.");
+        else if (byRole.orchestrator.length > 1) err("mode_orchestrator_ambiguous", "Orchestrator mode needs exactly one orchestrator agent.");
         if (!byRole.developer || byRole.developer.length === 0) err("mode_developer_missing", "Orchestrator + Developer needs a developer agent.");
+        else if (byRole.developer.length > 1) err("mode_developer_ambiguous", "Orchestrator mode supports exactly one developer agent in this milestone.");
+        if (byRole.orchestrator && byRole.developer && byRole.orchestrator.some((id) => byRole.developer.includes(id))) {
+            err("mode_roles_overlap", "The orchestrator and developer must be different agents.");
+        }
+        if (byRole.reviewer && byRole.reviewer.length > 1) err("mode_reviewer_ambiguous", "Orchestrator mode supports at most one reviewer agent.");
+        if (byRole.reviewer && (byRole.developer || []).some((id) => byRole.reviewer.includes(id))) {
+            err("mode_roles_overlap", "The reviewer must be independent of the developer.");
+        }
+        if (byRole.reviewer && (byRole.orchestrator || []).some((id) => byRole.reviewer.includes(id))) {
+            err("mode_roles_overlap", "The orchestrator cannot also be the independent reviewer.");
+        }
     } else if (mode === "team") {
         if (!byRole.orchestrator || byRole.orchestrator.length === 0) err("mode_orchestrator_missing", "A multi-agent team needs an orchestrator agent.");
         if (team.agents.length < 2) err("mode_team_too_small", "A multi-agent team needs at least two agents.");

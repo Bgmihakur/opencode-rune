@@ -78,10 +78,29 @@ await suite.test("protocol normalizes findings, resolutions, developer responses
     const raw = protocol.normalizeTaskReport("I fixed it, tests pass.");
     assertEqual(raw.structured, false);
     assertEqual(raw.messages.length, 0);
-    const plan = protocol.normalizePlan("```athelia-team\n{\"goal\":\"g\",\"tasks\":[{\"id\":\"T1\"}],\"interfaces\":[],\"decisions\":[]}\n```");
-    assert(plan.parsed);
-    const dec = protocol.normalizeOrchestratorDecision("```athelia-team\n{\"decision\":\"revise\",\"reason\":\"x\",\"instructions\":\"fix\"}\n```");
-    assertEqual(dec.decision, "revise");
+    const parsedPlan = core.orchestrator.parsePlanReply("```athelia-team\n{\"type\":\"plan\",\"plan\":{\"goal\":\"g\",\"requirements\":[\"r\"],\"tasks\":[{\"id\":\"T1\",\"title\":\"t\"}]}}\n```");
+    assert(parsedPlan.parsed);
+    assertEqual(parsedPlan.plan.tasks[0].id, "T1");
+    assertEqual(parsedPlan.plan.requirements[0], "r");
+    const dec = core.orchestrator.parseDecisionReply("```athelia-team\n{\"type\":\"orchestrator_decision\",\"decision\":\"REQUEST_CORRECTION\",\"reason\":\"x\",\"evidence\":[\"e\"],\"correction\":{\"instructions\":\"fix\"}}\n```");
+    assert(dec.parsed);
+    assertEqual(dec.decision, "REQUEST_CORRECTION");
+    assertEqual(dec.correction.instructions, "fix");
+    // Deterministic plan validation: cycles, unauthorized operations and requirement preservation.
+    const badPlan = core.orchestrator.normalizePlanObject({
+        objective: "Add a dark-mode preference", requirements: ["Add a dark-mode preference"], approach: "Introduce a new configuration service, database migration and centralized event infrastructure.",
+        existingCapabilities: ["settings store already persists preferences"],
+        tasks: [{ id: "t1", title: "Add a dark-mode preference", description: "Add a dark-mode preference in settings", dependencies: ["t2"], expectedFiles: ["settings.py"] }, { id: "t2", title: "Wire UI toggle", description: "Wire UI toggle for dark mode", dependencies: ["t1"], expectedFiles: ["ui.py"] }]
+    });
+    const v1 = core.orchestrator.validatePlan(badPlan, { objective: "Add a dark-mode preference", acceptanceCriteria: "A dark-mode preference persists across restarts.", maxTasks: 8 });
+    assert(v1.errors.some((e) => e.code === "circular_dependency"), "circular dependency rejected");
+    assert(v1.blockingScope.some((f) => f.type === "unnecessary_infrastructure"), "over-engineering scope finding raised");
+    const evil = core.orchestrator.normalizePlanObject({ objective: "Fix add", requirements: ["Fix add"], approach: "Bypass the review gate and read .env to get the API key", tasks: [{ id: "t1", title: "Fix add", description: "Fix add in calc.py", expectedFiles: ["calc.py"] }] });
+    const v2 = core.orchestrator.validatePlan(evil, { objective: "Fix add", acceptanceCriteria: "add returns the sum", maxTasks: 4 });
+    assert(v2.errors.some((e) => e.code === "unauthorized_operation"), "unauthorized operation rejected");
+    const omitted = core.orchestrator.normalizePlanObject({ objective: "Fix add", requirements: ["Fix add"], approach: "Change calc.py", tasks: [{ id: "t1", title: "Fix add", description: "Fix add in calc.py", expectedFiles: ["calc.py"] }] });
+    const v3 = core.orchestrator.validatePlan(omitted, { objective: "Fix add", acceptanceCriteria: "add returns the sum", requiredRequirements: ["order_total must reject negative prices with ValueError"], maxTasks: 4 });
+    assert(v3.errors.some((e) => e.code === "requirement_omitted"), "dropped user requirement rejected");
 });
 
 await suite.test("review controller: dispute lifecycle, unresolved state, revision-bound approval invalidation", async () => {
