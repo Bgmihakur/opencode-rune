@@ -108,7 +108,9 @@ def main() -> int:
     except Exception as e:
         error = f"hidden metadata unavailable: {type(e).__name__}"
         f2p, p2p = [], []
-    tmp_root = Path(tempfile.mkdtemp(prefix="athelia-flask4642-hidden-"))
+    # Resolve immediately: on Windows runners tempfile may return an 8.3 short path
+    # (e.g. C:\Users\RUNNER~1\...), while Flask's CLI tests compare resolved __file__ paths.
+    tmp_root = Path(tempfile.mkdtemp(prefix="athelia-flask4642-hidden-")).resolve()
     candidate = tmp_root / "candidate"
     try:
         if not workspace.is_dir():
