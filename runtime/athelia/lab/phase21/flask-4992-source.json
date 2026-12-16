@@ -1,0 +1,12 @@
+{
+  "instance_id": "pallets__flask-4992",
+  "repo": "pallets/flask",
+  "base_commit": "4c288bc97ea371817199908d0d9b12de9dae327e",
+  "archive_url": "https://codeload.github.com/pallets/flask/tar.gz/4c288bc97ea371817199908d0d9b12de9dae327e",
+  "archive_sha256": "3643d985acd981e2787a937fe773d8912c95988a28e8ee79832f4c5530e29896",
+  "license": "BSD-3-Clause",
+  "license_file": "LICENSE.rst",
+  "issue_created_at": "2023-02-22T14:00:17Z",
+  "version": "2.3",
+  "tarball_has_no_git_history": true
+}

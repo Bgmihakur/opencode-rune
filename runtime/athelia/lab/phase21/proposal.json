@@ -1,0 +1,423 @@
+{
+  "schema_version": "athelia.phase21.benchmark_proposal.v1",
+  "date": "2026-12-16",
+  "research_stage": "Phase 2.1 genuine software engineering benchmark (preparation only; NO live paid execution authorized yet)",
+  "selected_instance": {
+    "instance_id": "pallets__flask-4992",
+    "repo": "pallets/flask",
+    "license": "BSD-3-Clause",
+    "base_commit": "4c288bc97ea371817199908d0d9b12de9dae327e",
+    "project_version": "2.3",
+    "issue_created_at": "2023-02-22T14:00:17Z",
+    "issue_description_file": "runtime/athelia/lab/phase21/issue.md",
+    "issue_description_sha256": "42a27523f7e058b10e6b5c4e783b8108c043a5ba62465bdcc8574302b577af93",
+    "task_id": "flask_4992_config_from_file_binary_mode",
+    "task_suite": "athelia-real-bench@1.0.0",
+    "difficulty": "medium (real framework API/behavior change; small patch scope but requires repository investigation, reading tests/docs, edit and verification)",
+    "expected_outcome": "modify src/flask/config.py so Config.from_file accepts text bool (default True) and opens binary mode for text=False; hidden TOML test passes and 15 regression tests pass",
+    "why_selected": "Genuine resolved historical issue from a small/medium Python project (BSD-3-Clause), deterministic local tests, lightweight dependencies, clear defect/feature request, pre-fix snapshot available at base commit without subsequent Git history/solution/tests."
+  },
+  "fixture": {
+    "path": "runtime/athelia/lab/phase21/fixtures/flask-4992-prefix",
+    "digest": "sha256:c97d5cd9d87c307086b7b79e79c3f56a2b394a2b7becc2ad90edd14c4553614e",
+    "file_count": 250,
+    "size_bytes": 1577776,
+    "contains_git_history": false,
+    "contains_reference_solution": false,
+    "contains_hidden_tests": false,
+    "source_archive_url": "https://codeload.github.com/pallets/flask/tar.gz/4c288bc97ea371817199908d0d9b12de9dae327e",
+    "source_archive_sha256": "3643d985acd981e2787a937fe773d8912c95988a28e8ee79832f4c5530e29896"
+  },
+  "evaluation_methodology": {
+    "hidden_runner": "runtime/athelia/lab/phase21/checks/run_flask_4992.py",
+    "hidden_test_patch": "runtime/athelia/lab/phase21/hidden/test_patch.diff",
+    "hidden_test_patch_sha256": "851c94393511592a1e3b65ea1d909b73b342ef55388819c6bd9632edb71ad304",
+    "fail_to_pass": [
+      "tests/test_config.py::test_config_from_file_toml"
+    ],
+    "pass_to_pass_count": 18,
+    "acceptance_rule": "hidden acceptance (FAIL_TO_PASS) and regression (PASS_TO_PASS) must both pass; runner copies candidate workspace to private temp, applies protected test patch there, leaves candidate workspace unmodified",
+    "validation_results": {
+      "original": {
+        "exit_code": 1,
+        "passed": false,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "kind": "hidden_acceptance",
+            "passed": false,
+            "tests": [
+              "tests/test_config.py::test_config_from_file_toml"
+            ],
+            "exit_code": 1,
+            "timed_out": false,
+            "duration_ms": 1234,
+            "output_tail": "F                                                                        [100%]\n================================== FAILURES ===================================\n_________________________ test_config_from_file_toml __________________________\n\n    def test_config_from_file_toml():\n        tomllib = pytest.importorskip(\"tomllib\", reason=\"tomllib added in 3.11\")\n        app = flask.Flask(__name__)\n        current_dir = os.path.dirname(os.path.abspath(__file__))\n>       app.config.from_file(\n            os.path.join(current_dir, \"static\", \"config.toml\"), tomllib.load, text=False\n        )\nE       TypeError: Config.from_file() got an unexpected keyword argument 'text'\n\ntests\\test_config.py:43: TypeError\n=========================== short test summary info ===========================\nFAILED tests/test_config.py::test_config_from_file_toml - TypeError: Config.f...\n1 failed in 0.12s\n"
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "kind": "regression",
+            "passed": true,
+            "tests": [
+              "tests/test_config.py::test_config_from_pyfile",
+              "tests/test_config.py::test_config_from_object",
+              "tests/test_config.py::test_config_from_file_json",
+              "tests/test_config.py::test_from_prefixed_env",
+              "tests/test_config.py::test_from_prefixed_env_custom_prefix",
+              "tests/test_config.py::test_from_prefixed_env_nested",
+              "tests/test_config.py::test_config_from_mapping",
+              "tests/test_config.py::test_config_from_class",
+              "tests/test_config.py::test_config_from_envvar",
+              "tests/test_config.py::test_config_from_envvar_missing",
+              "tests/test_config.py::test_config_missing",
+              "tests/test_config.py::test_config_missing_file",
+              "tests/test_config.py::test_custom_config_class",
+              "tests/test_config.py::test_session_lifetime",
+              "tests/test_config.py::test_get_namespace",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[utf-8]",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[iso-8859-15]",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[latin-1]"
+            ],
+            "exit_code": 0,
+            "timed_out": false,
+            "duration_ms": 1000,
+            "output_tail": "..................                                                       [100%]\n18 passed in 0.12s\n"
+          }
+        ],
+        "workspace_unmodified": true
+      },
+      "gold": {
+        "exit_code": 0,
+        "passed": true,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "kind": "hidden_acceptance",
+            "passed": true,
+            "tests": [
+              "tests/test_config.py::test_config_from_file_toml"
+            ],
+            "exit_code": 0,
+            "timed_out": false,
+            "duration_ms": 1083,
+            "output_tail": ".                                                                        [100%]\n1 passed in 0.04s\n"
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "kind": "regression",
+            "passed": true,
+            "tests": [
+              "tests/test_config.py::test_config_from_pyfile",
+              "tests/test_config.py::test_config_from_object",
+              "tests/test_config.py::test_config_from_file_json",
+              "tests/test_config.py::test_from_prefixed_env",
+              "tests/test_config.py::test_from_prefixed_env_custom_prefix",
+              "tests/test_config.py::test_from_prefixed_env_nested",
+              "tests/test_config.py::test_config_from_mapping",
+              "tests/test_config.py::test_config_from_class",
+              "tests/test_config.py::test_config_from_envvar",
+              "tests/test_config.py::test_config_from_envvar_missing",
+              "tests/test_config.py::test_config_missing",
+              "tests/test_config.py::test_config_missing_file",
+              "tests/test_config.py::test_custom_config_class",
+              "tests/test_config.py::test_session_lifetime",
+              "tests/test_config.py::test_get_namespace",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[utf-8]",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[iso-8859-15]",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[latin-1]"
+            ],
+            "exit_code": 0,
+            "timed_out": false,
+            "duration_ms": 1007,
+            "output_tail": "..................                                                       [100%]\n18 passed in 0.09s\n"
+          }
+        ],
+        "workspace_unmodified": true
+      },
+      "negative": {
+        "exit_code": 1,
+        "passed": false,
+        "checks": [
+          {
+            "id": "hidden_acceptance_fail_to_pass",
+            "kind": "hidden_acceptance",
+            "passed": false,
+            "tests": [
+              "tests/test_config.py::test_config_from_file_toml"
+            ],
+            "exit_code": 1,
+            "timed_out": false,
+            "duration_ms": 1100,
+            "output_tail": "F                                                                        [100%]\n================================== FAILURES ===================================\n_________________________ test_config_from_file_toml __________________________\n\n    def test_config_from_file_toml():\n        tomllib = pytest.importorskip(\"tomllib\", reason=\"tomllib added in 3.11\")\n        app = flask.Flask(__name__)\n        current_dir = os.path.dirname(os.path.abspath(__file__))\n>       app.config.from_file(\n            os.path.join(current_dir, \"static\", \"config.toml\"), tomllib.load, text=False\n        )\n\ntests\\test_config.py:43: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\nsrc\\flask\\config.py:266: in from_file\n    obj = load(f)\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\n\nfp = <_io.TextIOWrapper name='C:\\\\Users\\\\thech\\\\AppData\\\\Local\\\\Temp\\\\athelia-flask4992-hidden-5rygnzs6\\\\candidate\\\\tests\\\\static\\\\config.toml' mode='r' encoding='cp1252'>\n\n    def load(fp: BinaryIO, /, *, parse_float: ParseFloat = float) -> dict[str, Any]:\n        \"\"\"Parse TOML from a binary file object.\"\"\"\n        b = fp.read()\n        try:\n            s = b.decode()\n        except AttributeError:\n>           raise TypeError(\n                \"File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`\"\n            ) from None\nE           TypeError: File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`\n\n..\\..\\..\\Programs\\Python\\Python313\\Lib\\tomllib\\_parser.py:71: TypeError\n=========================== short test summary info ===========================\nFAILED tests/test_config.py::test_config_from_file_toml - TypeError: File mus...\n1 failed in 0.14s\n"
+          },
+          {
+            "id": "regression_pass_to_pass",
+            "kind": "regression",
+            "passed": true,
+            "tests": [
+              "tests/test_config.py::test_config_from_pyfile",
+              "tests/test_config.py::test_config_from_object",
+              "tests/test_config.py::test_config_from_file_json",
+              "tests/test_config.py::test_from_prefixed_env",
+              "tests/test_config.py::test_from_prefixed_env_custom_prefix",
+              "tests/test_config.py::test_from_prefixed_env_nested",
+              "tests/test_config.py::test_config_from_mapping",
+              "tests/test_config.py::test_config_from_class",
+              "tests/test_config.py::test_config_from_envvar",
+              "tests/test_config.py::test_config_from_envvar_missing",
+              "tests/test_config.py::test_config_missing",
+              "tests/test_config.py::test_config_missing_file",
+              "tests/test_config.py::test_custom_config_class",
+              "tests/test_config.py::test_session_lifetime",
+              "tests/test_config.py::test_get_namespace",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[utf-8]",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[iso-8859-15]",
+              "tests/test_config.py::test_from_pyfile_weird_encoding[latin-1]"
+            ],
+            "exit_code": 0,
+            "timed_out": false,
+            "duration_ms": 956,
+            "output_tail": "..................                                                       [100%]\n18 passed in 0.09s\n"
+          }
+        ],
+        "workspace_unmodified": true
+      }
+    },
+    "validated": true,
+    "offline_mock_end_to_end": {
+      "run_id": "phase21-mock-1",
+      "classification": "success",
+      "acceptance_passed": true,
+      "cost_label": "offline mock synthetic only (not live spend)",
+      "mock_script": "phase21/mock-validation-experiment.json"
+    },
+    "gold_patch_excluded_from_agent_workspace": true,
+    "reference_patch_path": "runtime/athelia/lab/phase21/reference/gold_patch.diff",
+    "negative_control": "phase21/negative/negative_accepts_text_but_ignores_binary_mode.diff (fails acceptance as expected)"
+  },
+  "arms": {
+    "A_opencode_baseline": {
+      "path": "runtime/athelia/lab/phase21/arms/A_opencode_baseline.json",
+      "experiment_id": "phase21-flask4992-arm-a-opencode",
+      "mode": "baseline",
+      "harness": "opencode",
+      "ief_components": [],
+      "config_fingerprint": "bf7afaa2c2c723aa5577b0c7a7467293b9c75d23a7e0c8265065fab6e471b03e",
+      "provider": {
+        "id": "velona",
+        "route": "velona-gateway-v1",
+        "base_url": "https://velona.in/v1",
+        "api_key_env": "VELONA_API_KEY"
+      },
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1214",
+        "revision": "founder-card-2026-12-16-unverified",
+        "variant": "default",
+        "parameters": {},
+        "reasoning": {
+          "enabled": false,
+          "effort": null
+        },
+        "context": {
+          "instructions": [],
+          "max_output_tokens": 2048,
+          "max_context_tokens": 1049000
+        }
+      },
+      "accounting_limits": {
+        "wallet_balance_inr": 36.43,
+        "max_cumulative_spend_inr": 5.0,
+        "max_per_request_inr": 0.5,
+        "stop_buffer_inr": 0.25,
+        "default_max_output_tokens": 512,
+        "max_output_tokens_per_request": 2048,
+        "input_upper_bound_overhead_fixed_tokens": 512,
+        "input_upper_bound_overhead_per_message": 48,
+        "input_upper_bound_overhead_per_tool": 64,
+        "initial_spending_target_inr": 5.0,
+        "require_usage_reporting": true,
+        "max_retries": 0,
+        "max_concurrent_paid_requests": 1
+      },
+      "limits": {
+        "max_steps": 20,
+        "max_execution_duration_s": 300.0,
+        "max_estimated_cost_usd": null,
+        "max_requests": 20,
+        "max_tokens": null
+      },
+      "tasks": [
+        "flask_4992_config_from_file_binary_mode"
+      ]
+    },
+    "B_athelia_no_ief": {
+      "path": "runtime/athelia/lab/phase21/arms/B_athelia_no_ief.json",
+      "experiment_id": "phase21-flask4992-arm-b-athelia",
+      "mode": "athelia_runtime",
+      "harness": "athelia",
+      "ief_components": [],
+      "config_fingerprint": "593b4a27c44beb7219ca1e7258044449be62dbe52ae9c28c0cd16b7c32905bb2",
+      "provider": {
+        "id": "velona",
+        "route": "velona-gateway-v1",
+        "base_url": "https://velona.in/v1",
+        "api_key_env": "VELONA_API_KEY"
+      },
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1214",
+        "revision": "founder-card-2026-12-16-unverified",
+        "variant": "default",
+        "parameters": {},
+        "reasoning": {
+          "enabled": false,
+          "effort": null
+        },
+        "context": {
+          "instructions": [],
+          "max_output_tokens": 2048,
+          "max_context_tokens": 1049000
+        }
+      },
+      "accounting_limits": {
+        "wallet_balance_inr": 36.43,
+        "max_cumulative_spend_inr": 5.0,
+        "max_per_request_inr": 0.5,
+        "stop_buffer_inr": 0.25,
+        "default_max_output_tokens": 512,
+        "max_output_tokens_per_request": 2048,
+        "input_upper_bound_overhead_fixed_tokens": 512,
+        "input_upper_bound_overhead_per_message": 48,
+        "input_upper_bound_overhead_per_tool": 64,
+        "initial_spending_target_inr": 5.0,
+        "require_usage_reporting": true,
+        "max_retries": 0,
+        "max_concurrent_paid_requests": 1
+      },
+      "limits": {
+        "max_steps": 20,
+        "max_execution_duration_s": 300.0,
+        "max_estimated_cost_usd": null,
+        "max_requests": 20,
+        "max_tokens": null
+      },
+      "tasks": [
+        "flask_4992_config_from_file_binary_mode"
+      ]
+    },
+    "C_athelia_ief01": {
+      "path": "runtime/athelia/lab/phase21/arms/C_athelia_ief01.json",
+      "experiment_id": "phase21-flask4992-arm-c-ief01",
+      "mode": "athelia_ief[context_accounting+revision_file_cache+tool_output_reduction+context_deduplication+prefix_cache_optimization+structured_task_memory]",
+      "harness": "athelia",
+      "ief_components": [
+        "context_accounting",
+        "revision_file_cache",
+        "tool_output_reduction",
+        "context_deduplication",
+        "prefix_cache_optimization",
+        "structured_task_memory"
+      ],
+      "config_fingerprint": "d19ec58a6565f25ba2ba7c84f6535b41d5ffe55af9d732776637197bed8cb14a",
+      "provider": {
+        "id": "velona",
+        "route": "velona-gateway-v1",
+        "base_url": "https://velona.in/v1",
+        "api_key_env": "VELONA_API_KEY"
+      },
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1214",
+        "revision": "founder-card-2026-12-16-unverified",
+        "variant": "default",
+        "parameters": {},
+        "reasoning": {
+          "enabled": false,
+          "effort": null
+        },
+        "context": {
+          "instructions": [],
+          "max_output_tokens": 2048,
+          "max_context_tokens": 1049000
+        }
+      },
+      "accounting_limits": {
+        "wallet_balance_inr": 36.43,
+        "max_cumulative_spend_inr": 5.0,
+        "max_per_request_inr": 0.5,
+        "stop_buffer_inr": 0.25,
+        "default_max_output_tokens": 512,
+        "max_output_tokens_per_request": 2048,
+        "input_upper_bound_overhead_fixed_tokens": 512,
+        "input_upper_bound_overhead_per_message": 48,
+        "input_upper_bound_overhead_per_tool": 64,
+        "initial_spending_target_inr": 5.0,
+        "require_usage_reporting": true,
+        "max_retries": 0,
+        "max_concurrent_paid_requests": 1
+      },
+      "limits": {
+        "max_steps": 20,
+        "max_execution_duration_s": 300.0,
+        "max_estimated_cost_usd": null,
+        "max_requests": 20,
+        "max_tokens": null
+      },
+      "tasks": [
+        "flask_4992_config_from_file_binary_mode"
+      ]
+    }
+  },
+  "arms_identical_conditions_errors": [],
+  "model_and_provider": {
+    "provider": "velona",
+    "route": "velona-gateway-v1",
+    "base_url": "https://velona.in/v1",
+    "native_base_url": "https://velona.in/gateway/v1",
+    "model_id": "deepseek/deepseek-v4.1-flash-1214",
+    "variant": "default",
+    "reasoning": {
+      "enabled": false,
+      "effort": null
+    },
+    "context_max": 1049000,
+    "context_max_output_tokens": 2048,
+    "price_verified": false,
+    "rates_inr_per_million_tokens": {
+      "input": 3.367,
+      "output": 43.567,
+      "cached_input": null
+    },
+    "minimum_charge_inr_per_call": 0.01
+  },
+  "budget_proposal_NOT_AUTHORIZED": {
+    "observed_wallet_balance_inr": 36.43,
+    "proposed_shared_cumulative_ceiling_inr": 5.0,
+    "proposed_stop_buffer_inr": 0.25,
+    "maximum_spendable_under_proposed_ceiling_inr": 4.75,
+    "per_request_reservation_cap_inr": 0.5,
+    "max_requests_per_configuration": 20,
+    "max_execution_duration_s_per_configuration": 300.0,
+    "theoretical_standalone_request_bound_per_config_inr": 10.0,
+    "note_on_bound": "Per-config theoretical bound is 20 requests x ₹0.50 = ₹10.00 if each arm had its own ledger; the proposed design uses one shared persistent ledger across all three sequential arm runs with cumulative ceiling ₹5.00 and stop buffer ₹0.25, so total actual/reserved spend across A+B+C is hard-stopped at ₹4.75; any arm hitting the shared ceiling/stop stops further paid requests.",
+    "realistic_expected_range_per_configuration_inr": [
+      0.15,
+      1.2
+    ],
+    "realistic_expected_range_total_three_arms_inr": [
+      0.45,
+      3.6
+    ],
+    "estimate_basis": "Typical 8-15 model steps; each request reservation from disclosed UTF-8 upper-bound estimator at max_tokens=2048: ~₹0.042 for 5KB body, ~₹0.066 for 12KB, ~₹0.126 for 30KB, ~₹0.194 for 50KB (with 512 max tokens) or higher with 2048 output cap; actual token usage is typically below upper-bound reservations; every call has ₹0.01 minimum charge. Estimates are not guarantees; hard ledger ceiling protects wallet.",
+    "recommended_allocation_from_founder_note": {
+      "genuine_baseline_measurements_inr": 5.0,
+      "emergency_reserve_inr": 5.43,
+      "total_wallet_inr": 36.43
+    },
+    "authorized_now": false,
+    "approval_required": "Explicit founder approval of benchmark expenditure (proposed shared ceiling INR 5.00), VELONA_API_KEY injected via environment, ATHELIA_LAB_ALLOW_LIVE=1, ATHELIA_LAB_ALLOW_VELONA_LIVE=1, and separate ATHELIA_LAB_ALLOW_VELONA_BENCHMARK=1. Do not run arms before approval."
+  },
+  "planned_live_execution_after_approval": [
+    "Run arm A (OpenCode original harness), then B (Athelia runtime no IEF), then C (Athelia + IEF-01), using the same runs-dir so all three share the persistent Velona INR ledger and cumulative ceiling.",
+    "Capture all requests, usage, latency/TTFT/throughput, tool operations, repeated reads, changed files, hidden acceptance/regression results, final classification, actual billing and wallet reconciliation.",
+    "Classify failures accurately into model/harness/provider/budget/infrastructure."
+  ]
+}

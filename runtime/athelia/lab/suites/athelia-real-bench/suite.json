@@ -1,0 +1,73 @@
+{
+  "schema_version": "athelia.lab.suite.v1",
+  "name": "athelia-real-bench",
+  "version": "1.0.0",
+  "description": "Phase 2.1 genuine software-engineering benchmark suite: historical resolved issue pallets/flask #4992 (SWE-bench Lite instance pallets__flask-4992), pre-fix repository snapshot, protected hidden acceptance/regression tests. Offline/mock validation only until separately authorized live execution.",
+  "fixture_revision": "flask-4992-prefix",
+  "fixtures": {
+    "flask-4992-prefix": {
+      "path": "phase21/fixtures/flask-4992-prefix",
+      "digest": "sha256:c97d5cd9d87c307086b7b79e79c3f56a2b394a2b7becc2ad90edd14c4553614e"
+    }
+  },
+  "evaluation": {
+    "grader": "athelia.lab.grader.v1",
+    "description": "Hidden protected tests are applied to a private copy of the candidate workspace by phase21/checks/run_flask_4992.py; candidate workspace is left unmodified. Pass requires FAIL_TO_PASS acceptance test and PASS_TO_PASS regression tests."
+  },
+  "tasks": [
+    {
+      "id": "flask_4992_config_from_file_binary_mode",
+      "version": "1.0.0",
+      "title": "Flask Config.from_file binary mode support (pallets/flask #4992)",
+      "prompt": "Add a file mode parameter to flask.Config.from_file()\nPython 3.11 introduced native TOML support with the `tomllib` package. This could work nicely with the `flask.Config.from_file()` method as an easy way to load TOML config files:\n\n\n\n```python\n\napp.config.from_file(\"config.toml\", tomllib.load)\n\n```\n\n\n\nHowever, `tomllib.load()` takes an object readable in binary mode, while `flask.Config.from_file()` opens a file in text mode, resulting in this error:\n\n\n\n```\n\nTypeError: File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`\n\n```\n\n\n\nWe can get around this with a more verbose expression, like loading from a file opened with the built-in `open()` function and passing the `dict` to `app.Config.from_mapping()`:\n\n\n\n```python\n\n# We have to repeat the path joining that from_file() does\n\nwith open(os.path.join(app.config.root_path, \"config.toml\"), \"rb\") as file:\n\n    app.config.from_mapping(tomllib.load(file))\n\n```\n\n\n\nBut adding a file mode parameter to `flask.Config.from_file()` would enable the use of a simpler expression. E.g.:\n\n\n\n```python\n\napp.config.from_file(\"config.toml\", tomllib.load, mode=\"b\")\n\n```\n\nProject maintainer API expectation for this task:\n- Add a boolean `text` parameter to `flask.Config.from_file` defaulting to `True`.\n- With `text=False`, open the file in binary mode so loaders such as Python 3.11's `tomllib.load` work; `text=True` preserves current text-mode behavior.\n- Existing callers and tests must keep working.\n",
+      "fixture": "flask-4992-prefix",
+      "acceptance": {
+        "command": [
+          "python",
+          "{{LAB_ROOT}}/phase21/checks/run_flask_4992.py",
+          "{{WORKSPACE}}",
+          "{{TRIAL_ID}}",
+          "{{CHECK_RESULTS}}"
+        ],
+        "expected_exit_code": 0,
+        "timeout_s": 180,
+        "required_changed_paths": []
+      },
+      "mock_script": {
+        "steps": [
+          {
+            "tool": "read",
+            "args": {
+              "path": "src/flask/config.py"
+            }
+          },
+          {
+            "tool": "edit",
+            "args": {
+              "path": "src/flask/config.py",
+              "oldString": "        silent: bool = False,\n    ) -> bool:",
+              "newString": "        silent: bool = False,\n        text: bool = True,\n    ) -> bool:"
+            }
+          },
+          {
+            "tool": "edit",
+            "args": {
+              "path": "src/flask/config.py",
+              "oldString": "            with open(filename) as f:",
+              "newString": "            with open(filename, \"r\" if text else \"rb\") as f:"
+            }
+          },
+          {
+            "tool": "shell",
+            "args": {
+              "command": "python -m pytest -q tests/test_config.py"
+            }
+          },
+          {
+            "text": "Updated flask.Config.from_file to support text=False binary mode and verified with tests."
+          }
+        ]
+      }
+    }
+  ]
+}

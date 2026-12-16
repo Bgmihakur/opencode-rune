@@ -1,0 +1,158 @@
+{
+  "schema_version": "athelia.phase21.validation.v1",
+  "task_id": "flask_4992_config_from_file_binary_mode",
+  "fixture": "flask-4992-prefix",
+  "runner": "phase21/checks/run_flask_4992.py",
+  "results": {
+    "original": {
+      "exit_code": 1,
+      "passed": false,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "kind": "hidden_acceptance",
+          "passed": false,
+          "tests": [
+            "tests/test_config.py::test_config_from_file_toml"
+          ],
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_ms": 1234,
+          "output_tail": "F                                                                        [100%]\n================================== FAILURES ===================================\n_________________________ test_config_from_file_toml __________________________\n\n    def test_config_from_file_toml():\n        tomllib = pytest.importorskip(\"tomllib\", reason=\"tomllib added in 3.11\")\n        app = flask.Flask(__name__)\n        current_dir = os.path.dirname(os.path.abspath(__file__))\n>       app.config.from_file(\n            os.path.join(current_dir, \"static\", \"config.toml\"), tomllib.load, text=False\n        )\nE       TypeError: Config.from_file() got an unexpected keyword argument 'text'\n\ntests\\test_config.py:43: TypeError\n=========================== short test summary info ===========================\nFAILED tests/test_config.py::test_config_from_file_toml - TypeError: Config.f...\n1 failed in 0.12s\n"
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "kind": "regression",
+          "passed": true,
+          "tests": [
+            "tests/test_config.py::test_config_from_pyfile",
+            "tests/test_config.py::test_config_from_object",
+            "tests/test_config.py::test_config_from_file_json",
+            "tests/test_config.py::test_from_prefixed_env",
+            "tests/test_config.py::test_from_prefixed_env_custom_prefix",
+            "tests/test_config.py::test_from_prefixed_env_nested",
+            "tests/test_config.py::test_config_from_mapping",
+            "tests/test_config.py::test_config_from_class",
+            "tests/test_config.py::test_config_from_envvar",
+            "tests/test_config.py::test_config_from_envvar_missing",
+            "tests/test_config.py::test_config_missing",
+            "tests/test_config.py::test_config_missing_file",
+            "tests/test_config.py::test_custom_config_class",
+            "tests/test_config.py::test_session_lifetime",
+            "tests/test_config.py::test_get_namespace",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[utf-8]",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[iso-8859-15]",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[latin-1]"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "duration_ms": 1000,
+          "output_tail": "..................                                                       [100%]\n18 passed in 0.12s\n"
+        }
+      ],
+      "workspace_unmodified": true
+    },
+    "gold": {
+      "exit_code": 0,
+      "passed": true,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "kind": "hidden_acceptance",
+          "passed": true,
+          "tests": [
+            "tests/test_config.py::test_config_from_file_toml"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "duration_ms": 1083,
+          "output_tail": ".                                                                        [100%]\n1 passed in 0.04s\n"
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "kind": "regression",
+          "passed": true,
+          "tests": [
+            "tests/test_config.py::test_config_from_pyfile",
+            "tests/test_config.py::test_config_from_object",
+            "tests/test_config.py::test_config_from_file_json",
+            "tests/test_config.py::test_from_prefixed_env",
+            "tests/test_config.py::test_from_prefixed_env_custom_prefix",
+            "tests/test_config.py::test_from_prefixed_env_nested",
+            "tests/test_config.py::test_config_from_mapping",
+            "tests/test_config.py::test_config_from_class",
+            "tests/test_config.py::test_config_from_envvar",
+            "tests/test_config.py::test_config_from_envvar_missing",
+            "tests/test_config.py::test_config_missing",
+            "tests/test_config.py::test_config_missing_file",
+            "tests/test_config.py::test_custom_config_class",
+            "tests/test_config.py::test_session_lifetime",
+            "tests/test_config.py::test_get_namespace",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[utf-8]",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[iso-8859-15]",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[latin-1]"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "duration_ms": 1007,
+          "output_tail": "..................                                                       [100%]\n18 passed in 0.09s\n"
+        }
+      ],
+      "workspace_unmodified": true
+    },
+    "negative": {
+      "exit_code": 1,
+      "passed": false,
+      "checks": [
+        {
+          "id": "hidden_acceptance_fail_to_pass",
+          "kind": "hidden_acceptance",
+          "passed": false,
+          "tests": [
+            "tests/test_config.py::test_config_from_file_toml"
+          ],
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_ms": 1100,
+          "output_tail": "F                                                                        [100%]\n================================== FAILURES ===================================\n_________________________ test_config_from_file_toml __________________________\n\n    def test_config_from_file_toml():\n        tomllib = pytest.importorskip(\"tomllib\", reason=\"tomllib added in 3.11\")\n        app = flask.Flask(__name__)\n        current_dir = os.path.dirname(os.path.abspath(__file__))\n>       app.config.from_file(\n            os.path.join(current_dir, \"static\", \"config.toml\"), tomllib.load, text=False\n        )\n\ntests\\test_config.py:43: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\nsrc\\flask\\config.py:266: in from_file\n    obj = load(f)\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\n\nfp = <_io.TextIOWrapper name='C:\\\\Users\\\\thech\\\\AppData\\\\Local\\\\Temp\\\\athelia-flask4992-hidden-5rygnzs6\\\\candidate\\\\tests\\\\static\\\\config.toml' mode='r' encoding='cp1252'>\n\n    def load(fp: BinaryIO, /, *, parse_float: ParseFloat = float) -> dict[str, Any]:\n        \"\"\"Parse TOML from a binary file object.\"\"\"\n        b = fp.read()\n        try:\n            s = b.decode()\n        except AttributeError:\n>           raise TypeError(\n                \"File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`\"\n            ) from None\nE           TypeError: File must be opened in binary mode, e.g. use `open('foo.toml', 'rb')`\n\n..\\..\\..\\Programs\\Python\\Python313\\Lib\\tomllib\\_parser.py:71: TypeError\n=========================== short test summary info ===========================\nFAILED tests/test_config.py::test_config_from_file_toml - TypeError: File mus...\n1 failed in 0.14s\n"
+        },
+        {
+          "id": "regression_pass_to_pass",
+          "kind": "regression",
+          "passed": true,
+          "tests": [
+            "tests/test_config.py::test_config_from_pyfile",
+            "tests/test_config.py::test_config_from_object",
+            "tests/test_config.py::test_config_from_file_json",
+            "tests/test_config.py::test_from_prefixed_env",
+            "tests/test_config.py::test_from_prefixed_env_custom_prefix",
+            "tests/test_config.py::test_from_prefixed_env_nested",
+            "tests/test_config.py::test_config_from_mapping",
+            "tests/test_config.py::test_config_from_class",
+            "tests/test_config.py::test_config_from_envvar",
+            "tests/test_config.py::test_config_from_envvar_missing",
+            "tests/test_config.py::test_config_missing",
+            "tests/test_config.py::test_config_missing_file",
+            "tests/test_config.py::test_custom_config_class",
+            "tests/test_config.py::test_session_lifetime",
+            "tests/test_config.py::test_get_namespace",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[utf-8]",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[iso-8859-15]",
+            "tests/test_config.py::test_from_pyfile_weird_encoding[latin-1]"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "duration_ms": 956,
+          "output_tail": "..................                                                       [100%]\n18 passed in 0.09s\n"
+        }
+      ],
+      "workspace_unmodified": true
+    }
+  },
+  "validated": true,
+  "notes": [
+    "Original pre-fix fixture fails FAIL_TO_PASS test_config_from_file_toml with TypeError unexpected keyword 'text'; PASS_TO_PASS regression tests pass.",
+    "Known-good gold patch passes all 16 tests (1 acceptance + 15 regression).",
+    "Negative control that accepts text param but ignores binary mode fails acceptance while regressions pass."
+  ]
+}
