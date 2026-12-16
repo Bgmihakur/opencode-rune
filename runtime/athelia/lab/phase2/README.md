@@ -101,6 +101,16 @@ block; offline synthetic stress showed strict byte-prefix retention 1.0000 with 
 0.1192 when dynamic state enters the first system block. Provider-confirmed cache hits still require
 genuine live measurement.
 
+## Qualification question realism
+
+Q1–Q5 use realistic developer questions grounded in researched common usage themes (debugging/CI
+failures, Python currency rounding with `Decimal`, tool use and structured confirmation) rather
+than toy prompts; all content is synthetic and no real repository/user data is sent. Research
+sources and mapping: `reports/session-c/ATHELIA-IEF-PHASE-02-QUALIFICATION-QUESTION-RESEARCH-2026-12-16.md`.
+The frozen smoke benchmark task archetypes already align with common debugging/API/feature/test/
+transaction work and remain unchanged mid-protocol; any future benchmark version should source
+real-world issue/PR-style tasks with provenance and separate approval.
+
 ## Qualification sequence (Q1–Q6)
 
 | Order | Probe | Purpose |

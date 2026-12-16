@@ -108,36 +108,46 @@ _TOOL_DEF = {
     },
 }
 
+# Qualification questions are phrased as realistic developer questions grounded in common
+# real-world usage themes (debugging/troubleshooting, Python currency rounding / Decimal,
+# pytest local-vs-CI mismatch, tool use and structured confirmation) rather than toy prompts.
+# All content is synthetic; no real repository or user data is included. Sources recorded in
+# reports/session-c/ATHELIA-IEF-PHASE-02-QUALIFICATION-QUESTION-RESEARCH-2026-12-16.md.
+_BILLING_PROJECT_NOTES = (
+    "Project notes: this Python billing service calculates invoice totals. "
+    "Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; "
+    "API responses must include currency codes; run tests with pytest; do not edit test files. "
+)
 QUALIFICATION_PROBES: list[dict[str, Any]] = [
     {
         "id": "Q1_text_generation", "kind": "text", "stream": False, "max_tokens": 24,
-        "messages": [{"role": "user", "content": "Reply with the single word: OK"}],
+        "messages": [{"role": "user", "content": "In Python, which standard library module provides Decimal for exact currency rounding? Reply with the module name only."}],
     },
     {
         "id": "Q2_streaming", "kind": "streaming", "stream": True, "max_tokens": 24,
-        "messages": [{"role": "user", "content": "Count from 1 to 3 separated by spaces."}],
+        "messages": [{"role": "user", "content": "A pytest test passes locally but fails in CI on Python 3.12. In one short sentence, what should I check first?"}],
     },
     {
         "id": "Q3_tool_calling", "kind": "tool_calling", "stream": False, "max_tokens": 64,
-        "messages": [{"role": "user", "content": "Call the record_qualification_probe tool exactly once with value 'athelia-phase2'."}],
+        "messages": [{"role": "user", "content": "Record the validation value 'athelia-phase2' using record_qualification_probe. Call the tool exactly once."}],
         "tools": [_TOOL_DEF],
     },
     {
         "id": "Q4_multi_turn_tool_result", "kind": "multi_turn_tool_result", "stream": False, "max_tokens": 64,
         "messages": [
-            {"role": "user", "content": "Use record_qualification_probe with value 'athelia-phase2'. After the tool result, reply with ONLY a JSON object exactly of the form {\"status\":\"ok\",\"confirmation_value\":\"<value from the tool result>\"} using the confirmation_value returned by the tool."},
+            {"role": "user", "content": "Please record the validation value 'athelia-phase2' with record_qualification_probe, then reply with only the exact JSON acknowledgment {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"} using the value returned by the tool."},
             {"role": "assistant", "content": "", "tool_calls": [{
                 "id": "call_probe_1", "type": "function",
                 "function": {"name": "record_qualification_probe", "arguments": "{\"value\":\"athelia-phase2\"}"},
             }]},
             {"role": "tool", "tool_call_id": "call_probe_1", "content": "{\"recorded\":true,\"status\":\"ok\",\"confirmation_value\":\"athelia-confirm-7f3c9d2e\",\"value\":\"athelia-phase2\"}"},
-            {"role": "user", "content": "Reply with ONLY the exact JSON object {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"}."},
+            {"role": "user", "content": "Reply with only the exact JSON object {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"}."},
         ],
         "tools": [_TOOL_DEF],
     },
     {
         "id": "Q5_repeated_prefix_cache_reporting", "kind": "repeated_prefix", "stream": False, "max_tokens": 16,
-        "messages": [{"role": "user", "content": "Stable prefix audit for cache reporting. Repeat the word OK after reading this stable prefix: " + ("athelia-stable-prefix-" * 45) + " Reply with OK only."}],
+        "messages": [{"role": "user", "content": (_BILLING_PROJECT_NOTES * 8) + "Based on the project notes above, which Python type should be used for invoice money calculations? Reply with one word."}],
     },
 ]
 
@@ -645,6 +655,7 @@ def preflight_report() -> dict[str, Any]:
             "Model capabilities beyond supplied model card (text/streaming/tool/usage) are treated as unverified until the qualification probes pass.",
             "Provider pricing is from founder-provided screenshot and marked price_verified=false; unknown cached-input price is charged conservatively at input rate.",
             "Reviewer conditional-approval corrections (2026-12-16) are implemented: two-stage Q6 wallet finalization without repeated paid requests; Q3 requires exactly one correctly structured tool call with exact expected arguments (duplicates rejected); Q4 uses a distinct synthetic confirmation value present only in the tool result and requires an exact structured JSON acknowledgment with successful status and correct value (negative statements rejected); streaming Q2 records TTFT/throughput; prefix preservation is a first-class IEF requirement.",
+            "Qualification Q1-Q5 prompts use realistic developer wording (Python currency rounding/Decimal, pytest local-vs-CI failure, tool use, structured confirmation) grounded in researched common developer questions rather than toy prompts; source research recorded in reports/session-c/ATHELIA-IEF-PHASE-02-QUALIFICATION-QUESTION-RESEARCH-2026-12-16.md; all content remains synthetic and the frozen smoke benchmark is unchanged.",
         ],
     }
     return report

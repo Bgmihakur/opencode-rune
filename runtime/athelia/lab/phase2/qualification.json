@@ -93,26 +93,26 @@
         "messages": [
           {
             "role": "user",
-            "content": "Reply with the single word: OK"
+            "content": "In Python, which standard library module provides Decimal for exact currency rounding? Reply with the module name only."
           }
         ],
         "max_tokens": 24,
         "stream": false
       },
-      "estimated_worst_case_cost_inr": 0.00343,
+      "estimated_worst_case_cost_inr": 0.00373,
       "estimate_detail": {
         "schema_version": "athelia.velona.estimate.v1",
         "currency": "INR",
         "input_estimate": {
           "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-          "request_utf8_bytes": 148,
+          "request_utf8_bytes": 237,
           "message_count": 1,
           "tool_count": 0,
           "overhead_fixed_tokens": 512,
           "overhead_per_message_tokens": 48,
           "overhead_per_tool_tokens": 64,
           "template_tool_overhead_tokens": 560,
-          "estimated_input_tokens": 708,
+          "estimated_input_tokens": 797,
           "includes_system_prompts_tools_history": true,
           "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
         },
@@ -125,10 +125,10 @@
           "input_per_million_inr": 3.367,
           "output_per_million_inr": 43.567
         },
-        "estimated_input_cost_inr": 0.002384,
+        "estimated_input_cost_inr": 0.002684,
         "estimated_output_cost_inr": 0.001046,
-        "reservation_inr": 0.00343,
-        "reservation_decimal": "0.003430",
+        "reservation_inr": 0.00373,
+        "reservation_decimal": "0.003730",
         "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
         "billing_uncertainty_disclosed": true,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
@@ -144,7 +144,7 @@
         "messages": [
           {
             "role": "user",
-            "content": "Count from 1 to 3 separated by spaces."
+            "content": "A pytest test passes locally but fails in CI on Python 3.12. In one short sentence, what should I check first?"
           }
         ],
         "max_tokens": 24,
@@ -153,20 +153,20 @@
           "include_usage": true
         }
       },
-      "estimated_worst_case_cost_inr": 0.003588,
+      "estimated_worst_case_cost_inr": 0.003831,
       "estimate_detail": {
         "schema_version": "athelia.velona.estimate.v1",
         "currency": "INR",
         "input_estimate": {
           "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-          "request_utf8_bytes": 195,
+          "request_utf8_bytes": 267,
           "message_count": 1,
           "tool_count": 0,
           "overhead_fixed_tokens": 512,
           "overhead_per_message_tokens": 48,
           "overhead_per_tool_tokens": 64,
           "template_tool_overhead_tokens": 560,
-          "estimated_input_tokens": 755,
+          "estimated_input_tokens": 827,
           "includes_system_prompts_tools_history": true,
           "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
         },
@@ -179,10 +179,10 @@
           "input_per_million_inr": 3.367,
           "output_per_million_inr": 43.567
         },
-        "estimated_input_cost_inr": 0.002543,
+        "estimated_input_cost_inr": 0.002785,
         "estimated_output_cost_inr": 0.001046,
-        "reservation_inr": 0.003588,
-        "reservation_decimal": "0.003588",
+        "reservation_inr": 0.003831,
+        "reservation_decimal": "0.003831",
         "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
         "billing_uncertainty_disclosed": true,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
@@ -198,7 +198,7 @@
         "messages": [
           {
             "role": "user",
-            "content": "Call the record_qualification_probe tool exactly once with value 'athelia-phase2'."
+            "content": "Record the validation value 'athelia-phase2' using record_qualification_probe. Call the tool exactly once."
           }
         ],
         "max_tokens": 64,
@@ -224,20 +224,20 @@
           }
         ]
       },
-      "estimated_worst_case_cost_inr": 0.006466,
+      "estimated_worst_case_cost_inr": 0.006546,
       "estimate_detail": {
         "schema_version": "athelia.velona.estimate.v1",
         "currency": "INR",
         "input_estimate": {
           "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-          "request_utf8_bytes": 468,
+          "request_utf8_bytes": 492,
           "message_count": 1,
           "tool_count": 1,
           "overhead_fixed_tokens": 512,
           "overhead_per_message_tokens": 48,
           "overhead_per_tool_tokens": 64,
           "template_tool_overhead_tokens": 624,
-          "estimated_input_tokens": 1092,
+          "estimated_input_tokens": 1116,
           "includes_system_prompts_tools_history": true,
           "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
         },
@@ -250,10 +250,10 @@
           "input_per_million_inr": 3.367,
           "output_per_million_inr": 43.567
         },
-        "estimated_input_cost_inr": 0.003677,
+        "estimated_input_cost_inr": 0.003758,
         "estimated_output_cost_inr": 0.002789,
-        "reservation_inr": 0.006466,
-        "reservation_decimal": "0.006466",
+        "reservation_inr": 0.006546,
+        "reservation_decimal": "0.006546",
         "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
         "billing_uncertainty_disclosed": true,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
@@ -269,7 +269,7 @@
         "messages": [
           {
             "role": "user",
-            "content": "Use record_qualification_probe with value 'athelia-phase2'. After the tool result, reply with ONLY a JSON object exactly of the form {\"status\":\"ok\",\"confirmation_value\":\"<value from the tool result>\"} using the confirmation_value returned by the tool."
+            "content": "Please record the validation value 'athelia-phase2' with record_qualification_probe, then reply with only the exact JSON acknowledgment {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"} using the value returned by the tool."
           },
           {
             "role": "assistant",
@@ -292,7 +292,7 @@
           },
           {
             "role": "user",
-            "content": "Reply with ONLY the exact JSON object {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"}."
+            "content": "Reply with only the exact JSON object {\"status\":\"ok\",\"confirmation_value\":\"<confirmation_value from the tool result>\"}."
           }
         ],
         "max_tokens": 64,
@@ -318,20 +318,20 @@
           }
         ]
       },
-      "estimated_worst_case_cost_inr": 0.009284,
+      "estimated_worst_case_cost_inr": 0.009294,
       "estimate_detail": {
         "schema_version": "athelia.velona.estimate.v1",
         "currency": "INR",
         "input_estimate": {
           "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-          "request_utf8_bytes": 1161,
+          "request_utf8_bytes": 1164,
           "message_count": 4,
           "tool_count": 1,
           "overhead_fixed_tokens": 512,
           "overhead_per_message_tokens": 48,
           "overhead_per_tool_tokens": 64,
           "template_tool_overhead_tokens": 768,
-          "estimated_input_tokens": 1929,
+          "estimated_input_tokens": 1932,
           "includes_system_prompts_tools_history": true,
           "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
         },
@@ -344,10 +344,10 @@
           "input_per_million_inr": 3.367,
           "output_per_million_inr": 43.567
         },
-        "estimated_input_cost_inr": 0.006495,
+        "estimated_input_cost_inr": 0.006506,
         "estimated_output_cost_inr": 0.002789,
-        "reservation_inr": 0.009284,
-        "reservation_decimal": "0.009284",
+        "reservation_inr": 0.009294,
+        "reservation_decimal": "0.009294",
         "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
         "billing_uncertainty_disclosed": true,
         "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
@@ -364,7 +364,7 @@
           "messages": [
             {
               "role": "user",
-              "content": "Stable prefix audit for cache reporting. Repeat the word OK after reading this stable prefix: athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix- Reply with OK only."
+              "content": "Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Based on the project notes above, which Python type should be used for invoice money calculations? Reply with one word."
             }
           ],
           "max_tokens": 16,
@@ -375,28 +375,28 @@
           "messages": [
             {
               "role": "user",
-              "content": "Stable prefix audit for cache reporting. Repeat the word OK after reading this stable prefix: athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix-athelia-stable-prefix- Reply with OK only."
+              "content": "Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Project notes: this Python billing service calculates invoice totals. Monetary calculations must use Decimal with ROUND_HALF_UP, never binary float; API responses must include currency codes; run tests with pytest; do not edit test files. Based on the project notes above, which Python type should be used for invoice money calculations? Reply with one word."
             }
           ],
           "max_tokens": 16,
           "stream": false
         }
       ],
-      "estimated_worst_case_cost_inr": 0.013396,
+      "estimated_worst_case_cost_inr": 0.019638,
       "estimate_detail": [
         {
           "schema_version": "athelia.velona.estimate.v1",
           "currency": "INR",
           "input_estimate": {
             "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-            "request_utf8_bytes": 1222,
+            "request_utf8_bytes": 2149,
             "message_count": 1,
             "tool_count": 0,
             "overhead_fixed_tokens": 512,
             "overhead_per_message_tokens": 48,
             "overhead_per_tool_tokens": 64,
             "template_tool_overhead_tokens": 560,
-            "estimated_input_tokens": 1782,
+            "estimated_input_tokens": 2709,
             "includes_system_prompts_tools_history": true,
             "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
           },
@@ -409,10 +409,10 @@
             "input_per_million_inr": 3.367,
             "output_per_million_inr": 43.567
           },
-          "estimated_input_cost_inr": 0.006,
+          "estimated_input_cost_inr": 0.009122,
           "estimated_output_cost_inr": 0.000698,
-          "reservation_inr": 0.006698,
-          "reservation_decimal": "0.006698",
+          "reservation_inr": 0.009819,
+          "reservation_decimal": "0.009819",
           "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
           "billing_uncertainty_disclosed": true,
           "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
@@ -422,14 +422,14 @@
           "currency": "INR",
           "input_estimate": {
             "method": "utf8_byte_upper_bound_plus_explicit_template_tool_overhead_assumption",
-            "request_utf8_bytes": 1222,
+            "request_utf8_bytes": 2149,
             "message_count": 1,
             "tool_count": 0,
             "overhead_fixed_tokens": 512,
             "overhead_per_message_tokens": 48,
             "overhead_per_tool_tokens": 64,
             "template_tool_overhead_tokens": 560,
-            "estimated_input_tokens": 1782,
+            "estimated_input_tokens": 2709,
             "includes_system_prompts_tools_history": true,
             "note": "Conservative reservation upper-bound style, NOT a provider-verified tokenizer count. Upstream billing semantics/template overhead can differ; residual billing uncertainty is disclosed and enforced with output caps + cumulative ledger stop conditions."
           },
@@ -442,10 +442,10 @@
             "input_per_million_inr": 3.367,
             "output_per_million_inr": 43.567
           },
-          "estimated_input_cost_inr": 0.006,
+          "estimated_input_cost_inr": 0.009122,
           "estimated_output_cost_inr": 0.000698,
-          "reservation_inr": 0.006698,
-          "reservation_decimal": "0.006698",
+          "reservation_inr": 0.009819,
+          "reservation_decimal": "0.009819",
           "basis": "conservative_pre_dispatch_upper_bound_style_not_provider_verified_tokenizer_or_quote",
           "billing_uncertainty_disclosed": true,
           "billing_uncertainty_note": "Reservation uses UTF-8 byte upper-bound style + explicit template/tool overhead assumptions and output cap; provider tokenizer/template/reasoning billing semantics remain unverified until qualification/wallet reconciliation."
@@ -454,7 +454,7 @@
       "cached_input_pricing_note": "probe records cache reporting if supported; absence does not fail but is reported"
     }
   ],
-  "estimated_max_qualification_cost_inr": 0.036164,
+  "estimated_max_qualification_cost_inr": 0.043039,
   "qualification_ceiling_inr": 2.0,
   "initial_spending_target_inr": 0.5,
   "wallet_balance_inr": 36.0,
