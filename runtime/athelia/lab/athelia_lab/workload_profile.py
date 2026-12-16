@@ -275,6 +275,15 @@ def build_real_workload_profile() -> dict[str, Any]:
         "live_requests_performed": False,
         "spend_inr": 0.0,
         "full_volume_paid_replay_authorized": False,
+        "first_class_prefix_preservation_requirement": {
+            "requirement": "IEF optimizations must preserve the static system/tools/base prefix byte-for-byte and place dynamic task state only in a trailing block.",
+            "synthetic_evidence": {
+                "stable_prefix_dynamic_tail_mean_strict_byte_prefix_retention": prefix["stable_prefix_dynamic_tail"]["mean_strict_byte_prefix_retention_fraction"],
+                "dynamic_state_in_first_system_block_mean_strict_byte_prefix_retention": prefix["dynamic_content_in_first_system_block_risk"]["mean_strict_byte_prefix_retention_fraction"],
+            },
+            "status": "first_class_requirement_from_offline_synthetic_stress_not_provider_cache_evidence",
+            "provider_confirmed_cache_hits": "still_require_genuine_live_measurement",
+        },
         "purpose": [
             "investigate cache preservation (prefix retention and invalidation risk) on synthetic content",
             "investigate prefix stability between consecutive synthetic requests",
@@ -324,6 +333,7 @@ def render_real_workload_profile_md(prof: dict[str, Any]) -> str:
         f"- Dynamic state in first system block (risk) scenario: mean strict byte-prefix retention **{risk['mean_strict_byte_prefix_retention_fraction']:.4f}**, full static system/tools prefix retained {risk['static_system_tools_prefix_retained_pairs']}/{risk['total_pairs']} pairs, static base instructions retained {risk['static_base_instructions_prefix_retained_pairs']}/{risk['total_pairs']} pairs",
         f"- Finding: {pre['finding']}",
         f"- Disclosure: {pre['cache_preservation_disclosure']}",
+        f"- First-class IEF requirement: {prof['first_class_prefix_preservation_requirement']['requirement']} (provider-confirmed cache hits still require genuine live measurement)",
         "",
         "## Economic sensitivity (INR; supplied Velona card, cached-input price unknown)",
         "",

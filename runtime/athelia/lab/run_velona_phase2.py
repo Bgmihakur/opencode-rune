@@ -5,8 +5,9 @@ Offline preparation commands never contact Velona or spend credit:
   prepare    write frozen profile/tasks/arms/order/qualification assets
   preflight  emit the founder preflight readiness report (no network)
   reconcile  reconcile an existing INR ledger against manual before/after wallet balances
-  qualify    run tiny qualification probes through the loopback guard proxy (GATED)
-  run-arm / run-sequence  run prepared arms (GATED, required explicit flag + env gates)
+  qualify    stage 1 GATED: run Q1-Q5 probes, persist immutable evidence (never accepts predicted after-wallet)
+  finalize-qualification  stage 2: reconcile Q6 against original ledger with actual observed after-wallet, no paid retries
+  run-arm / run-sequence  run prepared arms (GATED, required explicit flag + env gates + finalized live qualification)
 """
 from __future__ import annotations
 
@@ -49,12 +50,17 @@ def main() -> int:
     sp.add_argument("--out-json")
     sp.add_argument("--out-md")
 
-    sp = sub.add_parser("qualify", help="GATED: run tiny qualification probes (needs both live env gates + credential env)")
+    sp = sub.add_parser("qualify", help="GATED stage 1: run Q1-Q5 probes and persist immutable evidence (needs both live env gates + credential env)")
     sp.add_argument("--out-dir", required=True)
-    sp.add_argument("--wallet-before-inr", type=float)
-    sp.add_argument("--wallet-after-inr", type=float)
+    sp.add_argument("--wallet-before-inr", type=float, help="observed wallet balance BEFORE probes (optional here; can be supplied to finalize if recorded)")
     sp.add_argument("--loopback-upstream-url", help="offline loopback validation only; never for paid Velona endpoint")
     sp.add_argument("--timeout", type=float, default=60.0)
+
+    sp = sub.add_parser("finalize-qualification", help="stage 2: finalize Q6 wallet reconciliation against original ledger without repeating paid requests")
+    sp.add_argument("--qualification-dir", required=True)
+    sp.add_argument("--wallet-before-inr", type=float, help="observed wallet balance BEFORE probes (must match stage-1 recorded value if present)")
+    sp.add_argument("--wallet-after-inr", type=float, required=True, help="actual observed wallet balance AFTER probes; never predict this in advance")
+    sp.add_argument("--tolerance-inr", type=float, default=0.01)
 
     sp = sub.add_parser("reconcile", help="reconcile ledger usage cost against manual wallet before/after balances")
     sp.add_argument("--ledger", required=True)
@@ -107,9 +113,17 @@ def main() -> int:
             if (u.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
                 raise ConfigError("--loopback-upstream-url is restricted to loopback hosts for offline validation only")
         rep = phase2.run_qualification(out_dir=args.out_dir, upstream_base_url=up,
-                                       wallet_before_inr=args.wallet_before_inr, wallet_after_inr=args.wallet_after_inr,
-                                       timeout=args.timeout)
-        print(f"Qualification passed={rep['qualification_passed']} probes_passed={rep['probes_passed']} actual_cost_inr={rep['actual_calculated_cost_inr']} next={rep['next_step']}")
+                                       wallet_before_inr=args.wallet_before_inr, timeout=args.timeout)
+        print(f"Qualification stage 1 (Q1-Q5) probes_passed={rep['probes_passed']} finalized={rep['qualification_finalized']} "
+              f"passed={rep['qualification_passed']} actual_cost_inr={rep['actual_calculated_cost_inr']} "
+              f"evidence_sha256={rep['qualification_evidence_sha256']} next={rep['next_step']}")
+        return 0 if rep["probes_passed"] else 2
+    if args.cmd == "finalize-qualification":
+        rep = phase2.finalize_qualification(args.qualification_dir, wallet_before_inr=args.wallet_before_inr,
+                                            wallet_after_inr=args.wallet_after_inr, tolerance_inr=args.tolerance_inr)
+        print(f"Qualification finalized={rep['qualification_finalized']} passed={rep['qualification_passed']} "
+              f"probes_passed={rep['probes_passed']} wallet_status={rep['wallet_reconciliation']['status']} "
+              f"actual_cost_inr={rep['actual_calculated_cost_inr']} next={rep['next_step']}")
         return 0 if rep["qualification_passed"] else 2
     # Paid execution commands are gated by both explicit flag and env gates (run_experiment also enforces).
     import os

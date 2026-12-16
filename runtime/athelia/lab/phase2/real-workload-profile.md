@@ -23,6 +23,7 @@
 - Dynamic state in first system block (risk) scenario: mean strict byte-prefix retention **0.1192**, full static system/tools prefix retained 0/7 pairs, static base instructions retained 7/7 pairs
 - Finding: Appending only dynamic tail messages preserves all prior message bytes as a prefix (synthetic retention 1.0), whereas appending dynamic state after the static base inside the first system block collapses strict byte-prefix retention to the static base instructions of that block and breaks the full static system/tools prefix. This is an offline synthetic stress profile, not a Velona cache measurement.
 - Disclosure: No provider cache-hit claim is made. Prefix-preservation risk is measured on synthetic serializations only; cached-input pricing was not provided by Velona (conservatively charged at full input rate in cost math).
+- First-class IEF requirement: IEF optimizations must preserve the static system/tools/base prefix byte-for-byte and place dynamic task state only in a trailing block. (provider-confirmed cache hits still require genuine live measurement)
 
 ## Economic sensitivity (INR; supplied Velona card, cached-input price unknown)
 

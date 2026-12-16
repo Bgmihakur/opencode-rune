@@ -19,6 +19,15 @@
   "live_requests_performed": false,
   "spend_inr": 0.0,
   "full_volume_paid_replay_authorized": false,
+  "first_class_prefix_preservation_requirement": {
+    "requirement": "IEF optimizations must preserve the static system/tools/base prefix byte-for-byte and place dynamic task state only in a trailing block.",
+    "synthetic_evidence": {
+      "stable_prefix_dynamic_tail_mean_strict_byte_prefix_retention": 1.0,
+      "dynamic_state_in_first_system_block_mean_strict_byte_prefix_retention": 0.119178
+    },
+    "status": "first_class_requirement_from_offline_synthetic_stress_not_provider_cache_evidence",
+    "provider_confirmed_cache_hits": "still_require_genuine_live_measurement"
+  },
   "purpose": [
     "investigate cache preservation (prefix retention and invalidation risk) on synthetic content",
     "investigate prefix stability between consecutive synthetic requests",

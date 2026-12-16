@@ -15,6 +15,14 @@ desktop app, and introduce no hidden model calls or replay of side effects.
 | `execution_effort_allocation` | P1 | Chooses reasoning effort from observed phase/failure/verification state | Explicit pre-existing user/request reasoning effort is respected by default (`respect_explicit_effort: true`); `lock_effort` skips all changes |
 | `adaptive_optimization_controller` | founder requirement | Evaluates current context consumption, duplicate content, expected reduction, overhead estimate, file revision freshness, task complexity and remaining request budget; allows/disallows each controlled optimization per request/tool call and logs every decision with metrics/evidence/expected savings/overhead. `mode: "zero_intervention"` disables all controlled interventions as a baseline | Controlled targets: `tool_output_reduction`, `revision_file_cache`, `context_deduplication`, `structured_task_memory`, `execution_task_manager`, `execution_loop_prevention`, `execution_failure_recovery`, `execution_verification_guard`, `execution_effort_allocation`; all decisions visible in `adaptive_controller.decision` events |
 
+**Prefix preservation is a first-class IEF requirement** (founder/Codex reviewer direction,
+2026-12-16): optimizations must keep the static system/tools/base prefix byte-identical and place
+dynamic task state only in a trailing block. Offline synthetic stress showed strict byte-prefix
+retention 1.0000 for stable prefix + dynamic tail vs 0.1192 when dynamic state enters the first
+system block; any optimization that invalidates the static prefix violates this requirement and must
+remain disabled until genuine provider-confirmed cache evidence exists. Provider-reported cache
+hits still require live qualification/wallet evidence; no synthetic cache claim is treated as real.
+
 Example configs: `experiments/example-ief02-execution.json`, `example-ief02-adaptive.json`,
 `example-ief02-adaptive-zero.json` (zero-intervention baseline). Selftests:
 `node runtime/athelia/lab/ief/ief02_selftest.mjs` (7/7 groups, including zero-intervention on a

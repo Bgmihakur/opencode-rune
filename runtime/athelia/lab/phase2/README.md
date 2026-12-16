@@ -95,7 +95,11 @@ stability/cache preservation and INR economic sensitivity. It is NOT a Velona me
 authorizes replaying the full 29,832-request or ~412k-token-per-request volume; under the current
 rate card and unknown cached-input price the conservative projection (₹42,389.87) exceeds the wallet,
 and an average-size synthetic request reservation (₹1.420954) exceeds the ₹0.20 per-request cap, so
-the proxy would refuse it before dispatch.
+the proxy would refuse it before dispatch. **Prefix preservation is a first-class IEF requirement:**
+keep the static system/tools/base prefix byte-identical and place dynamic task state only in a tail
+block; offline synthetic stress showed strict byte-prefix retention 1.0000 with dynamic tail vs
+0.1192 when dynamic state enters the first system block. Provider-confirmed cache hits still require
+genuine live measurement.
 
 ## Qualification sequence (Q1–Q6)
 
@@ -103,14 +107,21 @@ the proxy would refuse it before dispatch.
 |---|---|---|
 | Q1 | text generation | minimal text + model identity |
 | Q2 | streaming | streaming + terminal finish/usage reporting |
-| Q3 | structured tool calling | tool call shape/name |
-| Q4 | multi-turn tool result continuation | tool-result conversation handling |
+| Q3 | structured tool calling | structured tool call shape/name + JSON argument validity + expected `value=athelia-phase2` match |
+| Q4 | multi-turn tool result continuation | tool-result conversation handling + response reflects returned `athelia-phase2` value |
 | Q5 | repeated-prefix cache reporting | records cache reporting if supported (optional capability) |
-| Q6 | wallet reconciliation | explicit manual before/after INR balance evidence |
+| Q6 | wallet reconciliation | two-stage explicit observed before/after INR balance evidence (no predicted after-balance) |
 
 `qualification.json` records per-probe worst-case reservation, total estimated maximum and maximum
-output caps. Q6 is required for full qualification pass before arms; absent wallet evidence reports
-`unavailable_no_wallet_statement` and blocks the status string (without hiding probe results).
+output caps. **Two-stage qualification:** `qualify` runs Q1–Q5 only and persists immutable
+`qualification-evidence.json` + hashes of the original ledger/proxy log/config; it does **not**
+accept an after-wallet balance. After observing the actual updated wallet balance, run
+`finalize-qualification --qualification-dir <dir> --wallet-before-inr <before>
+--wallet-after-inr <after>` to perform Q6 against the original ledger and produce the final
+report **without repeating paid requests**. Evidence hashes are verified; finalized reports are
+immutable. Missing wallet evidence remains unverified; Q6 is required for full qualification pass
+before arms. Q3/Q4 also require TTFT/throughput evidence in the report (TTFT measured for streaming
+Q2; output throughput computed from usage/latency where measurable).
 
 ## Commands
 
@@ -121,10 +132,15 @@ python runtime/athelia/lab/run_velona_phase2.py preflight --out-json preflight.j
 python runtime/athelia/lab/run_velona_phase2.py workload-profile --out-json workload.json --out-md workload.md
 python runtime/athelia/lab/run_velona_phase2.py reconcile --ledger <ledger.json> --wallet-before-inr 36.00 --wallet-after-inr <after>
 
-# GATED live qualification (do not run until founder approves final preflight report and env vars set)
-python runtime/athelia/lab/run_velona_phase2.py qualify --out-dir <qualification-dir> --wallet-before-inr <before> --wallet-after-inr <after>
+# GATED stage 1 (do not run until founder approves final preflight report and env vars set):
+# run Q1-Q5 and persist immutable evidence; record observed wallet BEFORE probes (never predict after)
+python runtime/athelia/lab/run_velona_phase2.py qualify --out-dir <qualification-dir> --wallet-before-inr <before>
 
-# GATED live arms (only after passed live qualification + separate benchmark approval + benchmark env gate; shares runs-dir ledger)
+# STAGE 2 (no network/paid requests repeated): supply ACTUAL observed wallet balance after probes
+python runtime/athelia/lab/run_velona_phase2.py finalize-qualification --qualification-dir <qualification-dir> `
+  --wallet-before-inr <before> --wallet-after-inr <actual-after>
+
+# GATED live arms (only after finalized passed live qualification + separate benchmark approval + benchmark env gate; shares runs-dir ledger)
 python runtime/athelia/lab/run_velona_phase2.py run-arm --arm A_baseline --runs-dir <runs-dir> --qualification-report <qualification-dir>/qualification-report.json --confirm-live-spend
 python runtime/athelia/lab/run_velona_phase2.py run-sequence --runs-dir <runs-dir> --qualification-report <qualification-dir>/qualification-report.json --confirm-live-spend
 ```

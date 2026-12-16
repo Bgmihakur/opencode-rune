@@ -44,6 +44,17 @@ from .util import atomic_write_json, free_port, read_json, read_jsonl, remove_tr
 PHASE2_SCHEMA = "athelia.velona.phase2.v1"
 FROZEN_SCHEMA = "athelia.velona.frozen_smoke.v1"
 QUAL_SCHEMA = "athelia.velona.qualification.v1"
+QUAL_EVIDENCE_SCHEMA = "athelia.velona.qualification_evidence.v1"
+QUALIFICATION_TOOL_NAME = "record_qualification_probe"
+QUALIFICATION_TOOL_VALUE = "athelia-phase2"
+QUALIFICATION_REQUIRED_CHECKS = [
+    "Q1_text_generation_model_identity", "Q2_streaming_terminal_usage",
+    "Q2_ttft_measured", "Q3_structured_tool_calling", "Q3_tool_arguments_valid_and_match_expected",
+    "Q4_multi_turn_tool_result", "Q4_tool_result_value_reflected",
+    "Q5_repeated_prefix_usage_ok", "all_sequence_probes_http_200",
+    "usage_reporting_all_probes_complete_consistent", "model_identity_all_probes",
+    "streaming_ambiguous_check", "within_ceiling",
+]
 PHASE2_DIR = LAB_ROOT / "phase2"
 BENCH_MANIFEST = LAB_ROOT / "benchmarks" / "manifest.json"
 BENCH_SUITE_NAME = "athelia-bench-suite"
@@ -117,7 +128,7 @@ QUALIFICATION_PROBES: list[dict[str, Any]] = [
                 "function": {"name": "record_qualification_probe", "arguments": "{\"value\":\"athelia-phase2\"}"},
             }]},
             {"role": "tool", "tool_call_id": "call_probe_1", "content": "{\"recorded\":true,\"value\":\"athelia-phase2\"}"},
-            {"role": "user", "content": "Confirm the tool result in one short sentence."},
+            {"role": "user", "content": "Confirm the tool result in one short sentence and include the recorded value."},
         ],
         "tools": [_TOOL_DEF],
     },
@@ -334,10 +345,10 @@ def qualification_plan() -> dict[str, Any]:
         "sequence": [
             {"order": "Q1", "probe_id": "Q1_text_generation", "purpose": "minimal text generation and model identity"},
             {"order": "Q2", "probe_id": "Q2_streaming", "purpose": "streaming and terminal usage reporting"},
-            {"order": "Q3", "probe_id": "Q3_tool_calling", "purpose": "structured tool calling"},
-            {"order": "Q4", "probe_id": "Q4_multi_turn_tool_result", "purpose": "multi-turn tool-result continuation"},
+            {"order": "Q3", "probe_id": "Q3_tool_calling", "purpose": "structured tool call shape + JSON argument validity + expected value match"},
+            {"order": "Q4", "probe_id": "Q4_multi_turn_tool_result", "purpose": "multi-turn tool-result continuation + response reflects returned tool value"},
             {"order": "Q5", "probe_id": "Q5_repeated_prefix_cache_reporting", "purpose": "repeated-prefix cache reporting if supported"},
-            {"order": "Q6", "probe_id": "wallet_reconciliation", "purpose": "wallet deduction reconciliation with explicit before/after balance evidence"},
+            {"order": "Q6", "probe_id": "wallet_reconciliation", "purpose": "two-stage explicit observed before/after wallet balance reconciliation (finalized after Q1-Q5; never predict after-balance)"},
         ],
         "probes": probes,
         "estimated_max_qualification_cost_inr": round(total_est, 6),
@@ -466,7 +477,8 @@ def preflight_report() -> dict[str, Any]:
         "Cross-trial reservations are atomic/persistent via locked ledger; only one open paid request allowed; refusal occurs before upstream dispatch when per-request cap, cumulative ceiling/stop buffer, remaining budget, concurrency limit, or ledger stop would be exceeded. An open reservation left by an interrupted execution blocks any further dispatch (no automatic duplicate dispatch/replay).",
         "Immediate conservative stop conditions: missing/inconsistent usage, missing/unexpected model identity, ambiguous streaming terminal usage, upstream/transport error, actual cost above reservation, billing unreconcilable, or next reservation exceeding remaining budget.",
         "Unknown cached-input pricing provisionally charged at full input rate; reasoning tokens already included in completion usage are not double-counted; assumptions recorded with every cost.",
-        "Provider wallet deduction reconciliation requires explicit manual before/after balance evidence; absence is reported unavailable; no undocumented wallet API is assumed.",
+        "Provider wallet deduction reconciliation is two-stage: submit observed before-wallet at stage 1, run Q1-Q5 and persist immutable qualification evidence, then supply the actual observed after-wallet to finalize-qualification for Q6 against the original ledger without repeating paid requests; a predicted after-balance is never accepted at probe start, missing wallet evidence remains unverified, and no undocumented wallet API is assumed.",
+        "Prefix preservation is a first-class IEF requirement: keep the static system/tools/base prefix byte-identical and place dynamic task state only in a trailing block; offline synthetic stress measured strict byte-prefix retention 1.0000 with dynamic tail vs 0.1192 with dynamic state in the first system block; provider-confirmed cache hits still require genuine live measurement.",
         "All benchmark fixtures are disposable synthetic repositories; prompts/raw responses are not persisted by default; proxy logs content-free metadata only and sanitizes upstream error payloads.",
     ]
     report = {
@@ -495,6 +507,21 @@ def preflight_report() -> dict[str, Any]:
         "fits_under_ceiling": qual["fits_under_ceiling"],
         "fits_under_initial_target": qual["fits_under_initial_target"],
         "qualification_sequence": qual["sequence"],
+        "qualification_two_stage": {
+            "stage1_command": "qualify --out-dir <dir> --wallet-before-inr <observed-before>",
+            "stage2_command": "finalize-qualification --qualification-dir <dir> --wallet-before-inr <observed-before> --wallet-after-inr <observed-after>",
+            "immutable_evidence_file": "qualification-evidence.json",
+            "after_wallet_never_predicted": True,
+            "paid_requests_repeated_on_finalize": 0,
+            "missing_wallet_evidence": "remains_unverified",
+        },
+        "prefix_preservation_first_class_requirement": {
+            "requirement": "Keep static system/tools/base prefix byte-identical; place dynamic task state only in a trailing block; provider-confirmed cache hits require genuine live measurement.",
+            "synthetic_prefix_retention": {
+                "stable_prefix_dynamic_tail": pre["stable_prefix_dynamic_tail"]["mean_strict_byte_prefix_retention_fraction"],
+                "dynamic_state_in_first_system_block": pre["dynamic_content_in_first_system_block_risk"]["mean_strict_byte_prefix_retention_fraction"],
+            },
+        },
         "billing_uncertainty_disclosed": True,
         "input_reservation_method": qual["input_reservation_method"],
         "unresolved_billing_semantics": [
@@ -563,8 +590,8 @@ def preflight_report() -> dict[str, Any]:
                 "offline_evidence": "tests/test_lab_phase2.py: VelonaProxyTests.test_proxy_concurrent_paid_request_limit_one; test_proxy_no_redirect_follow_and_error_payload_credential_sanitization",
             },
             "actual_usage_reconciliation_and_billing_uncertainty_handling": {
-                "confirmed": True, "mechanism": "provider-reported usage independently costed in INR; Q6 explicit wallet before/after reconciliation; unknown cached-input rate charged at full input rate; missing/inconsistent usage/model identity/streaming ambiguity settle full reservation and stop; over-reservation stops; residual uncertainty disclosed",
-                "offline_evidence": "tests/test_lab_phase2.py: InrAccountingTests.test_usage_cost_unknown_cached_rate_and_reasoning_no_double_count; QualificationOfflineTests.test_qualification_probes_and_wallet_reconciliation_offline_loopback",
+                "confirmed": True, "mechanism": "two-stage qualification: Q1-Q5 stage persists immutable evidence+hashes; Q6 finalization accepts only actual observed wallet before/after balances, reconciles against original ledger without repeating paid requests, and missing wallet evidence remains unverified; Q3 validates structured tool-call JSON arguments/value and Q4 verifies returned tool-result value reflected; provider usage independently costed in INR; unknown cached-input rate charged at full input rate; missing/inconsistent usage/model identity/streaming ambiguity settle full reservation and stop; over-reservation stops; residual uncertainty disclosed",
+                "offline_evidence": "tests/test_lab_phase2.py: InrAccountingTests.test_usage_cost_unknown_cached_rate_and_reasoning_no_double_count; QualificationOfflineTests.test_qualification_two_stage_probes_and_deferred_wallet_finalization; test_qualification_without_wallet_statement_requires_q6_before_pass; test_q3_tool_argument_and_q4_tool_result_validation_helpers; test_qualification_wrong_tool_arguments_fails_q3",
             },
             "fresh_credential_isolation": {
                 "confirmed": True, "mechanism": "env-only VELONA_API_KEY; loopback proxy holds credential in subprocess env; engine gets temporary per-trial local token; artifact/log scans verify dummy credential never persisted; previously shared credential treated as compromised and must be revoked/replaced",
@@ -606,14 +633,15 @@ def preflight_report() -> dict[str, Any]:
                 "Founder approval of this readiness report and exact qualification ceiling INR 2.00",
                 "Fresh credential injected via env var (credential shared in chat should be rotated per prior ruling)",
                 "Offline validation test suite passing on the execution host",
-                "Qualification probes pass text/streaming/tool-calling/usage-reporting/model-identity/wallet checks; otherwise stop before arms",
-                "Separate benchmark spending authorization after qualification (qualification approval does not authorize arms)",
+                "Stage-1 Q1-Q5 probes pass text/streaming+TTFT/tool-call JSON arguments/tool-result correctness/usage-reporting/model-identity checks, then stage-2 finalize-qualification reconciles actual observed after-wallet balance via Q6; otherwise stop before arms",
+                "Separate benchmark spending authorization after finalized qualification (qualification approval does not authorize arms)",
             ],
         },
         "notes": [
             "No live Velona request, account action, network call to Velona, or spend occurred while producing this report.",
             "Model capabilities beyond supplied model card (text/streaming/tool/usage) are treated as unverified until the qualification probes pass.",
             "Provider pricing is from founder-provided screenshot and marked price_verified=false; unknown cached-input price is charged conservatively at input rate.",
+            "Reviewer conditional-approval corrections (2026-12-16) are implemented: two-stage Q6 wallet finalization without repeated paid requests; Q3 validates structured tool arguments (JSON validity + expected value), Q4 verifies returned tool-result value reflection, streaming Q2 records TTFT/throughput; prefix preservation is a first-class IEF requirement.",
         ],
     }
     return report
@@ -658,6 +686,8 @@ def render_preflight_markdown(rep: dict[str, Any]) -> str:
         "",
         "- Rate card source: `" + str(rep["model_identity"]["pricing_source"]) + "` (founder-provided model card screenshot; `price_verified=" + str(rep["model_identity"]["price_verified"]) + "`).",
         "- Input: ₹3.3670 / 1M tokens; output: ₹43.5670 / 1M tokens (Flash 1214 from supplied screenshot).",
+        "- Two-stage qualification: stage 1 `qualify` runs Q1–Q5 and persists immutable evidence; stage 2 `finalize-qualification` reconciles Q6 using the actual observed after-wallet balance without repeating paid requests (never supply a predicted after-balance at probe start).",
+        "- Prefix preservation is a first-class IEF requirement: static system/tools/base prefix byte-identical; dynamic task state only in a trailing block. Offline synthetic retention: stable-tail " + str(rep["prefix_preservation_first_class_requirement"]["synthetic_prefix_retention"]["stable_prefix_dynamic_tail"]) + " vs dynamic-in-first-system-block " + str(rep["prefix_preservation_first_class_requirement"]["synthetic_prefix_retention"]["dynamic_state_in_first_system_block"]) + "; provider-confirmed cache hits still require live measurement.",
     ]
     for u in rep["unresolved_billing_semantics"]:
         lines.append(f"- Unresolved: {u}")
@@ -766,10 +796,57 @@ def _has_cached_tokens_field(usage: Any) -> tuple[bool, int | None]:
     return False, None
 
 
+def _tool_call_checks(tcs: Any) -> dict[str, Any]:
+    """Validate structured tool-call shape and expected arguments for Q3."""
+    out: dict[str, Any] = {
+        "tool_call_names": [], "tool_call_present": False, "tool_call_structured": False,
+        "tool_arguments_valid": False, "tool_arguments_match_expected": False,
+    }
+    if not isinstance(tcs, list):
+        return out
+    for tc in tcs:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+        name = fn.get("name")
+        if isinstance(name, str) and name:
+            out["tool_call_names"].append(name)
+        if name != QUALIFICATION_TOOL_NAME:
+            continue
+        structured = isinstance(tc.get("id"), str) and bool(tc.get("id")) and tc.get("type") == "function"
+        raw = fn.get("arguments")
+        parsed: Any = None
+        valid = False
+        if isinstance(raw, dict):
+            parsed = raw
+            valid = True
+        elif isinstance(raw, str):
+            try:
+                parsed = json.loads(raw)
+                valid = isinstance(parsed, dict)
+            except Exception:
+                valid = False
+                parsed = None
+        if valid:
+            out["tool_arguments_valid"] = True
+            if structured:
+                out["tool_call_structured"] = True
+            if isinstance(parsed, dict) and parsed.get("value") == QUALIFICATION_TOOL_VALUE:
+                out["tool_arguments_match_expected"] = True
+    out["tool_call_present"] = bool(out["tool_call_names"])
+    return out
+
+
+def _text_reflects_tool_result(content: str) -> bool:
+    """Q4 check: the model's continuation reflects the value returned by the tool."""
+    return isinstance(content, str) and QUALIFICATION_TOOL_VALUE.lower() in content.lower()
+
+
 def _single_nonstream_probe(base_url: str, body: dict[str, Any], *, local_token: str, timeout: float) -> dict[str, Any]:
     started = time.monotonic()
     status, headers, raw = _http_post(base_url.rstrip("/") + "/chat/completions", body, timeout=timeout, local_token=local_token)
-    out: dict[str, Any] = {"http_status": status, "latency_ms": round((time.monotonic() - started) * 1000, 3), "response_bytes": len(raw)}
+    latency_ms = round((time.monotonic() - started) * 1000, 3)
+    out: dict[str, Any] = {"http_status": status, "latency_ms": latency_ms, "response_bytes": len(raw)}
     try:
         obj = json.loads(raw.decode("utf-8"))
     except Exception:
@@ -783,24 +860,36 @@ def _single_nonstream_probe(base_url: str, body: dict[str, Any], *, local_token:
             content = "".join(str(x.get("text", "")) for x in content if isinstance(x, dict))
         content = content if isinstance(content, str) else ""
         tcs = msg.get("tool_calls") if isinstance(msg, dict) and isinstance(msg.get("tool_calls"), list) else []
+        tc_info = _tool_call_checks(tcs)
         usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else None
         cached_present, cached_val = _has_cached_tokens_field(usage)
+        completion_tokens = usage.get("completion_tokens") if isinstance(usage, dict) and isinstance(usage.get("completion_tokens"), int) and not isinstance(usage.get("completion_tokens"), bool) else None
+        throughput = round(completion_tokens / (latency_ms / 1000.0), 3) if completion_tokens is not None and completion_tokens > 0 and latency_ms > 0 else None
         out.update({
             "checks": {
                 "http_200": True,
                 "text_nonempty": bool(content.strip()),
-                "tool_call_present": len(tcs) > 0,
-                "tool_name_matches": any(isinstance(tc, dict) and isinstance(tc.get("function"), dict) and tc["function"].get("name") == "record_qualification_probe" for tc in tcs),
+                "tool_call_present": tc_info["tool_call_present"],
+                "tool_name_matches": QUALIFICATION_TOOL_NAME in tc_info["tool_call_names"],
+                "tool_call_structured": tc_info["tool_call_structured"],
+                "tool_arguments_valid": tc_info["tool_arguments_valid"],
+                "tool_arguments_match_expected": tc_info["tool_arguments_match_expected"],
+                "tool_result_value_reflected": _text_reflects_tool_result(content),
                 "usage_fields_present": _usage_fields_present(usage),
                 "usage_consistent": _usage_consistent(usage),
                 "model_identity_echo": _model_echo_matches(obj.get("model")),
             },
             "content_chars": len(content),
-            "tool_call_names": [tc["function"].get("name") for tc in tcs if isinstance(tc, dict) and isinstance(tc.get("function"), dict)],
+            "tool_call_names": tc_info["tool_call_names"],
             "usage_fields": _safe_usage(usage),
             "cached_tokens_field_present": cached_present,
             "cached_tokens_value": cached_val,
             "model_echo": obj.get("model"),
+            "time_to_first_token_ms": None,
+            "ttft_measurement_scope": "not_measured_non_streaming_response",
+            "output_tokens": completion_tokens,
+            "generation_throughput_tokens_per_s": throughput,
+            "throughput_basis": "completion_tokens_over_total_request_latency_non_streaming",
         })
     else:
         out["checks"] = {"http_200": False}
@@ -866,6 +955,8 @@ def _probe_through_proxy(base_url: str, probe: dict[str, Any], *, local_token: s
             model_echo = None
             status = 0
             finish_reasons: list[str] = []
+            first_data_ms: float | None = None
+            first_text_ms: float | None = None
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     status = r.status
@@ -884,6 +975,9 @@ def _probe_through_proxy(base_url: str, probe: dict[str, Any], *, local_token: s
                         except Exception:
                             continue
                         chunks += 1
+                        now_ms = (time.monotonic() - started) * 1000.0
+                        if first_data_ms is None:
+                            first_data_ms = now_ms
                         if isinstance(obj, dict):
                             if obj.get("model"):
                                 model_echo = obj.get("model")
@@ -897,20 +991,37 @@ def _probe_through_proxy(base_url: str, probe: dict[str, Any], *, local_token: s
                                 delta = ch.get("delta") if isinstance(ch.get("delta"), dict) else {}
                                 c = delta.get("content")
                                 if isinstance(c, str):
+                                    if c and first_text_ms is None:
+                                        first_text_ms = now_ms
                                     text_parts.append(c)
             except urllib.error.HTTPError as e:
                 status = e.code
+            latency_ms = round((time.monotonic() - started) * 1000, 3)
+            ttft_ms = round(first_text_ms if first_text_ms is not None else first_data_ms, 3) if (first_text_ms is not None or first_data_ms is not None) else None
+            completion_tokens = usage.get("completion_tokens") if isinstance(usage, dict) and isinstance(usage.get("completion_tokens"), int) and not isinstance(usage.get("completion_tokens"), bool) else None
+            gen_elapsed_ms = (latency_ms - ttft_ms) if ttft_ms is not None else None
+            gen_throughput = round(completion_tokens / (gen_elapsed_ms / 1000.0), 3) if completion_tokens is not None and completion_tokens > 0 and gen_elapsed_ms is not None and gen_elapsed_ms > 0 else None
             result["http_status"] = status
-            result["latency_ms"] = round((time.monotonic() - started) * 1000, 3)
+            result["latency_ms"] = latency_ms
             result["stream_chunks_received"] = chunks
             result["stream_finish_reasons"] = finish_reasons
             result["content_chars"] = len("".join(text_parts))
             result["usage_fields"] = _safe_usage(usage)
+            result["time_to_first_token_ms"] = ttft_ms
+            result["ttft_measurement_scope"] = (
+                "time_from_request_start_to_first_streamed_text_delta" if first_text_ms is not None
+                else ("time_from_request_start_to_first_streamed_data_chunk" if first_data_ms is not None else "not_measured_no_stream_chunks")
+            )
+            result["output_tokens"] = completion_tokens
+            result["generation_throughput_tokens_per_s"] = gen_throughput
+            result["throughput_basis"] = "completion_tokens_over_time_from_first_streamed_text_to_stream_end"
             result["checks"] = {
                 "http_200": status == 200,
                 "stream_chunks_received": chunks > 0,
                 "text_nonempty": bool("".join(text_parts).strip()),
                 "terminal_finish_reason_received": bool(finish_reasons),
+                "ttft_measured": ttft_ms is not None and ttft_ms >= 0,
+                "generation_throughput_measured": gen_throughput is not None,
                 "usage_fields_present": _usage_fields_present(usage),
                 "usage_consistent": _usage_consistent(usage),
                 "model_identity_echo": _model_echo_matches(model_echo),
@@ -990,17 +1101,242 @@ def _safe_qualification_response(obj: Any) -> dict[str, Any]:
     }
 
 
+def _collect_json_values(obj: Any, key: str) -> list[Any]:
+    vals: list[Any] = []
+    if isinstance(obj, dict):
+        if key in obj and obj[key] is not None and isinstance(obj[key], (str, int, float)) and not isinstance(obj[key], bool):
+            vals.append(obj[key])
+        for v in obj.values():
+            vals.extend(_collect_json_values(v, key))
+    elif isinstance(obj, list):
+        for v in obj:
+            vals.extend(_collect_json_values(v, key))
+    return vals
+
+
+def _qualification_token_totals(entries: list[dict[str, Any]]) -> dict[str, int]:
+    tokens = {"fresh_input_tokens": 0, "cached_input_tokens": 0, "reasoning_tokens": 0,
+              "output_tokens": 0, "output_billed_tokens": 0}
+    for e in entries:
+        if not isinstance(e, dict) or e.get("status") != "settled":
+            continue
+        settlement = e.get("settlement") if isinstance(e.get("settlement"), dict) else {}
+        u = settlement.get("usage_summary") if isinstance(settlement.get("usage_summary"), dict) else None
+        if not isinstance(u, dict):
+            continue
+        for k in tokens:
+            v = u.get(k)
+            if isinstance(v, int) and not isinstance(v, bool):
+                tokens[k] += v
+    return tokens
+
+
+def _qualification_timing_metrics(probes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for p in probes:
+        if not isinstance(p, dict):
+            continue
+        if p.get("kind") == "repeated_prefix":
+            for i, r in enumerate(p.get("responses") or []):
+                if not isinstance(r, dict):
+                    continue
+                rows.append({
+                    "probe_id": f"{p.get('id')}#{i + 1}", "kind": p.get("kind"),
+                    "http_status": r.get("http_status"), "latency_ms": r.get("latency_ms"),
+                    "time_to_first_token_ms": r.get("time_to_first_token_ms"),
+                    "ttft_measurement_scope": r.get("ttft_measurement_scope"),
+                    "generation_throughput_tokens_per_s": r.get("generation_throughput_tokens_per_s"),
+                    "output_tokens": r.get("output_tokens"),
+                })
+        else:
+            rows.append({
+                "probe_id": p.get("id"), "kind": p.get("kind"), "http_status": p.get("http_status"),
+                "latency_ms": p.get("latency_ms"), "time_to_first_token_ms": p.get("time_to_first_token_ms"),
+                "ttft_measurement_scope": p.get("ttft_measurement_scope"),
+                "generation_throughput_tokens_per_s": p.get("generation_throughput_tokens_per_s"),
+                "output_tokens": p.get("output_tokens"),
+            })
+    return rows
+
+
+def _recommend_first_paired_experiment(actual_cost_inr: float, ledger_summary: dict[str, Any] | None,
+                                       wallet_after_inr: Any) -> dict[str, Any]:
+    """Recommendation only (never authorization) for the first paired coding pilot after Q6."""
+    settled = int((ledger_summary or {}).get("settled_requests") or 0)
+    actual = float(actual_cost_inr or 0.0)
+    avg = round(actual / settled, 6) if settled > 0 else None
+    request_bound = 2 * 24  # frozen smoke limits: 24 max_requests per run x 2 arms
+    per_cap = 0.20
+    worst = round(request_bound * per_cap, 6)
+    naive_linear = round(avg * request_bound, 6) if avg is not None else None
+    scaled_safety = round(avg * request_bound * 4, 6) if avg is not None else None
+    wallet_ok = isinstance(wallet_after_inr, (int, float)) and not isinstance(wallet_after_inr, bool) and wallet_after_inr >= 0
+    suggested = round(min(0.50, float(wallet_after_inr)), 2) if wallet_ok else 0.50
+    return {
+        "status": "recommendation_only_requires_separate_founder_approval_and_benchmark_gate_not_authorized",
+        "design": "one frozen smoke task (A01_pricing_rounding_half_up) x two arms (A_baseline then B_runtime_no_ief); preserve frozen order/accounting; no IEF-02 arm yet",
+        "frozen_requests_per_run_bound": 24,
+        "runs": 2,
+        "total_request_bound": request_bound,
+        "per_request_cap_inr": per_cap,
+        "worst_case_at_per_request_cap_inr": worst,
+        "qualification_settled_requests": settled,
+        "qualification_actual_cost_inr": round(actual, 6),
+        "qualification_avg_cost_per_request_inr": avg,
+        "naive_linear_scaling_inr": naive_linear,
+        "linear_with_4x_safety_factor_inr": scaled_safety,
+        "wallet_remaining_after_qualification_inr": float(wallet_after_inr) if wallet_ok else None,
+        "suggested_pilot_ceiling_inr": suggested,
+        "rationale": (
+            "Suggested pilot ceiling is the smaller of the founder's preferred below-₹0.50 target and the observed remaining wallet; "
+            "the hard ledger still enforces the per-request cap and cumulative ceiling. Qualification probes are tiny, so realistic "
+            "coding prompts may cost more; treat this as a bounded pilot recommendation rather than a forecast. Separate founder "
+            "approval and ATHELIA_LAB_ALLOW_VELONA_BENCHMARK=1 are still required and the full 18-entry campaign is NOT authorized by qualification."
+        ),
+    }
+
+
+def _qualification_request_evidence(entries: list[dict[str, Any]], probes: list[dict[str, Any]],
+                                    checks: dict[str, Any], ledger_summary: dict[str, Any] | None,
+                                    wallet_recon: dict[str, Any], recommendation: dict[str, Any]) -> dict[str, Any]:
+    by_id = {p.get("id"): p for p in probes if isinstance(p, dict)}
+    q3 = by_id.get("Q3_tool_calling") or {}
+    q4 = by_id.get("Q4_multi_turn_tool_result") or {}
+    models = sorted({str(m) for m in _collect_json_values(probes, "model_echo") if isinstance(m, str) and m})
+    return {
+        "successful_requests": int((ledger_summary or {}).get("settled_requests") or 0),
+        "failed_requests_conservative": int((ledger_summary or {}).get("unresolved_requests") or 0),
+        "budget_rejections_before_dispatch": int((ledger_summary or {}).get("rejections") or 0),
+        "actual_model_identities_returned": models,
+        "expected_model_identity": VELONA_DEFAULT_MODEL_ID,
+        "token_totals": _qualification_token_totals(entries),
+        "timing_metrics": _qualification_timing_metrics(probes),
+        "tool_call_correctness": {
+            "Q3_tool_call_present": bool((q3.get("checks") or {}).get("tool_call_present")),
+            "Q3_tool_call_structured": bool((q3.get("checks") or {}).get("tool_call_structured")),
+            "Q3_tool_arguments_valid": bool((q3.get("checks") or {}).get("tool_arguments_valid")),
+            "Q3_tool_arguments_match_expected": bool((q3.get("checks") or {}).get("tool_arguments_match_expected")),
+            "Q4_tool_result_value_reflected": bool((q4.get("checks") or {}).get("tool_result_value_reflected")),
+            "Q4_text_nonempty": bool((q4.get("checks") or {}).get("text_nonempty")),
+        },
+        "estimated_max_qualification_cost_inr": None,
+        "actual_calculated_cost_inr": float((ledger_summary or {}).get("settled_inr") or 0.0),
+        "conservative_unresolved_charge_inr": float((ledger_summary or {}).get("unresolved_conservative_charge_inr") or 0.0),
+        "observed_wallet_deduction_inr": wallet_recon.get("wallet_deduction_inr"),
+        "remaining_balance_inr": wallet_recon.get("wallet_after_inr"),
+        "first_paired_experiment_recommendation": recommendation,
+        "checks_q1_q5": {k: v for k, v in checks.items() if k.startswith(("Q1_", "Q2_", "Q3_", "Q4_", "Q5_"))},
+        "checks_q6": {"Q6_wallet_reconciliation": bool(checks.get("Q6_wallet_reconciliation"))},
+    }
+
+
+def _qualification_checks(probe_results: list[dict[str, Any]], ledger_summary: dict[str, Any] | None,
+                          acct: dict[str, Any], expected_probe_count: int) -> dict[str, Any]:
+    all_probes = len(probe_results) == expected_probe_count
+    by_id = {r["id"]: r for r in probe_results}
+    q1 = by_id.get("Q1_text_generation", {}).get("checks", {})
+    q2 = by_id.get("Q2_streaming", {}).get("checks", {})
+    q3 = by_id.get("Q3_tool_calling", {}).get("checks", {})
+    q4 = by_id.get("Q4_multi_turn_tool_result", {}).get("checks", {})
+    q5 = by_id.get("Q5_repeated_prefix_cache_reporting", {})
+    q5c = q5.get("checks", {})
+    return {
+        "Q1_text_generation_model_identity": bool(q1.get("text_nonempty")) and bool(q1.get("model_identity_echo")),
+        "Q2_streaming_terminal_usage": bool(q2.get("stream_chunks_received")) and bool(q2.get("terminal_finish_reason_received")) and bool(q2.get("text_nonempty")),
+        "Q2_ttft_measured": bool(q2.get("ttft_measured")),
+        "Q2_generation_throughput_measured": bool(q2.get("generation_throughput_measured")),
+        "Q3_structured_tool_calling": bool(q3.get("tool_call_present")) and bool(q3.get("tool_name_matches")) and bool(q3.get("tool_call_structured")) and bool(q3.get("tool_arguments_valid")) and bool(q3.get("tool_arguments_match_expected")),
+        "Q3_tool_arguments_valid_and_match_expected": bool(q3.get("tool_call_structured")) and bool(q3.get("tool_arguments_valid")) and bool(q3.get("tool_arguments_match_expected")),
+        "Q4_multi_turn_tool_result": bool(q4.get("text_nonempty")) and bool(q4.get("tool_result_value_reflected")),
+        "Q4_tool_result_value_reflected": bool(q4.get("tool_result_value_reflected")),
+        "Q5_repeated_prefix_usage_ok": bool(q5c.get("http_200")) and bool(q5c.get("usage_fields_present")),
+        "Q5_cache_reporting_observed": bool(q5.get("cache_reporting", {}).get("second_request_cached_tokens_field_present")),
+        "Q5_cache_reporting_supported": bool(q5c.get("cache_reporting_supported")),
+        "all_sequence_probes_http_200": all_probes and all(r.get("checks", {}).get("http_200") for r in probe_results),
+        "usage_reporting_all_probes_complete_consistent": all_probes and all(r.get("checks", {}).get("usage_fields_present") and r.get("checks", {}).get("usage_consistent") for r in probe_results),
+        "model_identity_all_probes": all_probes and all(r.get("checks", {}).get("model_identity_echo") for r in probe_results),
+        "streaming_ambiguous_check": bool(q2.get("usage_fields_present")) and bool(q2.get("usage_consistent")),
+        "Q6_wallet_reconciliation": False,
+        "within_ceiling": float((ledger_summary or {}).get("committed_inr") or 0.0) <= float(acct["limits"]["max_cumulative_spend_inr"]) and not bool((ledger_summary or {}).get("stopped", False)),
+    }
+
+
+def _build_qualification_report(evidence: dict[str, Any], ledger_doc: dict[str, Any] | None,
+                                ledger_summary: dict[str, Any] | None, checks: dict[str, Any],
+                                probes_passed: bool, qualification_passed: bool, wallet_recon: dict[str, Any],
+                                finalized: bool, finalized_at: str | None, evidence_sha: str,
+                                next_step: str) -> dict[str, Any]:
+    probes = evidence.get("probes") if isinstance(evidence.get("probes"), list) else []
+    entries = ledger_doc.get("entries", []) if isinstance(ledger_doc, dict) else []
+    actual_cost = float((ledger_summary or {}).get("settled_inr") or 0.0)
+    rec = _recommend_first_paired_experiment(actual_cost, ledger_summary, wallet_recon.get("wallet_after_inr"))
+    request_evidence = _qualification_request_evidence(entries, probes, checks, ledger_summary, wallet_recon, rec)
+    request_evidence["estimated_max_qualification_cost_inr"] = evidence.get("estimated_max_qualification_cost_inr")
+    return {
+        "schema_version": QUAL_SCHEMA,
+        "id": evidence.get("id"),
+        "started_at": evidence.get("started_at"),
+        "completed_at": evidence.get("completed_at"),
+        "finalized_at": finalized_at,
+        "qualification_finalized": finalized,
+        "data_classification": evidence.get("data_classification"),
+        "live_provider_contacted": evidence.get("live_provider_contacted"),
+        "provider": evidence.get("provider"),
+        "model": evidence.get("model"),
+        "model_identity_expected": evidence.get("model_identity_expected"),
+        "pricing_source": evidence.get("pricing_source"),
+        "price_verified": evidence.get("price_verified"),
+        "probes": probes,
+        "checks": checks,
+        "probes_passed": probes_passed,
+        "qualification_passed": qualification_passed,
+        "q6_wallet_reconciliation_required_for_full_pass": True,
+        "qualification_evidence_file": "qualification-evidence.json",
+        "qualification_evidence_sha256": evidence_sha,
+        "estimated_max_qualification_cost_inr": evidence.get("estimated_max_qualification_cost_inr"),
+        "qualification_ceiling_inr": evidence.get("qualification_ceiling_inr"),
+        "initial_spending_target_inr": evidence.get("initial_spending_target_inr"),
+        "actual_calculated_cost_inr": actual_cost,
+        "ledger": ledger_summary,
+        "wallet_reconciliation": wallet_recon,
+        "proxy_events_count": evidence.get("proxy_events_count"),
+        "automatic_provider_fallback": False,
+        "max_retries": 0,
+        "stop_condition_triggered": bool((ledger_summary or {}).get("stopped")) or not probes_passed,
+        "actual_request_evidence": request_evidence,
+        "first_paired_experiment_recommendation": rec,
+        "next_step": next_step,
+        "notes": [
+            "Credentials are env-only and never persisted in this report or proxy logs.",
+            "No upstream retries or fallback; first failure stops remaining probes.",
+            "Two-stage qualification: Q1-Q5 evidence is immutable; Q6 reconciliation is finalized later with explicit observed after-wallet balance and never repeats paid requests.",
+            "Unknown cached-input/reasoning rates charged conservatively; wallet reconciliation is unavailable unless explicit before/after balances were supplied.",
+        ],
+    }
+
+
 def run_qualification(*, out_dir: str | Path | None = None, upstream_base_url: str | None = None,
-                      wallet_before_inr: float | None = None, wallet_after_inr: float | None = None,
-                      timeout: float = 60.0) -> dict[str, Any]:
-    """Run the tiny qualification probes through the loopback proxy.
+                      wallet_before_inr: float | None = None, timeout: float = 60.0) -> dict[str, Any]:
+    """Stage 1: run Q1-Q5 probes through the loopback proxy and persist immutable evidence.
 
     Fail-closed: requires both live gates and credential env; for offline validation tests a
-    loopback upstream URL may be supplied (config validation still requires gates/credential env).
-    No automatic retries or fallback. Stops immediately on first failed probe/budget rejection.
+    loopback upstream URL may be supplied. No retries/fallback. The after-wallet balance is NOT
+    accepted here (it cannot be observed until after the requests complete); Q6 is finalized later
+    via ``finalize_qualification`` without repeating paid requests.
     """
     out = Path(out_dir).expanduser().resolve() if out_dir else Path(tempfile.mkdtemp(prefix="athelia-velona-qual-"))
     out.mkdir(parents=True, exist_ok=True)
+    evidence_path = out / "qualification-evidence.json"
+    if evidence_path.exists():
+        raise ConfigError(
+            "qualification evidence already exists in this directory; refusing to overwrite paid evidence. "
+            "Use finalize-qualification with the observed wallet balances, or choose a new out-dir."
+        )
+    wallet_before_obs: float | None = None
+    if wallet_before_inr is not None:
+        if not isinstance(wallet_before_inr, (int, float)) or isinstance(wallet_before_inr, bool) or wallet_before_inr < 0:
+            raise ConfigError("wallet_before_inr must be a non-negative observed balance")
+        wallet_before_obs = float(wallet_before_inr)
     plan = qualification_plan()
     provider = provider_config(base_url=upstream_base_url or VELONA_DEFAULT_BASE_URL)
     acct = copy.deepcopy(plan["accounting"])
@@ -1014,7 +1350,6 @@ def run_qualification(*, out_dir: str | Path | None = None, upstream_base_url: s
     doc["task_suite_version"] = "1.0.0"
     doc["repository_fixture_revision"] = "pricing_repo-r1"
     norm = normalize_experiment(doc)
-    # Replace normalized provider/accounting in eligibility view; normalize already validated base URL.
     ensure_provider_authorized(norm)
     key_env = provider["api_key_env"]
     key_val = os.environ.get(key_env)
@@ -1091,76 +1426,161 @@ def run_qualification(*, out_dir: str | Path | None = None, upstream_base_url: s
             proxy_err.close()
         except Exception:
             pass
+    completed_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     events = read_jsonl(event_log) if event_log.is_file() else []
     ledger_doc = read_json(ledger_path) if ledger_path.is_file() else None
     ledger_summary = inr.summarize_ledger_doc(ledger_doc) if isinstance(ledger_doc, dict) else None
     entries = ledger_doc.get("entries", []) if isinstance(ledger_doc, dict) else []
-    wallet_recon = inr.reconcile_wallet(entries, wallet_before_inr=wallet_before_inr, wallet_after_inr=wallet_after_inr)
-    all_probes = len(probe_results) == len(plan["probes"])
-    by_id = {r["id"]: r for r in probe_results}
-    wallet_ok = wallet_recon.get("status") == "reconciled"
-    # Q6 is an explicit pre-arm gate: allow probe pass to be reported separately when wallet
-    # statement is unavailable, but qualification_passed requires reconciled wallet evidence.
-    checks = {
-        "Q1_text_generation_model_identity": bool(by_id.get("Q1_text_generation", {}).get("checks", {}).get("text_nonempty")) and bool(by_id.get("Q1_text_generation", {}).get("checks", {}).get("model_identity_echo")),
-        "Q2_streaming_terminal_usage": bool(by_id.get("Q2_streaming", {}).get("checks", {}).get("stream_chunks_received")) and bool(by_id.get("Q2_streaming", {}).get("checks", {}).get("terminal_finish_reason_received")) and bool(by_id.get("Q2_streaming", {}).get("checks", {}).get("text_nonempty")),
-        "Q3_structured_tool_calling": bool(by_id.get("Q3_tool_calling", {}).get("checks", {}).get("tool_call_present")) and bool(by_id.get("Q3_tool_calling", {}).get("checks", {}).get("tool_name_matches")),
-        "Q4_multi_turn_tool_result": bool(by_id.get("Q4_multi_turn_tool_result", {}).get("checks", {}).get("text_nonempty")),
-        "Q5_repeated_prefix_usage_ok": bool(by_id.get("Q5_repeated_prefix_cache_reporting", {}).get("checks", {}).get("http_200")) and bool(by_id.get("Q5_repeated_prefix_cache_reporting", {}).get("checks", {}).get("usage_fields_present")),
-        "Q5_cache_reporting_observed": bool(by_id.get("Q5_repeated_prefix_cache_reporting", {}).get("cache_reporting", {}).get("second_request_cached_tokens_field_present")),
-        "Q5_cache_reporting_supported": bool(by_id.get("Q5_repeated_prefix_cache_reporting", {}).get("checks", {}).get("cache_reporting_supported")),
-        "all_sequence_probes_http_200": all_probes and all(r.get("checks", {}).get("http_200") for r in probe_results),
-        "usage_reporting_all_probes_complete_consistent": all_probes and all(r.get("checks", {}).get("usage_fields_present") and r.get("checks", {}).get("usage_consistent") for r in probe_results),
-        "model_identity_all_probes": all_probes and all(r.get("checks", {}).get("model_identity_echo") for r in probe_results),
-        "streaming_ambiguous_check": bool(by_id.get("Q2_streaming", {}).get("checks", {}).get("usage_fields_present")) and bool(by_id.get("Q2_streaming", {}).get("checks", {}).get("usage_consistent")),
-        "Q6_wallet_reconciliation": wallet_ok,
-        "within_ceiling": (ledger_summary or {}).get("committed_inr", 0.0) <= acct["limits"]["max_cumulative_spend_inr"] and not (ledger_summary or {}).get("stopped", False),
-    }
-    required_checks = [
-        "Q1_text_generation_model_identity", "Q2_streaming_terminal_usage", "Q3_structured_tool_calling",
-        "Q4_multi_turn_tool_result", "Q5_repeated_prefix_usage_ok", "all_sequence_probes_http_200",
-        "usage_reporting_all_probes_complete_consistent", "model_identity_all_probes",
-        "streaming_ambiguous_check", "within_ceiling",
-    ]
-    probes_passed = all(checks[k] for k in required_checks)
-    passed = probes_passed and wallet_ok
-    next_step = ("proceed_to_approved_arm_request_after_founder_approval" if passed else
-                 ("STOP: supply explicit wallet before/after INR balances for Q6 reconciliation before arms" if probes_passed and not wallet_ok
-                  else "STOP: do not run benchmark arms until qualification failure is resolved"))
-    actual_cost = (ledger_summary or {}).get("settled_inr", 0.0)
-    report = {
-        "schema_version": QUAL_SCHEMA,
-        "id": plan["id"], "started_at": started_iso,
-        "completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    checks = _qualification_checks(probe_results, ledger_summary, acct, len(plan["probes"]))
+    probes_passed = all(bool(checks.get(k)) for k in QUALIFICATION_REQUIRED_CHECKS)
+    actual_cost = float((ledger_summary or {}).get("settled_inr") or 0.0)
+    evidence_files: dict[str, Any] = {}
+    for key, path in (("ledger", ledger_path), ("proxy_log", event_log), ("proxy_config", cfg_path)):
+        evidence_files[key] = {
+            "path": path.name,
+            "exists": path.is_file(),
+            "bytes": path.stat().st_size if path.is_file() else None,
+            "sha256": sha256_file(path) if path.is_file() else None,
+        }
+    evidence_doc = {
+        "schema_version": QUAL_EVIDENCE_SCHEMA,
+        "id": plan["id"],
+        "created_at": completed_iso,
+        "started_at": started_iso,
+        "completed_at": completed_iso,
         "data_classification": "live_provider_qualification" if upstream_base_url is None else "offline_loopback_validation_of_live_path",
         "live_provider_contacted": upstream_base_url is None,
-        "provider": provider, "model": model_config(),
+        "provider": provider,
+        "model": model_config(),
         "model_identity_expected": VELONA_DEFAULT_MODEL_ID,
-        "pricing_source": acct["pricing_source"], "price_verified": acct["price_verified"],
+        "pricing_source": acct["pricing_source"],
+        "price_verified": acct["price_verified"],
+        "accounting": acct,
         "probes": probe_results,
-        "checks": checks,
+        "checks_probes_only": checks,
         "probes_passed": probes_passed,
-        "qualification_passed": passed,
-        "q6_wallet_reconciliation_required_for_full_pass": True,
         "estimated_max_qualification_cost_inr": plan["estimated_max_qualification_cost_inr"],
         "qualification_ceiling_inr": plan["qualification_ceiling_inr"],
         "initial_spending_target_inr": plan["initial_spending_target_inr"],
         "actual_calculated_cost_inr": actual_cost,
-        "ledger": ledger_summary,
-        "wallet_reconciliation": wallet_recon,
+        "ledger_summary_at_probe_end": ledger_summary,
+        "wallet_before_observed_inr": wallet_before_obs,
+        "evidence_files": evidence_files,
         "proxy_events_count": len(events),
-        "automatic_provider_fallback": False,
-        "max_retries": 0,
-        "stop_condition_triggered": bool((ledger_summary or {}).get("stopped")) or not probes_passed,
-        "next_step": next_step,
-        "notes": [
-            "Credentials are env-only and never persisted in this report or proxy logs.",
-            "No upstream retries or fallback; first failure stops remaining probes.",
-            "Unknown cached-input/reasoning rates charged conservatively; wallet reconciliation is unavailable unless explicit before/after balances were supplied.",
-        ],
+        "stop_condition_triggered_at_probe_end": bool((ledger_summary or {}).get("stopped")) or not probes_passed,
+        "note": "Immutable stage-1 Q1-Q5 qualification evidence. Q6 after-wallet balance must be supplied later to finalize-qualification; never predict the after balance at probe start.",
     }
+    atomic_write_json(evidence_path, evidence_doc)
+    evidence_sha = sha256_file(evidence_path)
+    wallet_recon = inr.reconcile_wallet(entries, wallet_before_inr=wallet_before_obs, wallet_after_inr=None)
+    if wallet_before_obs is not None:
+        wallet_recon["status"] = "pending_after_balance"
+        wallet_recon["reason"] = "observed_after_wallet_balance_not_yet_supplied"
+        wallet_recon["next_step"] = "run finalize-qualification with the observed updated wallet balance; do not rerun paid probes"
+    next_step = (
+        "run finalize-qualification with observed wallet before/after balances for Q6 (stage 1 probes passed; no paid retries)"
+        if probes_passed else "STOP: do not run benchmark arms until qualification failure is resolved"
+    )
+    report = _build_qualification_report(evidence_doc, ledger_doc, ledger_summary, checks, probes_passed, False,
+                                         wallet_recon, False, None, evidence_sha, next_step)
     atomic_write_json(out / "qualification-report.json", report)
     (out / "qualification-report.md").write_text(_render_qualification_md(report), encoding="utf-8", newline="\n")
+    return report
+
+
+def finalize_qualification(qualification_dir: str | Path, *, wallet_before_inr: float | None = None,
+                           wallet_after_inr: float | None = None, tolerance_inr: float = 0.01) -> dict[str, Any]:
+    """Stage 2: finalize Q6 wallet reconciliation against original ledger without repeating paid requests.
+
+    Requires explicit observed wallet before/after balances (before may come from stage-1 evidence
+    if it was recorded before probes). Missing wallet evidence raises and leaves qualification
+    unverified. Evidence file hashes are verified before finalizing; finalized reports are immutable.
+    """
+    out = Path(qualification_dir).expanduser().resolve()
+    evidence_path = out / "qualification-evidence.json"
+    if not evidence_path.is_file():
+        raise ConfigError(f"qualification evidence file not found: {evidence_path}")
+    evidence = read_json(evidence_path)
+    if not isinstance(evidence, dict) or evidence.get("schema_version") != QUAL_EVIDENCE_SCHEMA:
+        raise ConfigError("qualification evidence has invalid schema")
+    evidence_files = evidence.get("evidence_files") if isinstance(evidence.get("evidence_files"), dict) else {}
+    verified_paths: dict[str, Path] = {}
+    for key in ("ledger", "proxy_log", "proxy_config"):
+        meta = evidence_files.get(key) if isinstance(evidence_files.get(key), dict) else {}
+        rel = meta.get("path")
+        if not isinstance(rel, str) or not rel or Path(rel).name != rel:
+            raise ConfigError(f"qualification evidence file metadata invalid for {key}")
+        p = out / rel
+        if not p.is_file():
+            raise ConfigError(f"qualification evidence file missing: {rel}")
+        expected = meta.get("sha256")
+        if not isinstance(expected, str) or sha256_file(p) != expected:
+            raise ConfigError(f"qualification evidence integrity check failed for {rel}")
+        verified_paths[key] = p
+    ledger_doc = read_json(verified_paths["ledger"])
+    if not isinstance(ledger_doc, dict) or ledger_doc.get("schema_version") != inr.LEDGER_SCHEMA:
+        raise ConfigError("qualification ledger file has invalid schema")
+    ledger_summary = inr.summarize_ledger_doc(ledger_doc)
+    actual_cost = float((ledger_summary or {}).get("settled_inr") or 0.0)
+    ev_cost = evidence.get("actual_calculated_cost_inr")
+    if isinstance(ev_cost, (int, float)) and not isinstance(ev_cost, bool) and abs(float(ev_cost) - actual_cost) > 1e-6:
+        raise ConfigError("qualification ledger cost does not match persisted stage-1 evidence")
+
+    def _num(v: Any) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    ev_before = evidence.get("wallet_before_observed_inr")
+    if wallet_before_inr is not None:
+        if not _num(wallet_before_inr) or float(wallet_before_inr) < 0:
+            raise ConfigError("wallet_before_inr must be a non-negative observed balance")
+        if _num(ev_before) and abs(float(ev_before) - float(wallet_before_inr)) > 1e-9:
+            raise ConfigError("wallet_before_inr differs from the pre-request wallet balance recorded in stage-1 evidence")
+        before = float(wallet_before_inr)
+    elif _num(ev_before):
+        before = float(ev_before)
+    else:
+        raise ConfigError("observed wallet_before_inr is required for Q6 reconciliation; missing wallet evidence remains unverified")
+    if wallet_after_inr is None or not _num(wallet_after_inr) or float(wallet_after_inr) < 0:
+        raise ConfigError("observed wallet_after_inr is required for Q6 reconciliation; missing wallet evidence remains unverified (no paid probes were rerun)")
+    after = float(wallet_after_inr)
+    if not _num(tolerance_inr) or float(tolerance_inr) < 0:
+        raise ConfigError("tolerance_inr must be a non-negative number")
+    tol = float(tolerance_inr)
+
+    report_path = out / "qualification-report.json"
+    existing = read_json(report_path) if report_path.is_file() else None
+    if isinstance(existing, dict) and existing.get("qualification_finalized") is True:
+        old_w = existing.get("wallet_reconciliation") if isinstance(existing.get("wallet_reconciliation"), dict) else {}
+        if old_w.get("wallet_before_inr") == before and old_w.get("wallet_after_inr") == after and float(old_w.get("tolerance_inr", 0.01)) == tol:
+            return existing
+        raise ConfigError("qualification report is already finalized and immutable; refusing to overwrite with different wallet values")
+
+    recon = inr.reconcile_wallet(ledger_doc.get("entries", []), wallet_before_inr=before, wallet_after_inr=after, tolerance_inr=tol)
+    checks = dict(evidence.get("checks_probes_only") or {})
+    checks["Q6_wallet_reconciliation"] = recon.get("status") == "reconciled"
+    probes_passed = bool(evidence.get("probes_passed")) and all(bool(checks.get(k)) for k in QUALIFICATION_REQUIRED_CHECKS)
+    qualification_passed = probes_passed and bool(recon.get("reconciled"))
+    finalized_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    next_step = (
+        "proceed_to_separate_benchmark_spending_approval_request" if qualification_passed else
+        ("STOP: wallet deduction mismatch; do not run benchmark arms" if probes_passed else "STOP: do not run benchmark arms until qualification failure is resolved")
+    )
+    evidence_sha = sha256_file(evidence_path)
+    report = _build_qualification_report(evidence, ledger_doc, ledger_summary, checks, probes_passed,
+                                         qualification_passed, recon, True, finalized_at, evidence_sha, next_step)
+    atomic_write_json(report_path, report)
+    (out / "qualification-report.md").write_text(_render_qualification_md(report), encoding="utf-8", newline="\n")
+    atomic_write_json(out / "qualification-finalization.json", {
+        "schema_version": "athelia.velona.qualification_finalization.v1",
+        "qualification_dir": str(out),
+        "finalized_at": finalized_at,
+        "qualification_passed": qualification_passed,
+        "wallet_reconciliation": recon,
+        "ledger_sha256": sha256_file(verified_paths["ledger"]),
+        "proxy_log_sha256": sha256_file(verified_paths["proxy_log"]),
+        "evidence_sha256": evidence_sha,
+        "paid_requests_repeated": 0,
+    })
     return report
 
 
@@ -1169,36 +1589,70 @@ def _probe_specific_pass(probe_id: str, checks: dict[str, Any]) -> bool:
     if probe_id == "Q1_text_generation":
         return bool(checks.get("text_nonempty") and common)
     if probe_id == "Q2_streaming":
-        return bool(checks.get("stream_chunks_received") and checks.get("terminal_finish_reason_received") and checks.get("text_nonempty") and common)
+        return bool(checks.get("stream_chunks_received") and checks.get("terminal_finish_reason_received") and checks.get("text_nonempty") and checks.get("ttft_measured") and common)
     if probe_id == "Q3_tool_calling":
-        return bool(checks.get("tool_call_present") and checks.get("tool_name_matches") and common)
+        return bool(checks.get("tool_call_present") and checks.get("tool_name_matches") and checks.get("tool_call_structured") and checks.get("tool_arguments_valid") and checks.get("tool_arguments_match_expected") and common)
     if probe_id == "Q4_multi_turn_tool_result":
-        return bool(checks.get("text_nonempty") and common)
+        return bool(checks.get("text_nonempty") and checks.get("tool_result_value_reflected") and common)
     if probe_id == "Q5_repeated_prefix_cache_reporting":
         return bool(checks.get("usage_fields_present") and checks.get("usage_consistent") and checks.get("model_identity_echo"))
     return all(v is True for v in checks.values() if isinstance(v, bool))
 
 
 def _render_qualification_md(rep: dict[str, Any]) -> str:
+    w = rep.get("wallet_reconciliation") or {}
+    ev = rep.get("actual_request_evidence") or {}
+    rec = rep.get("first_paired_experiment_recommendation") or {}
     lines = [
         "# Velona Phase-02 qualification report",
         "",
-        f"- Classification: **{rep['data_classification']}**",
-        f"- Passed: **{rep['qualification_passed']}**",
-        f"- Provider: `{rep['provider']['id']}` / model `{rep['model_identity_expected']}`",
-        f"- Estimated max qualification cost: **₹{rep['estimated_max_qualification_cost_inr']:.6f}** (ceiling ₹{rep['qualification_ceiling_inr']:.2f})",
-        f"- Actual calculated cost: **₹{rep['actual_calculated_cost_inr']:.6f}**",
-        f"- Wallet reconciliation: `{rep['wallet_reconciliation']['status']}`",
+        f"- Classification: **{rep.get('data_classification')}**",
+        f"- Qualification finalized: **{rep.get('qualification_finalized')}**" + (f" at {rep.get('finalized_at')}" if rep.get("finalized_at") else ""),
+        f"- Passed: **{rep.get('qualification_passed')}** (probes passed: **{rep.get('probes_passed')}**)",
+        f"- Provider: `{(rep.get('provider') or {}).get('id')}` / model `{rep.get('model_identity_expected')}`",
+        f"- Estimated max qualification cost: **₹{float(rep.get('estimated_max_qualification_cost_inr') or 0.0):.6f}** (ceiling ₹{float(rep.get('qualification_ceiling_inr') or 0.0):.2f}; preferred target ₹{float(rep.get('initial_spending_target_inr') or 0.0):.2f})",
+        f"- Actual calculated cost: **₹{float(rep.get('actual_calculated_cost_inr') or 0.0):.6f}**; conservative unresolved charge: **₹{float(ev.get('conservative_unresolved_charge_inr') or 0.0):.6f}**",
+        f"- Wallet reconciliation: `{w.get('status')}`; observed deduction: `{w.get('wallet_deduction_inr')}`; remaining balance: `{w.get('wallet_after_inr')}`; variance: `{w.get('variance_inr')}`",
+        f"- Qualification evidence SHA-256: `{rep.get('qualification_evidence_sha256')}`",
         "",
         "## Checks",
         "",
     ]
-    for k, v in rep["checks"].items():
+    for k, v in (rep.get("checks") or {}).items():
         lines.append(f"- {k}: **{v}**")
-    lines += ["", "## Probes", "", "| Probe | Kind | HTTP | Latency ms | Checks | Usage |", "|---|---|---:|---:|---|---|"]
-    for p in rep["probes"]:
-        lines.append(f"| {p['id']} | {p['kind']} | {p.get('http_status')} | {p.get('latency_ms')} | `{p.get('checks')}` | `{p.get('usage_fields')}` |")
-    lines += ["", f"**Next step:** {rep['next_step']}", ""]
+    lines += [
+        "", "## Actual Q1–Q6 request evidence", "",
+        f"- Successful settled requests: {ev.get('successful_requests')}; failed conservative requests: {ev.get('failed_requests_conservative')}; budget rejections before dispatch: {ev.get('budget_rejections_before_dispatch')}",
+        f"- Actual model identities returned: {ev.get('actual_model_identities_returned')} (expected `{ev.get('expected_model_identity')}`)",
+        f"- Token totals: `{ev.get('token_totals')}`",
+        f"- Tool-call correctness: `{ev.get('tool_call_correctness')}`",
+        f"- Observed wallet deduction: `{ev.get('observed_wallet_deduction_inr')}`; remaining balance: `{ev.get('remaining_balance_inr')}`",
+        "", "## Probes (latency, TTFT, throughput, usage)", "",
+        "| Probe | Kind | HTTP | Latency ms | TTFT ms | Generation tok/s | Output tokens | Checks |",
+        "|---|---|---:|---:|---:|---:|---:|---|",
+    ]
+    timing_by_id = {}
+    for row in ev.get("timing_metrics") or []:
+        if isinstance(row, dict):
+            timing_by_id[row.get("probe_id")] = row
+    for p in rep.get("probes") or []:
+        t = timing_by_id.get(p.get("id"), {})
+        lines.append(
+            f"| {p.get('id')} | {p.get('kind')} | {p.get('http_status')} | {p.get('latency_ms')} | "
+            f"{t.get('time_to_first_token_ms')} | {t.get('generation_throughput_tokens_per_s')} | "
+            f"{t.get('output_tokens')} | `{p.get('checks')}` |"
+        )
+    lines += [
+        "", "## Recommended first paired coding experiment (recommendation only; NOT authorized)", "",
+        f"- Status: `{rec.get('status')}`",
+        f"- Design: {rec.get('design')}",
+        f"- Qualification actual cost: ₹{float(rec.get('qualification_actual_cost_inr') or 0.0):.6f} over {rec.get('qualification_settled_requests')} settled request(s); average ₹{rec.get('qualification_avg_cost_per_request_inr')} / request",
+        f"- Request bound: {rec.get('total_request_bound')} (2 arms × {rec.get('frozen_requests_per_run_bound')} max requests); hard worst-case at per-request cap ₹{rec.get('per_request_cap_inr')}: ₹{rec.get('worst_case_at_per_request_cap_inr')}",
+        f"- Naive linear scaling: ₹{rec.get('naive_linear_scaling_inr')}; linear with 4× safety factor: ₹{rec.get('linear_with_4x_safety_factor_inr')} (probes are tiny; not a forecast)",
+        f"- Suggested pilot ceiling: **₹{rec.get('suggested_pilot_ceiling_inr')}**; separate founder approval + benchmark gate still required; full 18-entry campaign NOT authorized",
+        f"- Rationale: {rec.get('rationale')}",
+        "", f"**Next step:** {rep.get('next_step')}", "",
+    ]
     return "\n".join(lines)
 
 
@@ -1220,11 +1674,16 @@ def validate_qualification_report(report_path: str | Path) -> dict[str, Any]:
         raise ConfigError("qualification report must be a JSON object")
     if doc.get("schema_version") != QUAL_SCHEMA:
         problems.append("schema_version mismatch")
+    if doc.get("qualification_finalized") is not True:
+        problems.append("qualification report is not finalized (run finalize-qualification with observed Q6 wallet balances)")
     if doc.get("qualification_passed") is not True:
         problems.append("qualification_passed is not true")
     if doc.get("probes_passed") is not True:
         problems.append("probes_passed is not true")
     checks = doc.get("checks") if isinstance(doc.get("checks"), dict) else {}
+    for key in ("Q3_tool_arguments_valid_and_match_expected", "Q4_tool_result_value_reflected", "Q2_ttft_measured"):
+        if checks.get(key) is not True:
+            problems.append(f"{key} is not true")
     if checks.get("Q6_wallet_reconciliation") is not True:
         problems.append("Q6_wallet_reconciliation is not true")
     wallet = doc.get("wallet_reconciliation") if isinstance(doc.get("wallet_reconciliation"), dict) else {}

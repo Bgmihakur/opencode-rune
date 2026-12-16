@@ -729,15 +729,23 @@ class VelonaProxyTests(unittest.TestCase):
 
 
 def live_qualification_report() -> dict:
+    checks = {k: True for k in phase2.QUALIFICATION_REQUIRED_CHECKS}
+    checks.update({
+        "Q6_wallet_reconciliation": True,
+        "Q3_tool_arguments_valid_and_match_expected": True,
+        "Q4_tool_result_value_reflected": True,
+        "Q2_ttft_measured": True,
+    })
     return {
         "schema_version": phase2.QUAL_SCHEMA,
+        "qualification_finalized": True,
         "data_classification": "live_provider_qualification",
         "live_provider_contacted": True,
         "model_identity_expected": phase2.VELONA_DEFAULT_MODEL_ID,
         "provider": phase2.provider_config(),
         "probes_passed": True,
         "qualification_passed": True,
-        "checks": {"Q1_text_generation_model_identity": True, "Q6_wallet_reconciliation": True},
+        "checks": checks,
         "wallet_reconciliation": {"status": "reconciled", "reconciled": True},
         "stop_condition_triggered": False,
     }
@@ -753,7 +761,10 @@ class ArmGateAndSequenceTests(unittest.TestCase):
             bad_cases = {
                 "missing": None,
                 "loopback": {**live_qualification_report(), "data_classification": "offline_loopback_validation_of_live_path", "live_provider_contacted": False},
+                "not_finalized": {**live_qualification_report(), "qualification_finalized": False},
                 "not_passed": {**live_qualification_report(), "qualification_passed": False},
+                "weak_q3_args": {**live_qualification_report(), "checks": {**live_qualification_report()["checks"], "Q3_tool_arguments_valid_and_match_expected": False}},
+                "weak_q4_result": {**live_qualification_report(), "checks": {**live_qualification_report()["checks"], "Q4_tool_result_value_reflected": False}},
                 "q6_missing": {**live_qualification_report(), "checks": {"Q6_wallet_reconciliation": False}, "wallet_reconciliation": {"status": "unavailable_no_wallet_statement", "reconciled": None}},
                 "wallet_mismatch": {**live_qualification_report(), "wallet_reconciliation": {"status": "mismatch", "reconciled": False}},
                 "wrong_model": {**live_qualification_report(), "model_identity_expected": "other/model"},
@@ -847,7 +858,30 @@ class ArmGateAndSequenceTests(unittest.TestCase):
 
 
 class QualificationOfflineTests(unittest.TestCase):
-    def test_qualification_probes_and_wallet_reconciliation_offline_loopback(self):
+    def test_q3_tool_argument_and_q4_tool_result_validation_helpers(self):
+        good = [{"id": "call_1", "type": "function", "function": {"name": "record_qualification_probe", "arguments": json.dumps({"value": "athelia-phase2"})}}]
+        info = phase2._tool_call_checks(good)
+        self.assertTrue(info["tool_call_present"])
+        self.assertTrue(info["tool_call_structured"])
+        self.assertTrue(info["tool_arguments_valid"])
+        self.assertTrue(info["tool_arguments_match_expected"])
+        wrong = [{"id": "call_1", "type": "function", "function": {"name": "record_qualification_probe", "arguments": json.dumps({"value": "wrong-value"})}}]
+        wi = phase2._tool_call_checks(wrong)
+        self.assertTrue(wi["tool_arguments_valid"])
+        self.assertFalse(wi["tool_arguments_match_expected"])
+        malformed = [{"id": "call_1", "type": "function", "function": {"name": "record_qualification_probe", "arguments": "{not-json"}}]
+        mi = phase2._tool_call_checks(malformed)
+        self.assertFalse(mi["tool_arguments_valid"])
+        self.assertFalse(mi["tool_call_structured"])
+        self.assertFalse(mi["tool_arguments_match_expected"])
+        untyped = [{"id": "call_1", "function": {"name": "record_qualification_probe", "arguments": {"value": "athelia-phase2"}}}]
+        self.assertFalse(phase2._tool_call_checks(untyped)["tool_call_structured"])
+        self.assertTrue(phase2._text_reflects_tool_result("Recorded value athelia-phase2."))
+        self.assertTrue(phase2._text_reflects_tool_result("Confirmed: ATHELIA-PHASE2"))
+        self.assertFalse(phase2._text_reflects_tool_result("The tool was used successfully."))
+        self.assertFalse(phase2._text_reflects_tool_result(""))
+
+    def test_qualification_two_stage_probes_and_deferred_wallet_finalization(self):
         root = Path(tempfile.mkdtemp(prefix="velona-qual-test-"))
         try:
             steps = [
@@ -857,20 +891,77 @@ class QualificationOfflineTests(unittest.TestCase):
             with scripted_mock(steps) as (up_port, up_root, up_log):
                 with env_guard({"ATHELIA_LAB_ALLOW_LIVE": "1", VELONA_LIVE_AUTHORIZATION_ENV: "1", "VELONA_API_KEY": DUMMY_KEY}):
                     rep = phase2.run_qualification(out_dir=root / "out", upstream_base_url=f"http://127.0.0.1:{up_port}/v1",
-                                                   wallet_before_inr=36.0, wallet_after_inr=36.0, timeout=20)
+                                                   wallet_before_inr=36.0, timeout=20)
+            # Stage 1: Q1-Q5 pass, immutable evidence written, Q6 pending, not yet passed/finalized.
             self.assertTrue(rep["probes_passed"], rep["checks"])
-            self.assertTrue(rep["qualification_passed"], rep["checks"])
-            self.assertEqual([p["id"] for p in rep["probes"]], [
+            self.assertFalse(rep["qualification_finalized"])
+            self.assertFalse(rep["qualification_passed"])
+            self.assertEqual(rep["wallet_reconciliation"]["status"], "pending_after_balance")
+            self.assertEqual(rep["checks"]["Q6_wallet_reconciliation"], False)
+            self.assertIn("finalize-qualification", rep["next_step"])
+            evidence_path = root / "out" / "qualification-evidence.json"
+            self.assertTrue(evidence_path.is_file())
+            evidence_before = evidence_path.read_bytes()
+            ledger_before = (root / "out" / "velona-qualification-ledger.json").read_bytes()
+            proxy_log_before = (root / "out" / "velona-qualification-proxy.jsonl").read_bytes()
+            with self.assertRaises(ConfigError):
+                phase2.validate_qualification_report(root / "out" / "qualification-report.json")
+            # Stage 2: finalize with actual observed after balance; no paid requests repeated.
+            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            self.assertTrue(fin["qualification_finalized"])
+            self.assertTrue(fin["qualification_passed"], fin["checks"])
+            self.assertEqual(fin["wallet_reconciliation"]["status"], "reconciled")
+            self.assertEqual(fin["checks"]["Q6_wallet_reconciliation"], True)
+            self.assertEqual(evidence_path.read_bytes(), evidence_before, "evidence must remain immutable")
+            self.assertEqual((root / "out" / "velona-qualification-ledger.json").read_bytes(), ledger_before,
+                             "finalize must not repeat paid requests or alter ledger")
+            self.assertEqual((root / "out" / "velona-qualification-proxy.jsonl").read_bytes(), proxy_log_before)
+            # Idempotent repeat with identical observed values returns same finalized report.
+            fin2 = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            self.assertEqual(fin2["finalized_at"], fin["finalized_at"])
+            # Different wallet values cannot overwrite immutable final report.
+            with self.assertRaises(ConfigError):
+                phase2.finalize_qualification(root / "out", wallet_after_inr=35.0)
+            self.assertEqual([p["id"] for p in fin["probes"]], [
                 "Q1_text_generation", "Q2_streaming", "Q3_tool_calling",
                 "Q4_multi_turn_tool_result", "Q5_repeated_prefix_cache_reporting",
             ])
-            self.assertEqual(rep["checks"]["Q6_wallet_reconciliation"], True)
-            self.assertEqual(rep["wallet_reconciliation"]["status"], "reconciled")
-            self.assertEqual(rep["max_retries"], 0)
-            self.assertTrue(rep["checks"]["model_identity_all_probes"])
-            self.assertTrue(rep["checks"]["usage_reporting_all_probes_complete_consistent"])
-            self.assertLess(rep["actual_calculated_cost_inr"], rep["initial_spending_target_inr"])
-            self.assertLessEqual(rep["estimated_max_qualification_cost_inr"], 2.0)
+            self.assertTrue(fin["checks"]["Q2_ttft_measured"])
+            self.assertTrue(fin["checks"]["Q2_generation_throughput_measured"])
+            self.assertTrue(fin["checks"]["Q3_structured_tool_calling"])
+            self.assertTrue(fin["checks"]["Q3_tool_arguments_valid_and_match_expected"])
+            self.assertTrue(fin["checks"]["Q4_multi_turn_tool_result"])
+            self.assertTrue(fin["checks"]["Q4_tool_result_value_reflected"])
+            q3 = next(p for p in fin["probes"] if p["id"] == "Q3_tool_calling")
+            self.assertTrue(q3["checks"]["tool_call_structured"])
+            self.assertTrue(q3["checks"]["tool_arguments_valid"])
+            self.assertTrue(q3["checks"]["tool_arguments_match_expected"])
+            q4 = next(p for p in fin["probes"] if p["id"] == "Q4_multi_turn_tool_result")
+            self.assertTrue(q4["checks"]["tool_result_value_reflected"])
+            q2 = next(p for p in fin["probes"] if p["id"] == "Q2_streaming")
+            self.assertIsNotNone(q2.get("time_to_first_token_ms"))
+            self.assertIsNotNone(q2.get("generation_throughput_tokens_per_s"))
+            req_ev = fin["actual_request_evidence"]
+            self.assertEqual(req_ev["successful_requests"], 6)
+            self.assertEqual(req_ev["failed_requests_conservative"], 0)
+            self.assertGreater(req_ev["token_totals"]["fresh_input_tokens"], 0)
+            self.assertEqual(req_ev["actual_model_identities_returned"], [phase2.VELONA_DEFAULT_MODEL_ID])
+            self.assertEqual(req_ev["observed_wallet_deduction_inr"], 0.0)
+            self.assertEqual(req_ev["remaining_balance_inr"], 36.0)
+            self.assertTrue(req_ev["tool_call_correctness"]["Q3_tool_arguments_match_expected"])
+            self.assertTrue(req_ev["tool_call_correctness"]["Q4_tool_result_value_reflected"])
+            rec = fin["first_paired_experiment_recommendation"]
+            self.assertEqual(rec["suggested_pilot_ceiling_inr"], 0.5)
+            self.assertIn("not_authorized", rec["status"])
+            self.assertFalse(fin["qualification_finalized"] and fin["data_classification"] == "live_provider_qualification")
+            # Offline loopback reports still cannot authorize arms.
+            with self.assertRaises(ConfigError):
+                phase2.validate_qualification_report(root / "out" / "qualification-report.json")
+            self.assertEqual(fin["max_retries"], 0)
+            self.assertTrue(fin["checks"]["model_identity_all_probes"])
+            self.assertTrue(fin["checks"]["usage_reporting_all_probes_complete_consistent"])
+            self.assertLess(fin["actual_calculated_cost_inr"], fin["initial_spending_target_inr"])
+            self.assertLessEqual(fin["estimated_max_qualification_cost_inr"], 2.0)
             # No credential/local token persisted in qualification outputs.
             for p in (root / "out").rglob("*"):
                 if p.is_file():
@@ -894,6 +985,50 @@ class QualificationOfflineTests(unittest.TestCase):
             self.assertFalse(rep["qualification_passed"])
             self.assertEqual(rep["wallet_reconciliation"]["status"], "unavailable_no_wallet_statement")
             self.assertIn("wallet", rep["next_step"].lower())
+            # Missing before/after wallet evidence cannot finalize and leaves report unverified.
+            with self.assertRaises(ConfigError):
+                phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            with self.assertRaises(ConfigError):
+                phase2.finalize_qualification(root / "out", wallet_before_inr=36.0)
+            still = json.loads((root / "out" / "qualification-report.json").read_text(encoding="utf-8"))
+            self.assertFalse(still["qualification_finalized"])
+            self.assertFalse(still["qualification_passed"])
+            # Finalize rejecting wrong-before when stage-1 recorded a different before balance.
+            with scripted_mock(steps) as (up_port2, up_root2, up_log2):
+                with env_guard({"ATHELIA_LAB_ALLOW_LIVE": "1", VELONA_LIVE_AUTHORIZATION_ENV: "1", "VELONA_API_KEY": DUMMY_KEY}):
+                    rep2 = phase2.run_qualification(out_dir=root / "out2", upstream_base_url=f"http://127.0.0.1:{up_port2}/v1",
+                                                    wallet_before_inr=36.0, timeout=20)
+            with self.assertRaises(ConfigError):
+                phase2.finalize_qualification(root / "out2", wallet_before_inr=30.0, wallet_after_inr=36.0)
+            # Wallet mismatch produces a finalized but failed report (no arms authorized).
+            mm = phase2.finalize_qualification(root / "out2", wallet_after_inr=35.0)
+            self.assertTrue(mm["qualification_finalized"])
+            self.assertFalse(mm["qualification_passed"])
+            self.assertEqual(mm["wallet_reconciliation"]["status"], "mismatch")
+            with self.assertRaises(ConfigError):
+                phase2.validate_qualification_report(root / "out2" / "qualification-report.json")
+        finally:
+            remove_tree(root)
+
+    def test_qualification_wrong_tool_arguments_fails_q3(self):
+        root = Path(tempfile.mkdtemp(prefix="velona-qual-badq3-"))
+        try:
+            steps = [{"tool": "record_qualification_probe", "args": {"value": "wrong-value"}}]
+            with scripted_mock(steps) as (up_port, up_root, up_log):
+                with env_guard({"ATHELIA_LAB_ALLOW_LIVE": "1", VELONA_LIVE_AUTHORIZATION_ENV: "1", "VELONA_API_KEY": DUMMY_KEY}):
+                    rep = phase2.run_qualification(out_dir=root / "out", upstream_base_url=f"http://127.0.0.1:{up_port}/v1",
+                                                   wallet_before_inr=36.0, timeout=20)
+            self.assertFalse(rep["probes_passed"])
+            self.assertEqual([p["id"] for p in rep["probes"]], ["Q1_text_generation", "Q2_streaming", "Q3_tool_calling"])
+            q3 = rep["probes"][-1]
+            self.assertTrue(q3["checks"]["tool_call_structured"])
+            self.assertTrue(q3["checks"]["tool_arguments_valid"])
+            self.assertFalse(q3["checks"]["tool_arguments_match_expected"])
+            self.assertFalse(rep["checks"]["Q3_tool_arguments_valid_and_match_expected"])
+            fin = phase2.finalize_qualification(root / "out", wallet_after_inr=36.0)
+            self.assertFalse(fin["qualification_passed"])
+            with self.assertRaises(ConfigError):
+                phase2.validate_qualification_report(root / "out" / "qualification-report.json")
         finally:
             remove_tree(root)
 
